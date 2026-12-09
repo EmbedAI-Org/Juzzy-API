@@ -2,7 +2,7 @@
 
 ![new-api](/web/public/logo.png)
 
-# New API
+# New API 1
 
 **An AI gateway for models, applications, and agents**
 
