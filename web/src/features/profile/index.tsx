@@ -31,6 +31,9 @@ import { ProfileSettingsCard } from './components/profile-settings-card'
 import { SidebarModulesCard } from './components/sidebar-modules-card'
 import { useProfile } from './hooks'
 
+// 暂时隐藏；改回 true 即可恢复显示。
+const SHOW_SIDEBAR_MODULES_CARD = false
+
 export function Profile() {
   const { profile, loading, refreshProfile } = useProfile()
   const { status } = useStatus()
@@ -78,7 +81,9 @@ export function Profile() {
                     turnstileSiteKey={turnstileSiteKey}
                   />
                 )}
-                {canConfigureSidebar && <SidebarModulesCard />}
+                {SHOW_SIDEBAR_MODULES_CARD && canConfigureSidebar && (
+                  <SidebarModulesCard />
+                  )}
               </div>
             </div>
           </CardStaggerItem>
