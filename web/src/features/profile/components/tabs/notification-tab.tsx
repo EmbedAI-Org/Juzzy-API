@@ -123,6 +123,10 @@ export function NotificationTab({
   }
 
   const notifyType = settings.notify_type
+  // 只展示邮箱通知，其他方式保留在常量里，避免影响已有设置。
+  const notificationMethods = NOTIFICATION_METHODS.filter(
+    (method) => method.value === 'email'
+  )
   // Switches the user never chose: reminders stay on, and root alone gets
   // channel notifications.
   const quotaWarningEnabled = settings.quota_warning_enabled ?? true
@@ -157,7 +161,7 @@ export function NotificationTab({
               spacing={2}
               className='grid w-full grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3'
             >
-              {NOTIFICATION_METHODS.map((method) => {
+              {notificationMethods.map((method) => {
                 const Icon = NOTIFICATION_ICONS[method.value]
                 return (
                   <ToggleGroupItem
