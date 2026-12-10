@@ -16,8 +16,11 @@ version: '3.4' # For compatibility with older Docker versions
 
 services:
   new-api:
-    image: calciumion/new-api:latest
-    container_name: new-api
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: juzzy-api:local
+    container_name: Juzzy-API
     restart: always
     command: --log-dir /app/logs
     ports:
@@ -59,7 +62,7 @@ services:
 #      - mysql  # Uncomment if using MySQL
 #      - clickhouse  # Uncomment if using ClickHouse for LOG_SQL_DSN
     networks:
-      - new-api-network
+      - juzzy-api-network
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O - http://localhost:3000/api/status | grep -o '\"success\":\\s*true' || exit 1"]
       interval: 30s
@@ -68,15 +71,17 @@ services:
 
   redis:
     image: redis:latest
-    container_name: redis
+    container_name: Juzzy-API-redis
     restart: always
     command: ["redis-server", "--requirepass", "123456"]  # ⚠️ IMPORTANT: Change this password in production!
+    ports:
+      - "63791:6379"
     networks:
-      - new-api-network
+      - juzzy-api-network
 
   postgres:
     image: postgres:15
-    container_name: postgres
+    container_name: Juzzy-API-postgres
     restart: always
     environment:
       POSTGRES_USER: root
@@ -85,9 +90,9 @@ services:
     volumes:
       - pg_data:/var/lib/postgresql/data
     networks:
-      - new-api-network
-#    ports:
-#      - "5432:5432"  # Uncomment if you need to access PostgreSQL from outside Docker
+      - juzzy-api-network
+    ports:
+      - "54321:5432"  # Allow access to PostgreSQL from outside Docker
 
 #  mysql:
 #    image: mysql:8.2
@@ -99,7 +104,7 @@ services:
 #    volumes:
 #      - mysql_data:/var/lib/mysql
 #    networks:
-#      - new-api-network
+#      - juzzy-api-network
 #    ports:
 #      - "3306:3306"  # Uncomment if you need to access MySQL from outside Docker
 
@@ -115,7 +120,7 @@ services:
 #    volumes:
 #      - clickhouse_data:/var/lib/clickhouse
 #    networks:
-#      - new-api-network
+#      - juzzy-api-network
 #    ports:
 #      - "8123:8123"  # HTTP interface, uncomment if you need external access
 #      - "9000:9000"  # Native interface used by the LOG_SQL_DSN example above
@@ -126,5 +131,6 @@ volumes:
 #  clickhouse_data:
 
 networks:
-  new-api-network:
+  juzzy-api-network:
+    name: juzzy-api-network
     driver: bridge
