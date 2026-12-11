@@ -10,9 +10,10 @@ import (
 	"github.com/google/uuid"
 )
 
+//后端默认值
 var StartTime = time.Now().Unix() // unit: second
 var Version = "v0.0.0"            // this hard coding will be replaced automatically when building, no need to manually change
-var SystemName = "New API"
+var SystemName = "Juzzy API"
 var Footer = ""
 var Logo = ""
 var TopUpLink = ""

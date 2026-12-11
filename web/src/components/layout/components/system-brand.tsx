@@ -40,7 +40,7 @@ type SystemBrandProps = {
 }
 
 /**
- * System brand component
+ * System brand component 顶栏品牌兜底
  * Displays current system logo + name.
  * - inline: compact pill in the top app bar; clicking navigates to home (/)
  * - sidebar: stacked card in the sidebar header (display only)
@@ -51,7 +51,7 @@ export function SystemBrand(props: SystemBrandProps) {
   const { logo } = useSystemConfig()
 
   const variant = props.variant ?? 'sidebar'
-  const name = status?.system_name || props.defaultName || 'New API'
+  const name = status?.system_name || props.defaultName || 'Juzzy API'
   const version =
     status?.version || props.defaultVersion || t('Unknown version')
 
