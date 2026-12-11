@@ -16,10 +16,31 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createFileRoute } from '@tanstack/react-router'
+
+//原代码 默认跳转首页
+// import { createFileRoute } from '@tanstack/react-router'
+
+// import { Home } from '@/features/home'
+
+// export const Route = createFileRoute('/')({
+//   component: Home,
+// })
+
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { Home } from '@/features/home'
+import { getModuleAccessForGuard } from '@/lib/nav-modules'
 
 export const Route = createFileRoute('/')({
+  beforeLoad: async ({ context }) => {
+    const access = await getModuleAccessForGuard(
+      context.queryClient,
+      'pricing'
+    )
+    if (access.enabled) {
+      throw redirect({ to: '/pricing' })
+    }
+  },
   component: Home,
 })
+

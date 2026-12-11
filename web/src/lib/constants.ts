@@ -20,8 +20,8 @@ For commercial licensing, please contact support@quantumnous.com
  * Application-wide constants
  */
 
-// System Configuration Defaults
-export const DEFAULT_SYSTEM_NAME = 'New API'
+// System Configuration Defaults，前端兜底默认名
+export const DEFAULT_SYSTEM_NAME = 'Juzzy API'
 export const DEFAULT_LOGO = '/logo.png'
 
 // LocalStorage Keys

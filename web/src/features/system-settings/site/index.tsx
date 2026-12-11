@@ -24,9 +24,10 @@ import {
   getSiteSectionMeta,
 } from './section-registry.tsx'
 
+//管理员设置表单默认值
 const defaultSiteSettings: SiteSettings = {
   Notice: '',
-  SystemName: 'New API',
+  SystemName: 'Juzzy API',
   Logo: '',
   Footer: '',
   About: '',
