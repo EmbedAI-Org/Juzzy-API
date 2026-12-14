@@ -78,3 +78,15 @@ export function sanitizeAuthRedirect(
 
   return `${redirectURL.pathname}${redirectURL.search}${redirectURL.hash}`
 }
+
+/**
+ * Resolve the post-login destination: a safe explicit target wins, otherwise
+ * fall back to the provided internal path.
+ */
+export function resolveAuthRedirect(
+  value: unknown,
+  origin: string,
+  fallback = '/pricing'
+): string {
+  return sanitizeAuthRedirect(value, origin) ?? fallback
+}

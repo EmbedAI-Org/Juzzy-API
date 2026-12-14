@@ -33,7 +33,7 @@ import {
   OAUTH_POPUP_RESULT_MESSAGE,
 } from '@/features/auth/constants'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
-import { sanitizeAuthRedirect } from '@/features/auth/lib/auth-redirect'
+import { resolveAuthRedirect } from '@/features/auth/lib/auth-redirect'
 import {
   parseTelegramBindCallback,
   postTelegramBindResult,
@@ -192,8 +192,11 @@ function OAuthCallback() {
     }
 
     const safeNavigate = (target: unknown, fallback = '/pricing') => {
-      const href =
-        sanitizeAuthRedirect(target, window.location.origin) ?? fallback
+      const href = resolveAuthRedirect(
+        target,
+        window.location.origin,
+        fallback
+      )
       void navigate({ href, replace: true })
     }
 
