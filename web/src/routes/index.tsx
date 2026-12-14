@@ -29,15 +29,20 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { Home } from '@/features/home'
-import { getModuleAccessForGuard } from '@/lib/nav-modules'
+import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
+import { statusQueryOptions } from '@/lib/status-query'
 
 export const Route = createFileRoute('/')({
   beforeLoad: async ({ context }) => {
-    const access = await getModuleAccessForGuard(
-      context.queryClient,
-      'pricing'
-    )
-    if (access.enabled) {
+    const status = await context.queryClient
+      .fetchQuery(statusQueryOptions)
+      .catch(() => null)
+
+    // 状态接口失败时显示首页，避免和 /pricing 的守卫形成重定向循环
+    if (!status) return
+
+    const modules = parseHeaderNavModulesFromStatus(status)
+    if (modules.home === false && modules.pricing.enabled) {
       throw redirect({ to: '/pricing' })
     }
   },
