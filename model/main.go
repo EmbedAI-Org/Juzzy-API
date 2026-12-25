@@ -63,6 +63,11 @@ func initCol() {
 	}
 }
 
+// InitColumnNames 初始化方言相关的列名引用；供未执行完整 InitDB 的测试复用。
+func InitColumnNames() {
+	initCol()
+}
+
 var DB *gorm.DB
 
 var LOG_DB *gorm.DB

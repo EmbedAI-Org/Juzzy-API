@@ -1,0 +1,474 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+
+	"github.com/gin-gonic/gin"
+	"github.com/go-pay/gopay"
+	"github.com/go-pay/gopay/alipay"
+	alipayv3 "github.com/go-pay/gopay/alipay/v3"
+	"github.com/shopspring/decimal"
+	"github.com/thanhpk/randstr"
+)
+
+const (
+	alipayTradeStatusSuccess      = "TRADE_SUCCESS"
+	alipayTradeStatusFinished     = "TRADE_FINISHED"
+	alipayTradeStatusClosed       = "TRADE_CLOSED"
+	alipayTradeStatusWaitBuyerPay = "WAIT_BUYER_PAY"
+	alipayTradeNotExistCode       = "ACQ.TRADE_NOT_EXIST"
+
+	alipayStatusQueryMinInterval = 2 * time.Second
+	alipayQueryTimeout           = 10 * time.Second
+	alipayPrecreateTimeout       = 15 * time.Second
+	// 与前端二维码弹窗的 15 分钟超时保持一致；Alipay 要求 time_expire 使用北京时间。
+	alipayPayValidDuration = 15 * time.Minute
+	// 本地查单节流记录超过该时长未更新后清理，避免大量放弃支付的订单导致 map 持续增长。
+	alipayQueryTimeRetention = time.Hour
+)
+
+var (
+	// alipayClientProvider 便于测试注入替身客户端。
+	alipayClientProvider = GetAlipayClient
+	// alipayStatusQueryTimes 记录每笔订单最近一次主动查单时间，避免前端轮询放大到支付宝。
+	alipayStatusQueryTimes     sync.Map
+	alipayQueryTimeCleanupNano atomic.Int64
+	alipayTimeZone             = time.FixedZone("CST", 8*3600)
+)
+
+func getAlipayMinTopup() int64 {
+	minTopup := setting.AlipayMinTopUp
+	if minTopup < 1 {
+		minTopup = 1
+	}
+	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
+		dMinTopup := decimal.NewFromInt(int64(minTopup))
+		quota, err := common.WalletQuotaFromDecimalStrict(
+			dMinTopup.Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
+		)
+		if err != nil {
+			return common.MaxWalletQuota
+		}
+		minTopup = quota
+	}
+	return int64(minTopup)
+}
+
+func recordAlipayQueryTime(tradeNo string, now time.Time) {
+	alipayStatusQueryTimes.Store(tradeNo, now)
+	lastCleanup := alipayQueryTimeCleanupNano.Load()
+	if now.UnixNano()-lastCleanup <= int64(alipayQueryTimeRetention) {
+		return
+	}
+	if !alipayQueryTimeCleanupNano.CompareAndSwap(lastCleanup, now.UnixNano()) {
+		return
+	}
+	cutoff := now.Add(-alipayQueryTimeRetention)
+	alipayStatusQueryTimes.Range(func(key, value any) bool {
+		if t, ok := value.(time.Time); ok && t.Before(cutoff) {
+			alipayStatusQueryTimes.Delete(key)
+		}
+		return true
+	})
+}
+
+// GetAlipayClient 按当前配置构建支付宝 V3 客户端（公钥证书模式）。
+func GetAlipayClient() *alipayv3.ClientV3 {
+	appID := strings.TrimSpace(setting.AlipayAppID)
+	privateKey := strings.TrimSpace(setting.AlipayPrivateKey)
+	if appID == "" || privateKey == "" || strings.TrimSpace(setting.AlipayAppCert) == "" ||
+		strings.TrimSpace(setting.AlipayRootCert) == "" || strings.TrimSpace(setting.AlipayPublicCert) == "" {
+		return nil
+	}
+	client, err := alipayv3.NewClientV3(appID, privateKey, !setting.AlipaySandbox)
+	if err != nil {
+		common.SysError(common.LogText("failed to create Alipay client: %s", err.Error()))
+		return nil
+	}
+	if err := client.SetCert(
+		[]byte(setting.AlipayAppCert),
+		[]byte(setting.AlipayRootCert),
+		[]byte(setting.AlipayPublicCert),
+	); err != nil {
+		common.SysError(common.LogText("failed to load Alipay certificates: %s", err.Error()))
+		return nil
+	}
+	return client
+}
+
+type AlipayPayRequest struct {
+	Amount int64 `json:"amount"`
+}
+
+func normalizeAlipayPayAmount(payMoney float64) (decimal.Decimal, error) {
+	// 与前端确认弹窗使用的 /api/user/amount 保持完全一致的两位小数取整方式，
+	// 避免确认金额与实际收款金额在边界（半分）上出现差异。
+	formatted := strconv.FormatFloat(payMoney, 'f', 2, 64)
+	amount, err := decimal.NewFromString(formatted)
+	if err != nil || !amount.IsPositive() || amount.LessThan(decimal.NewFromFloat(0.01)) {
+		return decimal.Zero, errors.New("payment amount is too low")
+	}
+	return amount, nil
+}
+
+func getAlipayNotifyURL() string {
+	return setting.ResolveAlipayNotifyURL(setting.AlipayNotifyURL, service.GetCallbackAddress())
+}
+
+func expirePendingAlipayTopUp(tradeNo string) {
+	if err := model.UpdatePendingTopUpStatus(tradeNo, model.PaymentProviderAlipay, common.TopUpStatusExpired); err != nil {
+		logger.LogWarn(context.Background(), common.LogText("Alipay failed to expire pending top-up trade_no=%s error=%q", tradeNo, err.Error()))
+	}
+}
+
+// RequestAlipayPay 创建支付宝当面付预下单（沙箱/正式由 AlipaySandbox 决定），
+// 返回给前端渲染二维码的 qr_code 与本地订单号。
+func RequestAlipayPay(c *gin.Context) {
+	ctx := c.Request.Context()
+	var req AlipayPayRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		paymentError(c, common.NewMessage("Invalid parameters"))
+		return
+	}
+	if !isAlipayTopUpEnabled() {
+		paymentError(c, common.NewMessage("Payment information has not been configured by administrator"))
+		return
+	}
+	if req.Amount < getAlipayMinTopup() {
+		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getAlipayMinTopup()}))
+		return
+	}
+	id := c.GetInt("id")
+	if rejectInvalidTopUpQuota(c, id, req.Amount) {
+		return
+	}
+
+	group, err := model.GetUserGroup(id, true)
+	if err != nil {
+		paymentError(c, common.NewMessage("Failed to get the user group"))
+		return
+	}
+	payMoney := getPayMoney(req.Amount, group)
+	payAmount, err := normalizeAlipayPayAmount(payMoney)
+	if err != nil {
+		paymentError(c, common.NewMessage("Payment amount is too low"))
+		return
+	}
+
+	client := alipayClientProvider()
+	if client == nil {
+		paymentError(c, common.NewMessage("Payment information has not been configured by administrator"))
+		return
+	}
+
+	tradeNo := fmt.Sprintf("USR%dALI%d%s", id, time.Now().UnixMilli(), randstr.String(4))
+	topUpAmount := req.Amount
+	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
+		topUpAmount = decimal.NewFromInt(req.Amount).
+			Div(decimal.NewFromFloat(common.QuotaPerUnit)).
+			IntPart()
+	}
+	topUp := &model.TopUp{
+		UserId:          id,
+		Amount:          topUpAmount,
+		Money:           payAmount.InexactFloat64(),
+		TradeNo:         tradeNo,
+		PaymentMethod:   model.PaymentMethodAlipay,
+		PaymentProvider: model.PaymentProviderAlipay,
+		CreateTime:      time.Now().Unix(),
+		Status:          common.TopUpStatusPending,
+	}
+	if err := topUp.Insert(); err != nil {
+		logger.LogError(ctx, common.LogText("Alipay failed to create top-up order user_id=%d trade_no=%s amount=%d error=%q", id, tradeNo, req.Amount, err.Error()))
+		paymentError(c, common.NewMessage("Failed to create order"))
+		return
+	}
+
+	bm := gopay.BodyMap{}
+	bm.Set("out_trade_no", tradeNo)
+	bm.Set("total_amount", payAmount.StringFixed(2))
+	bm.Set("subject", fmt.Sprintf("TUC%d", req.Amount))
+	if notifyURL := getAlipayNotifyURL(); notifyURL != "" {
+		bm.Set("notify_url", notifyURL)
+	}
+	bm.Set("time_expire", time.Now().In(alipayTimeZone).Add(alipayPayValidDuration).Format("2006-01-02 15:04:05"))
+
+	precreateCtx, cancelPrecreate := context.WithTimeout(ctx, alipayPrecreateTimeout)
+	defer cancelPrecreate()
+	preResp, err := client.TradePrecreate(precreateCtx, bm)
+	if err != nil {
+		logger.LogError(ctx, common.LogText("Alipay precreate failed user_id=%d trade_no=%s amount=%d error=%q", id, tradeNo, req.Amount, err.Error()))
+		expirePendingAlipayTopUp(tradeNo)
+		paymentError(c, common.NewMessage("Failed to start payment"))
+		return
+	}
+	if preResp == nil || preResp.StatusCode != http.StatusOK || strings.TrimSpace(preResp.QrCode) == "" {
+		code, message := "", ""
+		if preResp != nil {
+			code = preResp.ErrResponse.Code
+			message = preResp.ErrResponse.Message
+		}
+		logger.LogError(ctx, common.LogText("Alipay precreate rejected user_id=%d trade_no=%s amount=%d status_code=%d code=%q message=%q", id, tradeNo, req.Amount, func() int {
+			if preResp == nil {
+				return 0
+			}
+			return preResp.StatusCode
+		}(), code, message))
+		expirePendingAlipayTopUp(tradeNo)
+		paymentError(c, common.NewMessage("Failed to start payment"))
+		return
+	}
+
+	logger.LogInfo(ctx, common.LogText("Alipay top-up order created user_id=%d trade_no=%s amount=%d money=%s", id, tradeNo, req.Amount, payAmount.StringFixed(2)))
+	c.JSON(http.StatusOK, gin.H{
+		"message": "success",
+		"data": gin.H{
+			"trade_no":  tradeNo,
+			"qr_code":   preResp.QrCode,
+			"pay_money": payAmount.StringFixed(2),
+		},
+	})
+}
+
+// GetAlipayStatus 供前端轮询订单状态；pending 时按节流频率主动向支付宝查单并尝试入账。
+func GetAlipayStatus(c *gin.Context) {
+	ctx := c.Request.Context()
+	userId := c.GetInt("id")
+	tradeNo := strings.TrimSpace(c.Query("trade_no"))
+	if tradeNo == "" {
+		paymentError(c, common.NewMessage("Invalid parameters"))
+		return
+	}
+	topUp := model.GetTopUpByTradeNo(tradeNo)
+	if topUp == nil || topUp.UserId != userId || topUp.PaymentProvider != model.PaymentProviderAlipay {
+		paymentError(c, common.NewMessage("Top-up order not found"))
+		return
+	}
+	status := topUp.Status
+	if status == common.TopUpStatusPending {
+		status = queryAlipayOrderAndSettle(ctx, topUp, c.ClientIP())
+	} else {
+		alipayStatusQueryTimes.Delete(tradeNo)
+	}
+	common.ApiSuccess(c, gin.H{
+		"trade_no": tradeNo,
+		"status":   status,
+	})
+}
+
+func isAlipayOrderExpired(topUp *model.TopUp) bool {
+	if topUp == nil || topUp.CreateTime <= 0 {
+		return false
+	}
+	return time.Now().After(time.Unix(topUp.CreateTime, 0).Add(alipayPayValidDuration))
+}
+
+func markAlipayOrderExpired(ctx context.Context, topUp *model.TopUp, reason string) bool {
+	if err := model.UpdatePendingTopUpStatus(topUp.TradeNo, model.PaymentProviderAlipay, common.TopUpStatusExpired); err != nil {
+		logger.LogWarn(ctx, common.LogText("Alipay failed to expire order trade_no=%s reason=%s error=%q", topUp.TradeNo, reason, err.Error()))
+		return false
+	}
+	alipayStatusQueryTimes.Delete(topUp.TradeNo)
+	logger.LogInfo(ctx, common.LogText("Alipay pending order expired trade_no=%s reason=%s", topUp.TradeNo, reason))
+	return true
+}
+
+func closeExpiredAlipayOrder(ctx context.Context, client *alipayv3.ClientV3, topUp *model.TopUp) bool {
+	bm := gopay.BodyMap{}
+	bm.Set("out_trade_no", topUp.TradeNo)
+	closeCtx, cancel := context.WithTimeout(ctx, alipayQueryTimeout)
+	defer cancel()
+	rsp, err := client.TradeClose(closeCtx, bm)
+	if err != nil {
+		logger.LogWarn(ctx, common.LogText("Alipay trade close failed trade_no=%s error=%q", topUp.TradeNo, err.Error()))
+		return false
+	}
+	if rsp == nil {
+		return false
+	}
+	if rsp.StatusCode != http.StatusOK {
+		if strings.EqualFold(rsp.ErrResponse.Code, alipayTradeNotExistCode) {
+			return markAlipayOrderExpired(ctx, topUp, "close_trade_not_exist")
+		}
+		logger.LogWarn(ctx, common.LogText("Alipay trade close rejected trade_no=%s status_code=%d code=%q message=%q", topUp.TradeNo, rsp.StatusCode, rsp.ErrResponse.Code, rsp.ErrResponse.Message))
+		return false
+	}
+	return markAlipayOrderExpired(ctx, topUp, "close")
+}
+
+func queryAlipayOrderAndSettle(ctx context.Context, topUp *model.TopUp, callerIp string) string {
+	now := time.Now()
+	if last, ok := alipayStatusQueryTimes.Load(topUp.TradeNo); ok {
+		if lastTime, ok := last.(time.Time); ok && now.Sub(lastTime) < alipayStatusQueryMinInterval {
+			return common.TopUpStatusPending
+		}
+	}
+	recordAlipayQueryTime(topUp.TradeNo, now)
+
+	client := alipayClientProvider()
+	if client == nil {
+		return common.TopUpStatusPending
+	}
+	return settleAlipayOrderByQuery(ctx, client, topUp, callerIp)
+}
+
+func settleAlipayOrderByQuery(ctx context.Context, client *alipayv3.ClientV3, topUp *model.TopUp, callerIp string) string {
+	bm := gopay.BodyMap{}
+	bm.Set("out_trade_no", topUp.TradeNo)
+	queryCtx, cancel := context.WithTimeout(ctx, alipayQueryTimeout)
+	defer cancel()
+	rsp, err := client.TradeQuery(queryCtx, bm)
+	if err != nil {
+		logger.LogWarn(ctx, common.LogText("Alipay trade query failed trade_no=%s error=%q", topUp.TradeNo, err.Error()))
+		return common.TopUpStatusPending
+	}
+	if rsp == nil {
+		return common.TopUpStatusPending
+	}
+	if rsp.StatusCode != http.StatusOK {
+		if strings.EqualFold(rsp.ErrResponse.Code, alipayTradeNotExistCode) {
+			if isAlipayOrderExpired(topUp) && markAlipayOrderExpired(ctx, topUp, "query_trade_not_exist") {
+				return common.TopUpStatusExpired
+			}
+			return common.TopUpStatusPending
+		}
+		logger.LogWarn(ctx, common.LogText("Alipay trade query rejected trade_no=%s status_code=%d code=%q message=%q", topUp.TradeNo, rsp.StatusCode, rsp.ErrResponse.Code, rsp.ErrResponse.Message))
+		return common.TopUpStatusPending
+	}
+
+	switch rsp.TradeStatus {
+	case alipayTradeStatusSuccess, alipayTradeStatusFinished:
+		alreadyDone, err := model.RechargeAlipay(topUp.TradeNo, rsp.TotalAmount, callerIp)
+		if err != nil {
+			switch {
+			case errors.Is(err, model.ErrTopUpAmountMismatch):
+				logger.LogError(ctx, common.LogText("Alipay query amount mismatch trade_no=%s paid_amount=%q expected_money=%.2f", topUp.TradeNo, rsp.TotalAmount, topUp.Money))
+			case errors.Is(err, model.ErrPaymentMethodMismatch), errors.Is(err, model.ErrTopUpStatusInvalid), errors.Is(err, model.ErrTopUpNotFound):
+				logger.LogWarn(ctx, common.LogText("Alipay query settlement rejected trade_no=%s error=%q", topUp.TradeNo, err.Error()))
+			default:
+				logger.LogError(ctx, common.LogText("Alipay query settlement failed trade_no=%s error=%q", topUp.TradeNo, err.Error()))
+			}
+			return common.TopUpStatusPending
+		}
+		alipayStatusQueryTimes.Delete(topUp.TradeNo)
+		if alreadyDone {
+			logger.LogInfo(ctx, common.LogText("Alipay query duplicate settlement ignored trade_no=%s", topUp.TradeNo))
+		} else {
+			logger.LogInfo(ctx, common.LogText("Alipay top-up succeeded via query trade_no=%s", topUp.TradeNo))
+		}
+		return common.TopUpStatusSuccess
+	case alipayTradeStatusClosed:
+		if markAlipayOrderExpired(ctx, topUp, "query_trade_closed") {
+			return common.TopUpStatusExpired
+		}
+		return common.TopUpStatusPending
+	case alipayTradeStatusWaitBuyerPay:
+		if isAlipayOrderExpired(topUp) && closeExpiredAlipayOrder(ctx, client, topUp) {
+			return common.TopUpStatusExpired
+		}
+		return common.TopUpStatusPending
+	default:
+		return common.TopUpStatusPending
+	}
+}
+
+// AlipayNotify 处理支付宝异步通知：验签 → 校验 app_id / 订单 / 金额 → 幂等入账 → 应答 success。
+func AlipayNotify(c *gin.Context) {
+	ctx := c.Request.Context()
+	if !isAlipayWebhookEnabled() {
+		logger.LogWarn(ctx, common.LogText("Alipay notify rejected reason=webhook_disabled path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
+		c.String(http.StatusOK, "fail")
+		return
+	}
+
+	notifyReq, err := alipay.ParseNotifyToBodyMap(c.Request)
+	if err != nil || len(notifyReq) == 0 {
+		logger.LogWarn(ctx, common.LogText("Alipay notify failed to parse form path=%q client_ip=%s error=%q", c.Request.RequestURI, c.ClientIP(), fmt.Sprintf("%v", err)))
+		c.String(http.StatusOK, "fail")
+		return
+	}
+	outTradeNo := notifyReq.GetString("out_trade_no")
+	tradeStatus := notifyReq.GetString("trade_status")
+	appID := notifyReq.GetString("app_id")
+	logger.LogInfo(ctx, common.LogText("Alipay notify received path=%q client_ip=%s out_trade_no=%s trade_status=%s app_id=%s", c.Request.RequestURI, c.ClientIP(), outTradeNo, tradeStatus, appID))
+
+	ok, err := alipay.VerifySignWithCert([]byte(setting.AlipayPublicCert), notifyReq)
+	if err != nil || !ok {
+		logger.LogWarn(ctx, common.LogText("Alipay notify signature verification failed path=%q client_ip=%s out_trade_no=%s error=%q", c.Request.RequestURI, c.ClientIP(), outTradeNo, fmt.Sprintf("%v", err)))
+		c.String(http.StatusOK, "fail")
+		return
+	}
+	if appID != strings.TrimSpace(setting.AlipayAppID) {
+		logger.LogWarn(ctx, common.LogText("Alipay notify app_id mismatch path=%q client_ip=%s app_id=%q", c.Request.RequestURI, c.ClientIP(), appID))
+		c.String(http.StatusOK, "fail")
+		return
+	}
+
+	// 仅交易成功通知需要入账；其余状态直接确认，避免支付宝重试。
+	if tradeStatus != alipayTradeStatusSuccess && tradeStatus != alipayTradeStatusFinished {
+		if tradeStatus == alipayTradeStatusClosed && outTradeNo != "" {
+			if topUp := model.GetTopUpByTradeNo(outTradeNo); topUp != nil &&
+				topUp.PaymentProvider == model.PaymentProviderAlipay &&
+				topUp.Status == common.TopUpStatusPending {
+				if err := model.UpdatePendingTopUpStatus(outTradeNo, model.PaymentProviderAlipay, common.TopUpStatusExpired); err != nil {
+					logger.LogWarn(ctx, common.LogText("Alipay notify failed to expire closed order out_trade_no=%s error=%q", outTradeNo, err.Error()))
+				} else {
+					alipayStatusQueryTimes.Delete(outTradeNo)
+					logger.LogInfo(ctx, common.LogText("Alipay notify marked order expired out_trade_no=%s", outTradeNo))
+				}
+			}
+		}
+		logger.LogInfo(ctx, common.LogText("Alipay notify ignored non-success status out_trade_no=%s trade_status=%s", outTradeNo, tradeStatus))
+		c.String(http.StatusOK, "success")
+		return
+	}
+	if outTradeNo == "" {
+		logger.LogWarn(ctx, common.LogText("Alipay notify missing out_trade_no path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
+		c.String(http.StatusOK, "fail")
+		return
+	}
+	topUp := model.GetTopUpByTradeNo(outTradeNo)
+	if topUp == nil || topUp.PaymentProvider != model.PaymentProviderAlipay {
+		logger.LogWarn(ctx, common.LogText("Alipay notify order not found or provider mismatch out_trade_no=%s", outTradeNo))
+		c.String(http.StatusOK, "fail")
+		return
+	}
+
+	// 进程内锁只是优化；重复/并发通知的正确性由 RechargeAlipay 的数据库行锁保证。
+	LockOrder(outTradeNo)
+	defer UnlockOrder(outTradeNo)
+	alreadyDone, err := model.RechargeAlipay(outTradeNo, notifyReq.GetString("total_amount"), c.ClientIP())
+	if err != nil {
+		switch {
+		case errors.Is(err, model.ErrTopUpAmountMismatch):
+			logger.LogError(ctx, common.LogText("Alipay notify amount mismatch out_trade_no=%s total_amount=%q expected_money=%.2f", outTradeNo, notifyReq.GetString("total_amount"), topUp.Money))
+		case errors.Is(err, model.ErrTopUpNotFound), errors.Is(err, model.ErrPaymentMethodMismatch), errors.Is(err, model.ErrTopUpStatusInvalid):
+			logger.LogWarn(ctx, common.LogText("Alipay notify settlement rejected out_trade_no=%s error=%q", outTradeNo, err.Error()))
+		default:
+			logger.LogError(ctx, common.LogText("Alipay notify settlement failed out_trade_no=%s error=%q", outTradeNo, err.Error()))
+		}
+		c.String(http.StatusOK, "fail")
+		return
+	}
+	if alreadyDone {
+		logger.LogInfo(ctx, common.LogText("Alipay duplicate notify ignored out_trade_no=%s", outTradeNo))
+	} else {
+		logger.LogInfo(ctx, common.LogText("Alipay top-up succeeded via notify out_trade_no=%s", outTradeNo))
+	}
+	c.String(http.StatusOK, "success")
+}

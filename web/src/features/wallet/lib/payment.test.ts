@@ -21,10 +21,13 @@ import { describe, expect, test } from 'vitest'
 import { PAYMENT_TYPES } from '../constants'
 import {
   dispatchSelectedPayment,
+  getMinTopupAmount,
+  isAlipayDirectPayment,
   isStripePayment,
   isWaffoPayment,
   isWaffoPancakePayment,
 } from './payment'
+import type { TopupInfo } from '../types'
 
 describe('payment type classification', () => {
   test('keeps Waffo and Waffo Pancake on their dedicated flows', () => {
@@ -33,6 +36,26 @@ describe('payment type classification', () => {
     expect(isWaffoPancakePayment(PAYMENT_TYPES.WAFFO_PANCAKE)).toBe(true)
     expect(isWaffoPancakePayment(PAYMENT_TYPES.WAFFO)).toBe(false)
     expect(isStripePayment(PAYMENT_TYPES.STRIPE)).toBe(true)
+  })
+
+  test('recognizes Alipay direct separately from Epay Alipay', () => {
+    expect(isAlipayDirectPayment(PAYMENT_TYPES.ALIPAY_DIRECT)).toBe(true)
+    expect(isAlipayDirectPayment(PAYMENT_TYPES.ALIPAY)).toBe(false)
+  })
+
+  test('uses the Alipay direct minimum when it is the only method', () => {
+    const info = {
+      enable_online_topup: false,
+      enable_alipay_topup: true,
+      alipay_min_topup: 5,
+      enable_stripe_topup: false,
+      min_topup: 1,
+      stripe_min_topup: 1,
+      amount_options: [],
+      discount: {},
+      pay_methods: [],
+    } as TopupInfo
+    expect(getMinTopupAmount(info)).toBe(5)
   })
 })
 
