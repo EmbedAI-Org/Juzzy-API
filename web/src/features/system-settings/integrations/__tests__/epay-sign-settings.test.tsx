@@ -52,6 +52,7 @@ const defaults: PaymentValues = {
   AlipayPublicCert: '',
   AlipayNotifyURL: '',
   AlipayMinTopUp: 1,
+  AlipayLatePaymentGraceHours: 24,
   StripeApiSecret: '',
   StripeWebhookSecret: '',
   StripePriceId: '',

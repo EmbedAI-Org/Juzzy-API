@@ -157,6 +157,8 @@ const BILLING_SECTIONS = [
           AlipayPublicCert: settings.AlipayPublicCert ?? '',
           AlipayNotifyURL: settings.AlipayNotifyURL ?? '',
           AlipayMinTopUp: settings.AlipayMinTopUp ?? 1,
+          AlipayLatePaymentGraceHours:
+            settings.AlipayLatePaymentGraceHours ?? 24,
           StripeApiSecret: settings.StripeApiSecret,
           StripeWebhookSecret: settings.StripeWebhookSecret,
           StripePriceId: settings.StripePriceId,

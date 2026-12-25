@@ -115,6 +115,50 @@ type AlipayPayRequest struct {
 	Amount int64 `json:"amount"`
 }
 
+func needsAlipayManualCompleteVerification(topUp *model.TopUp) bool {
+	return topUp != nil &&
+		topUp.PaymentProvider == model.PaymentProviderAlipay &&
+		(topUp.Status == common.TopUpStatusPending || topUp.Status == common.TopUpStatusExpired)
+}
+
+// verifyAlipayOrderPaidForManualComplete confirms with Alipay that an order
+// was really paid (TRADE_SUCCESS/TRADE_FINISHED and matching amount) before an
+// administrator manually completes it.
+func verifyAlipayOrderPaidForManualComplete(ctx context.Context, topUp *model.TopUp) error {
+	client := alipayClientProvider()
+	if client == nil {
+		return common.NewMessage("Alipay client is not configured")
+	}
+	bm := gopay.BodyMap{}
+	bm.Set("out_trade_no", topUp.TradeNo)
+	queryCtx, cancel := context.WithTimeout(ctx, alipayQueryTimeout)
+	defer cancel()
+	rsp, err := client.TradeQuery(queryCtx, bm)
+	if err != nil {
+		logger.LogWarn(ctx, common.LogText("Alipay manual complete query failed trade_no=%s error=%q", topUp.TradeNo, err.Error()))
+		return common.NewMessage("Alipay order query failed; cannot complete the order")
+	}
+	if rsp == nil || rsp.StatusCode != http.StatusOK {
+		code, message := "", ""
+		if rsp != nil {
+			code = rsp.ErrResponse.Code
+			message = rsp.ErrResponse.Message
+		}
+		logger.LogWarn(ctx, common.LogText("Alipay manual complete query rejected trade_no=%s code=%q message=%q", topUp.TradeNo, code, message))
+		return common.NewMessage("Alipay order is not paid; cannot complete the order")
+	}
+	if rsp.TradeStatus != alipayTradeStatusSuccess && rsp.TradeStatus != alipayTradeStatusFinished {
+		logger.LogWarn(ctx, common.LogText("Alipay manual complete order not paid trade_no=%s trade_status=%s", topUp.TradeNo, rsp.TradeStatus))
+		return common.NewMessage("Alipay order is not paid; cannot complete the order")
+	}
+	paid, parseErr := decimal.NewFromString(strings.TrimSpace(rsp.TotalAmount))
+	if parseErr != nil || !paid.Equal(decimal.NewFromFloat(topUp.Money).Round(2)) {
+		logger.LogError(ctx, common.LogText("Alipay manual complete amount mismatch trade_no=%s paid_amount=%q expected_money=%.2f", topUp.TradeNo, rsp.TotalAmount, topUp.Money))
+		return common.NewMessage("Alipay paid amount does not match the order amount")
+	}
+	return nil
+}
+
 func normalizeAlipayPayAmount(payMoney float64) (decimal.Decimal, error) {
 	// 与前端确认弹窗使用的 /api/user/amount 保持完全一致的两位小数取整方式，
 	// 避免确认金额与实际收款金额在边界（半分）上出现差异。
@@ -260,7 +304,9 @@ func GetAlipayStatus(c *gin.Context) {
 		return
 	}
 	status := topUp.Status
-	if status == common.TopUpStatusPending {
+	canQuery := status == common.TopUpStatusPending ||
+		(status == common.TopUpStatusExpired && model.IsAlipayLateSettlementAllowed(topUp))
+	if canQuery {
 		status = queryAlipayOrderAndSettle(ctx, topUp, c.ClientIP())
 	} else {
 		alipayStatusQueryTimes.Delete(tradeNo)
@@ -311,18 +357,25 @@ func closeExpiredAlipayOrder(ctx context.Context, client *alipayv3.ClientV3, top
 	return markAlipayOrderExpired(ctx, topUp, "close")
 }
 
+func currentAlipayOrderStatus(topUp *model.TopUp) string {
+	if topUp != nil && topUp.Status == common.TopUpStatusExpired {
+		return common.TopUpStatusExpired
+	}
+	return common.TopUpStatusPending
+}
+
 func queryAlipayOrderAndSettle(ctx context.Context, topUp *model.TopUp, callerIp string) string {
 	now := time.Now()
 	if last, ok := alipayStatusQueryTimes.Load(topUp.TradeNo); ok {
 		if lastTime, ok := last.(time.Time); ok && now.Sub(lastTime) < alipayStatusQueryMinInterval {
-			return common.TopUpStatusPending
+			return currentAlipayOrderStatus(topUp)
 		}
 	}
 	recordAlipayQueryTime(topUp.TradeNo, now)
 
 	client := alipayClientProvider()
 	if client == nil {
-		return common.TopUpStatusPending
+		return currentAlipayOrderStatus(topUp)
 	}
 	return settleAlipayOrderByQuery(ctx, client, topUp, callerIp)
 }
@@ -335,55 +388,68 @@ func settleAlipayOrderByQuery(ctx context.Context, client *alipayv3.ClientV3, to
 	rsp, err := client.TradeQuery(queryCtx, bm)
 	if err != nil {
 		logger.LogWarn(ctx, common.LogText("Alipay trade query failed trade_no=%s error=%q", topUp.TradeNo, err.Error()))
-		return common.TopUpStatusPending
+		return currentAlipayOrderStatus(topUp)
 	}
 	if rsp == nil {
-		return common.TopUpStatusPending
+		return currentAlipayOrderStatus(topUp)
 	}
 	if rsp.StatusCode != http.StatusOK {
 		if strings.EqualFold(rsp.ErrResponse.Code, alipayTradeNotExistCode) {
+			if topUp.Status == common.TopUpStatusExpired {
+				return common.TopUpStatusExpired
+			}
 			if isAlipayOrderExpired(topUp) && markAlipayOrderExpired(ctx, topUp, "query_trade_not_exist") {
 				return common.TopUpStatusExpired
 			}
 			return common.TopUpStatusPending
 		}
 		logger.LogWarn(ctx, common.LogText("Alipay trade query rejected trade_no=%s status_code=%d code=%q message=%q", topUp.TradeNo, rsp.StatusCode, rsp.ErrResponse.Code, rsp.ErrResponse.Message))
-		return common.TopUpStatusPending
+		return currentAlipayOrderStatus(topUp)
 	}
 
 	switch rsp.TradeStatus {
 	case alipayTradeStatusSuccess, alipayTradeStatusFinished:
-		alreadyDone, err := model.RechargeAlipay(topUp.TradeNo, rsp.TotalAmount, callerIp)
+		alreadyDone, late, err := model.RechargeAlipay(topUp.TradeNo, rsp.TotalAmount, callerIp)
 		if err != nil {
 			switch {
 			case errors.Is(err, model.ErrTopUpAmountMismatch):
 				logger.LogError(ctx, common.LogText("Alipay query amount mismatch trade_no=%s paid_amount=%q expected_money=%.2f", topUp.TradeNo, rsp.TotalAmount, topUp.Money))
+			case errors.Is(err, model.ErrTopUpLatePaymentRejected):
+				logger.LogError(ctx, common.LogText("Alipay query late payment rejected outside grace trade_no=%s paid_amount=%q created_at=%d", topUp.TradeNo, rsp.TotalAmount, topUp.CreateTime))
 			case errors.Is(err, model.ErrPaymentMethodMismatch), errors.Is(err, model.ErrTopUpStatusInvalid), errors.Is(err, model.ErrTopUpNotFound):
 				logger.LogWarn(ctx, common.LogText("Alipay query settlement rejected trade_no=%s error=%q", topUp.TradeNo, err.Error()))
 			default:
 				logger.LogError(ctx, common.LogText("Alipay query settlement failed trade_no=%s error=%q", topUp.TradeNo, err.Error()))
 			}
-			return common.TopUpStatusPending
+			return currentAlipayOrderStatus(topUp)
 		}
 		alipayStatusQueryTimes.Delete(topUp.TradeNo)
 		if alreadyDone {
 			logger.LogInfo(ctx, common.LogText("Alipay query duplicate settlement ignored trade_no=%s", topUp.TradeNo))
+		} else if late {
+			logger.LogWarn(ctx, common.LogText("Alipay LATE top-up succeeded via query trade_no=%s", topUp.TradeNo))
 		} else {
 			logger.LogInfo(ctx, common.LogText("Alipay top-up succeeded via query trade_no=%s", topUp.TradeNo))
 		}
 		return common.TopUpStatusSuccess
 	case alipayTradeStatusClosed:
+		if topUp.Status == common.TopUpStatusExpired {
+			return common.TopUpStatusExpired
+		}
 		if markAlipayOrderExpired(ctx, topUp, "query_trade_closed") {
 			return common.TopUpStatusExpired
 		}
 		return common.TopUpStatusPending
 	case alipayTradeStatusWaitBuyerPay:
+		if topUp.Status == common.TopUpStatusExpired {
+			return common.TopUpStatusExpired
+		}
 		if isAlipayOrderExpired(topUp) && closeExpiredAlipayOrder(ctx, client, topUp) {
 			return common.TopUpStatusExpired
 		}
 		return common.TopUpStatusPending
 	default:
-		return common.TopUpStatusPending
+		return currentAlipayOrderStatus(topUp)
 	}
 }
 
@@ -452,11 +518,13 @@ func AlipayNotify(c *gin.Context) {
 	// 进程内锁只是优化；重复/并发通知的正确性由 RechargeAlipay 的数据库行锁保证。
 	LockOrder(outTradeNo)
 	defer UnlockOrder(outTradeNo)
-	alreadyDone, err := model.RechargeAlipay(outTradeNo, notifyReq.GetString("total_amount"), c.ClientIP())
+	alreadyDone, late, err := model.RechargeAlipay(outTradeNo, notifyReq.GetString("total_amount"), c.ClientIP())
 	if err != nil {
 		switch {
 		case errors.Is(err, model.ErrTopUpAmountMismatch):
 			logger.LogError(ctx, common.LogText("Alipay notify amount mismatch out_trade_no=%s total_amount=%q expected_money=%.2f", outTradeNo, notifyReq.GetString("total_amount"), topUp.Money))
+		case errors.Is(err, model.ErrTopUpLatePaymentRejected):
+			logger.LogError(ctx, common.LogText("Alipay notify late payment rejected outside grace out_trade_no=%s total_amount=%q created_at=%d", outTradeNo, notifyReq.GetString("total_amount"), topUp.CreateTime))
 		case errors.Is(err, model.ErrTopUpNotFound), errors.Is(err, model.ErrPaymentMethodMismatch), errors.Is(err, model.ErrTopUpStatusInvalid):
 			logger.LogWarn(ctx, common.LogText("Alipay notify settlement rejected out_trade_no=%s error=%q", outTradeNo, err.Error()))
 		default:
@@ -467,6 +535,8 @@ func AlipayNotify(c *gin.Context) {
 	}
 	if alreadyDone {
 		logger.LogInfo(ctx, common.LogText("Alipay duplicate notify ignored out_trade_no=%s", outTradeNo))
+	} else if late {
+		logger.LogWarn(ctx, common.LogText("Alipay LATE top-up succeeded via notify out_trade_no=%s", outTradeNo))
 	} else {
 		logger.LogInfo(ctx, common.LogText("Alipay top-up succeeded via notify out_trade_no=%s", outTradeNo))
 	}
