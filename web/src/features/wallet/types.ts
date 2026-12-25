@@ -39,6 +39,24 @@ export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
   url?: string
 }
 export type StripePaymentResponse = ApiResponse<{ pay_link: string }>
+export type AlipayPaymentResponse = ApiResponse<{
+  trade_no: string
+  qr_code: string
+  pay_money: string
+}>
+export type AlipayStatusResponse = ApiResponse<{
+  trade_no: string
+  status: TopupStatus | 'failed'
+}>
+
+/**
+ * Active Alipay QR payment session rendered by the QR dialog.
+ */
+export interface AlipayQrSession {
+  tradeNo: string
+  qrCode: string
+  payMoney: string
+}
 export type AffiliateCodeResponse = ApiResponse<string>
 export type AffiliateTransferResponse = ApiResponse
 export type CreemPaymentResponse = ApiResponse<{ checkout_url: string }>
@@ -122,6 +140,10 @@ export interface WaffoPayMethod {
 export interface TopupInfo {
   /** Whether online topup is enabled */
   enable_online_topup: boolean
+  /** Whether Alipay direct topup is enabled */
+  enable_alipay_topup?: boolean
+  /** Minimum topup amount for Alipay direct */
+  alipay_min_topup?: number
   /** Whether Stripe topup is enabled */
   enable_stripe_topup: boolean
   /** Available payment methods */

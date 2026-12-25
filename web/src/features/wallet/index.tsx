@@ -25,6 +25,7 @@ import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
+import { AlipayQrDialog } from './components/dialogs/alipay-qr-dialog'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
@@ -41,11 +42,13 @@ import {
   useCreemPayment,
   useWaffoPayment,
   useWaffoPancakePayment,
+  useAlipayPayment,
 } from './hooks'
 import {
   getDefaultPaymentType,
   getMinTopupAmount,
   dispatchSelectedPayment,
+  isAlipayDirectPayment,
 } from './lib'
 import type {
   UserWalletData,
@@ -108,6 +111,12 @@ export function Wallet(props: WalletProps) {
   const { processing: waffoProcessing, processWaffoPayment } = useWaffoPayment()
   const { processing: pancakeProcessing, processWaffoPancakePayment } =
     useWaffoPancakePayment()
+  const {
+    processing: alipayProcessing,
+    session: alipaySession,
+    startAlipayPayment,
+    clearAlipaySession,
+  } = useAlipayPayment()
 
   // Fetch and refresh user data
   const fetchUser = useCallback(async () => {
@@ -193,6 +202,14 @@ export function Wallet(props: WalletProps) {
   // Handle payment confirmation
   const handlePaymentConfirm = async () => {
     if (!selectedPaymentMethod) return
+
+    if (isAlipayDirectPayment(selectedPaymentMethod.type)) {
+      const started = await startAlipayPayment(topupAmount)
+      if (started) {
+        setConfirmDialogOpen(false)
+      }
+      return
+    }
 
     const success = await dispatchSelectedPayment(
       selectedPaymentMethod,
@@ -282,6 +299,11 @@ export function Wallet(props: WalletProps) {
     []
   )
 
+  const handleAlipaySuccess = useCallback(() => {
+    clearAlipaySession()
+    void fetchUser()
+  }, [clearAlipaySession, fetchUser])
+
   return (
     <>
       <SectionPageLayout>
@@ -360,7 +382,12 @@ export function Wallet(props: WalletProps) {
         paymentAmount={paymentAmount}
         paymentMethod={selectedPaymentMethod}
         calculating={calculating}
-        processing={processing || waffoProcessing || pancakeProcessing}
+        processing={
+          processing ||
+          waffoProcessing ||
+          pancakeProcessing ||
+          alipayProcessing
+        }
         discountRate={getDiscountRate()}
         usdExchangeRate={effectiveUsdExchangeRate}
       />
@@ -384,6 +411,15 @@ export function Wallet(props: WalletProps) {
         onConfirm={handleCreemConfirm}
         product={selectedCreemProduct}
         processing={creemProcessing}
+      />
+
+      <AlipayQrDialog
+        open={!!alipaySession}
+        onOpenChange={(open) => {
+          if (!open) clearAlipaySession()
+        }}
+        session={alipaySession}
+        onSuccess={handleAlipaySuccess}
       />
     </>
   )
