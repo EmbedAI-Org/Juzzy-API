@@ -332,6 +332,7 @@ export type BillingSettings = {
   AlipayPublicCert: string
   AlipayNotifyURL: string
   AlipayMinTopUp: number
+  AlipayLatePaymentGraceHours: number
   StripeApiSecret: string
   StripeWebhookSecret: string
   StripePriceId: string

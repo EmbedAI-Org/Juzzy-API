@@ -168,7 +168,7 @@ func main() {
 	service.StartSubscriptionQuotaResetTask()
 
 	// Reconcile pending Alipay direct orders (settle paid orders, expire abandoned ones)
-	controller.StartAlipayOrderReconcileTask()
+	controller.StartPaymentReconcileTask()
 
 	// Report this process as a system instance so the System Info page can show
 	// all currently alive nodes in multi-instance deployments.

@@ -21,6 +21,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
+import { RiskAcknowledgementDialog } from '@/components/risk-acknowledgement-dialog'
 import { StatusBadge } from '@/components/status-badge'
 import {
   AlertDialog,
@@ -81,6 +82,9 @@ export function BillingHistoryDialog({
   } = useBillingHistory()
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
+  const [forceConfirmTradeNo, setForceConfirmTradeNo] = useState<string | null>(
+    null
+  )
   const { copyToClipboard, copiedText } = useCopyToClipboard({ notify: false })
 
   const totalPages = Math.ceil(total / pageSize)
@@ -90,6 +94,15 @@ export function BillingHistoryDialog({
       const success = await handleCompleteOrder(confirmTradeNo)
       if (success) {
         setConfirmTradeNo(null)
+      }
+    }
+  }
+
+  const handleConfirmForceComplete = async () => {
+    if (forceConfirmTradeNo) {
+      const success = await handleCompleteOrder(forceConfirmTradeNo, true)
+      if (success) {
+        setForceConfirmTradeNo(null)
       }
     }
   }
@@ -266,8 +279,11 @@ export function BillingHistoryDialog({
                       </div>
 
                       {/* Admin Actions */}
-                      {isAdmin && record.status === 'pending' && (
-                        <div className='mt-4 flex justify-end'>
+                      {isAdmin &&
+                        (record.status === 'pending' ||
+                          (record.status === 'expired' &&
+                            record.payment_method === 'alipay_direct')) && (
+                        <div className='mt-4 flex justify-end gap-2'>
                           <Button
                             size='sm'
                             variant='outline'
@@ -276,6 +292,18 @@ export function BillingHistoryDialog({
                           >
                             {t('Complete Order')}
                           </Button>
+                          {record.payment_method === 'alipay_direct' && (
+                            <Button
+                              size='sm'
+                              variant='destructive'
+                              onClick={() =>
+                                setForceConfirmTradeNo(record.trade_no)
+                              }
+                              disabled={completing}
+                            >
+                              {t('Force Complete')}
+                            </Button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -349,6 +377,26 @@ export function BillingHistoryDialog({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Force Complete Order Dialog */}
+      <RiskAcknowledgementDialog
+        open={!!forceConfirmTradeNo}
+        onOpenChange={(open) => {
+          if (!open && !completing) setForceConfirmTradeNo(null)
+        }}
+        title={t('Force Complete Order')}
+        description={t(
+          'This action skips the Alipay payment verification and credits the user immediately. Only use it after confirming in the Alipay merchant console that the user has actually paid this order.'
+        )}
+        checklist={[
+          t(
+            'I confirmed in the Alipay merchant console that this order was paid in full and understand that force completion bypasses the automatic Alipay payment check.'
+          ),
+        ]}
+        confirmText={completing ? t('Processing...') : t('Confirm Force Complete')}
+        isLoading={completing}
+        onConfirm={() => void handleConfirmForceComplete()}
+      />
     </>
   )
 }

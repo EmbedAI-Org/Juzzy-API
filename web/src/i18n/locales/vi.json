@@ -7853,6 +7853,20 @@
     "Enter a valid http(s) Notify URL without query parameters or fragment": "Enter a valid http(s) Notify URL without query parameters or fragment",
     "In sandbox mode an empty Notify URL is allowed, but settlement then relies on status polling while the QR dialog stays open. Configure a public HTTPS URL to test asynchronous notifications.": "In sandbox mode an empty Notify URL is allowed, but settlement then relies on status polling while the QR dialog stays open. Configure a public HTTPS URL to test asynchronous notifications.",
     "In production mode, enabling Alipay requires a public http(s) Notify URL; when left blank, the server derives it from the callback address plus /api/alipay/notify. Localhost and private addresses are rejected.": "In production mode, enabling Alipay requires a public http(s) Notify URL; when left blank, the server derives it from the callback address plus /api/alipay/notify. Localhost and private addresses are rejected.",
-    "Leave blank to derive from the callback address plus /api/alipay/notify. Production mode requires a public URL.": "Leave blank to derive from the callback address plus /api/alipay/notify. Production mode requires a public URL."
+    "Leave blank to derive from the callback address plus /api/alipay/notify. Production mode requires a public URL.": "Leave blank to derive from the callback address plus /api/alipay/notify. Production mode requires a public URL.",
+    "Late payment grace period (hours)": "Late payment grace period (hours)",
+    "Auto-credit expired Alipay orders when a late payment succeeds within this many hours after order creation; 0 disables late auto-credit.": "Auto-credit expired Alipay orders when a late payment succeeds within this many hours after order creation; 0 disables late auto-credit.",
+    "Alipay late payment grace hours must be an integer between 0 and 720": "Alipay late payment grace hours must be an integer between 0 and 720",
+    "Enter a whole number between 0 and 720": "Enter a whole number between 0 and 720",
+    "Alipay client is not configured": "Alipay client is not configured",
+    "Alipay order query failed; cannot complete the order": "Alipay order query failed; cannot complete the order",
+    "Alipay order is not paid; cannot complete the order": "Alipay order is not paid; cannot complete the order",
+    "Alipay paid amount does not match the order amount": "Alipay paid amount does not match the order amount",
+    "Force Complete": "Force Complete",
+    "Force Complete Order": "Force Complete Order",
+    "This action skips the Alipay payment verification and credits the user immediately. Only use it after confirming in the Alipay merchant console that the user has actually paid this order.": "This action skips the Alipay payment verification and credits the user immediately. Only use it after confirming in the Alipay merchant console that the user has actually paid this order.",
+    "I confirmed in the Alipay merchant console that this order was paid in full and understand that force completion bypasses the automatic Alipay payment check.": "I confirmed in the Alipay merchant console that this order was paid in full and understand that force completion bypasses the automatic Alipay payment check.",
+    "Confirm Force Complete": "Confirm Force Complete",
+    "Force-completed top-up order {{trade_no}}": "Force-completed top-up order {{trade_no}}"
   }
 }

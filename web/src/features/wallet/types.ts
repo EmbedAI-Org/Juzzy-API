@@ -308,4 +308,5 @@ export interface BillingHistoryResponse {
  */
 export interface CompleteOrderRequest {
   trade_no: string
+  force?: boolean
 }

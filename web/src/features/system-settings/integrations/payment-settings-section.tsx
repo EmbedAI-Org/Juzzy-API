@@ -182,6 +182,11 @@ const paymentSchema = z.object({
       'Enter a valid http(s) Notify URL without query parameters or fragment'
     ),
   AlipayMinTopUp: z.coerce.number().min(1),
+  AlipayLatePaymentGraceHours: z.coerce
+    .number()
+    .int('Enter a whole number between 0 and 720')
+    .min(0, 'Enter a whole number between 0 and 720')
+    .max(720, 'Enter a whole number between 0 and 720'),
   StripeApiSecret: z.string(),
   StripeWebhookSecret: z.string(),
   StripePriceId: z.string(),
@@ -480,6 +485,7 @@ export function PaymentSettingsSection({
       AlipayPublicCert: values.AlipayPublicCert.trim(),
       AlipayNotifyURL: values.AlipayNotifyURL.trim(),
       AlipayMinTopUp: values.AlipayMinTopUp,
+      AlipayLatePaymentGraceHours: values.AlipayLatePaymentGraceHours,
       StripeApiSecret: values.StripeApiSecret.trim(),
       StripeWebhookSecret: values.StripeWebhookSecret.trim(),
       StripePriceId: values.StripePriceId.trim(),
@@ -536,6 +542,8 @@ export function PaymentSettingsSection({
       AlipayPublicCert: initialRef.current.AlipayPublicCert.trim(),
       AlipayNotifyURL: initialRef.current.AlipayNotifyURL.trim(),
       AlipayMinTopUp: initialRef.current.AlipayMinTopUp,
+      AlipayLatePaymentGraceHours:
+        initialRef.current.AlipayLatePaymentGraceHours,
       StripeApiSecret: initialRef.current.StripeApiSecret.trim(),
       StripeWebhookSecret: initialRef.current.StripeWebhookSecret.trim(),
       StripePriceId: initialRef.current.StripePriceId.trim(),
@@ -687,6 +695,16 @@ export function PaymentSettingsSection({
 
     if (sanitized.AlipayMinTopUp !== initial.AlipayMinTopUp) {
       updates.push({ key: 'AlipayMinTopUp', value: sanitized.AlipayMinTopUp })
+    }
+
+    if (
+      sanitized.AlipayLatePaymentGraceHours !==
+      initial.AlipayLatePaymentGraceHours
+    ) {
+      updates.push({
+        key: 'AlipayLatePaymentGraceHours',
+        value: sanitized.AlipayLatePaymentGraceHours,
+      })
     }
 
     // Save sandbox/enabled last so the server validates the resulting
@@ -1667,6 +1685,33 @@ export function PaymentSettingsSection({
                         <FormDescription>
                           {t(
                             'Leave blank to derive from the callback address plus /api/alipay/notify. Production mode requires a public URL.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayLatePaymentGraceHours'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Late payment grace period (hours)')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            step='1'
+                            min={0}
+                            max={720}
+                            {...safeNumberFieldProps(field)}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Auto-credit expired Alipay orders when a late payment succeeds within this many hours after order creation; 0 disables late auto-credit.'
                           )}
                         </FormDescription>
                         <FormMessage />

@@ -630,6 +630,7 @@ func GetAllTopUps(c *gin.Context) {
 
 type AdminCompleteTopupRequest struct {
 	TradeNo string `json:"trade_no"`
+	Force   bool   `json:"force"`
 }
 
 // AdminCompleteTopUp 管理员补单接口
@@ -644,9 +645,29 @@ func AdminCompleteTopUp(c *gin.Context) {
 	LockOrder(req.TradeNo)
 	defer UnlockOrder(req.TradeNo)
 
+	topUp := model.GetTopUpByTradeNo(req.TradeNo)
+	needsVerify := needsAlipayManualCompleteVerification(topUp)
+	forceBypass := req.Force && needsVerify
+
+	// 支付宝直连的 pending/expired 订单默认必须先向支付宝查单确认已支付且金额一致；
+	// 只有在管理员显式传 force=true 强制补单时才跳过该校验。
+	if needsVerify && !req.Force {
+		if err := verifyAlipayOrderPaidForManualComplete(c.Request.Context(), topUp); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+
 	if err := model.ManualCompleteTopUp(req.TradeNo, c.ClientIP()); err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if forceBypass {
+		logger.LogWarn(c.Request.Context(), common.LogText("Alipay manual completion bypassed payment verification trade_no=%s operator_id=%d target_user_id=%d client_ip=%s", req.TradeNo, c.GetInt("id"), topUp.UserId, c.ClientIP()))
+		recordManageAudit(c, "user.topup_force_complete", map[string]any{
+			"trade_no":       req.TradeNo,
+			"target_user_id": topUp.UserId,
+		})
 	}
 	common.ApiSuccess(c, nil)
 }

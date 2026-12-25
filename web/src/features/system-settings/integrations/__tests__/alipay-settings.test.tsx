@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -52,6 +52,7 @@ const defaults: PaymentValues = {
   AlipayPublicCert: '',
   AlipayNotifyURL: '',
   AlipayMinTopUp: 1,
+  AlipayLatePaymentGraceHours: 24,
   StripeApiSecret: '',
   StripeWebhookSecret: '',
   StripePriceId: '',
@@ -178,5 +179,45 @@ describe('Alipay direct settings', () => {
         'In sandbox mode an empty Notify URL is allowed, but settlement then relies on status polling while the QR dialog stays open. Configure a public HTTPS URL to test asynchronous notifications.'
       )
     ).toBeVisible()
+  })
+
+  it('rejects a fractional late payment grace period', async () => {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = await openAlipayTab()
+
+    const input = screen.getByRole('spinbutton', {
+      name: 'Late payment grace period (hours)',
+    })
+    await user.clear(input)
+    await user.type(input, '1.5')
+    await user.click(screen.getByRole('button', { name: 'Save all settings' }))
+
+    expect(
+      await screen.findByText('Enter a whole number between 0 and 720')
+    ).toBeVisible()
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('saves the late payment grace period', async () => {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = await openAlipayTab()
+
+    const input = screen.getByRole('spinbutton', {
+      name: 'Late payment grace period (hours)',
+    })
+    fireEvent.change(input, { target: { value: '12' } })
+    expect(input).toHaveValue(12)
+    await user.click(screen.getByRole('button', { name: 'Save all settings' }))
+
+    await waitFor(() =>
+      expect(request.mock.calls.map((call) => call[1])).toContainEqual({
+        key: 'AlipayLatePaymentGraceHours',
+        value: 12,
+      })
+    )
   })
 })

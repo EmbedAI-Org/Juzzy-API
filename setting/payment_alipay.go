@@ -24,6 +24,9 @@ var (
 	AlipayPublicCert = "" // 支付宝公钥证书 alipayCertPublicKey_RSA2.crt 内容
 	AlipayNotifyURL  = "" // 可选；留空时使用 <CallbackAddress>/api/alipay/notify
 	AlipayMinTopUp   = 1
+	// AlipayLatePaymentGraceHours 订单创建后多少小时内允许本地 expired 订单按支付宝
+	// 成功结果自动补入账；0 表示关闭迟到支付自动入账。
+	AlipayLatePaymentGraceHours = 24
 )
 
 // ResolveAlipayNotifyURL returns the configured notify URL, or derives it
@@ -80,6 +83,11 @@ func ValidateAlipayOption(key, value string) error {
 		v, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil || v < 1 {
 			return common.NewMessage("Alipay minimum top-up must be a positive integer")
+		}
+	case "AlipayLatePaymentGraceHours":
+		v, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || v < 0 || v > 24*30 {
+			return common.NewMessage("Alipay late payment grace hours must be an integer between 0 and 720")
 		}
 	case "AlipayNotifyURL":
 		v := strings.TrimSpace(value)
