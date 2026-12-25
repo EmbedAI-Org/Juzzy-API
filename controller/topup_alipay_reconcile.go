@@ -16,8 +16,11 @@ import (
 const (
 	alipayReconcileInterval  = 1 * time.Minute
 	alipayReconcileBatchSize = 20
-	alipayReconcileMinAge    = 1 * time.Minute
-	alipayReconcileCallerIP  = "alipay-reconcile"
+	// Leave at least half of each tick's budget for pending orders even when
+	// recently expired orders are numerous.
+	alipayReconcileExpiredBatchSize = 10
+	alipayReconcileMinAge           = 1 * time.Minute
+	alipayReconcileCallerIP         = "alipay-reconcile"
 	// Recently expired orders are re-queried for this window after expiry so a
 	// late payment around the expiry moment can still be picked up even if the
 	// async notification is delayed or lost.
@@ -27,6 +30,15 @@ const (
 var (
 	alipayReconcileOnce    sync.Once
 	alipayReconcileRunning atomic.Bool
+
+	// Cursors rotate through each query so a full batch of old unchanged rows
+	// cannot starve newer orders.
+	alipayReconcileExpiredCursor atomic.Int64
+	alipayReconcilePendingCursor atomic.Int64
+	// Orders whose late-payment re-check reached a final outcome (closed or not
+	// found) are not queried again during the same expired window.
+	alipayExpiredRecheckDone        sync.Map // tradeNo -> time.Time
+	alipayExpiredRecheckCleanupNano atomic.Int64
 )
 
 // StartAlipayOrderReconcileTask starts the master-only background task that
@@ -72,11 +84,31 @@ func runAlipayReconcileOnce() {
 	expiredCreatedAfter := now.Add(-(alipayPayValidDuration + alipayReconcileExpiredWindow)).Unix()
 	expiredCreatedBefore := now.Add(-alipayPayValidDuration).Unix()
 
+	lastCleanup := alipayExpiredRecheckCleanupNano.Load()
+	if now.UnixNano()-lastCleanup > int64(alipayQueryTimeRetention) &&
+		alipayExpiredRecheckCleanupNano.CompareAndSwap(lastCleanup, now.UnixNano()) {
+		cleanupCutoff := now.Add(-alipayQueryTimeRetention)
+		alipayExpiredRecheckDone.Range(func(key, value any) bool {
+			if checkedAt, ok := value.(time.Time); ok && checkedAt.Before(cleanupCutoff) {
+				alipayExpiredRecheckDone.Delete(key)
+			}
+			return true
+		})
+	}
+
 	processed := 0
-	expiredTopUps, err := model.GetExpiredAlipayTopUpsForLateCheck(expiredCreatedAfter, expiredCreatedBefore, alipayReconcileBatchSize)
+	expiredAfterID := int(alipayReconcileExpiredCursor.Load())
+	expiredTopUps, err := model.GetExpiredAlipayTopUpsForLateCheck(
+		expiredCreatedAfter, expiredCreatedBefore, expiredAfterID, alipayReconcileExpiredBatchSize,
+	)
 	if err != nil {
 		logger.LogError(ctx, common.LogText("Alipay reconciliation failed to list recently expired orders: %q", err.Error()))
 	} else {
+		if len(expiredTopUps) < alipayReconcileExpiredBatchSize {
+			alipayReconcileExpiredCursor.Store(0)
+		} else {
+			alipayReconcileExpiredCursor.Store(int64(expiredTopUps[len(expiredTopUps)-1].Id))
+		}
 		for _, topUp := range expiredTopUps {
 			if topUp == nil || topUp.Status != common.TopUpStatusExpired {
 				continue
@@ -84,8 +116,14 @@ func runAlipayReconcileOnce() {
 			if !model.IsAlipayLateSettlementAllowed(topUp) {
 				continue
 			}
-			settleAlipayOrderByQuery(ctx, client, topUp, alipayReconcileCallerIP)
+			if _, done := alipayExpiredRecheckDone.Load(topUp.TradeNo); done {
+				continue
+			}
+			status, stopRecheck := settleAlipayOrderByQuery(ctx, client, topUp, alipayReconcileCallerIP)
 			processed++
+			if stopRecheck && status != common.TopUpStatusSuccess {
+				alipayExpiredRecheckDone.Store(topUp.TradeNo, now)
+			}
 		}
 	}
 
@@ -93,10 +131,16 @@ func runAlipayReconcileOnce() {
 	if remaining <= 0 {
 		return
 	}
-	pendingTopUps, err := model.GetPendingAlipayTopUpsBefore(cutoff, remaining)
+	pendingAfterID := int(alipayReconcilePendingCursor.Load())
+	pendingTopUps, err := model.GetPendingAlipayTopUpsBefore(cutoff, pendingAfterID, remaining)
 	if err != nil {
 		logger.LogError(ctx, common.LogText("Alipay reconciliation failed to list pending orders: %q", err.Error()))
 		return
+	}
+	if len(pendingTopUps) < remaining {
+		alipayReconcilePendingCursor.Store(0)
+	} else {
+		alipayReconcilePendingCursor.Store(int64(pendingTopUps[len(pendingTopUps)-1].Id))
 	}
 	for _, topUp := range pendingTopUps {
 		if topUp == nil || topUp.Status != common.TopUpStatusPending {

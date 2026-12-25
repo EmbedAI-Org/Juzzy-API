@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -75,6 +76,10 @@ func restoreAlipaySettings(t *testing.T) {
 		setting.AlipayLatePaymentGraceHours = orig.lateGraceHours
 		alipayClientProvider = orig.provider
 		alipayStatusQueryTimes = sync.Map{}
+		alipayExpiredRecheckDone = sync.Map{}
+		alipayExpiredRecheckCleanupNano.Store(0)
+		alipayReconcileExpiredCursor.Store(0)
+		alipayReconcilePendingCursor.Store(0)
 	})
 }
 
@@ -202,6 +207,36 @@ func insertAlipayControllerTestTopUp(t *testing.T, tradeNo string, userID int, a
 		Status:          common.TopUpStatusPending,
 	}
 	require.NoError(t, model.DB.Create(topUp).Error)
+}
+
+func TestGetAlipayClientCachesByConfig(t *testing.T) {
+	restoreAlipaySettings(t)
+	certPEM, priv := generateAlipayTestCert(t)
+	setting.AlipayAppID = testAlipayAppID
+	setting.AlipayPrivateKey = encodeAlipayTestPrivateKey(t, priv)
+	setting.AlipayAppCert = certPEM
+	setting.AlipayRootCert = certPEM
+	setting.AlipayPublicCert = certPEM
+	setting.AlipaySandbox = true
+
+	first := GetAlipayClient()
+	require.NotNil(t, first)
+	assert.Same(t, first, GetAlipayClient())
+
+	setting.AlipaySandbox = false
+	second := GetAlipayClient()
+	require.NotNil(t, second)
+	assert.NotSame(t, first, second)
+	assert.Same(t, second, GetAlipayClient())
+
+	setting.AlipayAppID = "2021000000000002"
+	third := GetAlipayClient()
+	require.NotNil(t, third)
+	assert.NotSame(t, second, third)
+	assert.Equal(t, "2021000000000002", third.AppId)
+
+	setting.AlipayAppCert = ""
+	assert.Nil(t, GetAlipayClient())
 }
 
 func TestAlipayWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
@@ -686,6 +721,89 @@ func TestAlipayReconcileClosesExpiredWaitingOrder(t *testing.T) {
 	var user model.User
 	require.NoError(t, model.DB.First(&user, 312).Error)
 	assert.Equal(t, 0, user.Quota)
+}
+
+func TestAlipayReconcileRotatesPendingBatch(t *testing.T) {
+	restoreAlipaySettings(t)
+	setupAlipayTestDB(t)
+	setupAlipayEnabledForTest(t)
+
+	const userID = 315
+	const orderCount = 25
+	const newestTradeNo = "alipay-reconcile-rotate-24"
+	queryCalls := 0
+	newestQueried := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/trade/query") {
+			body, _ := io.ReadAll(r.Body)
+			queryCalls++
+			if strings.Contains(string(body), newestTradeNo) {
+				newestQueried++
+			}
+			_, _ = w.Write([]byte(`{"trade_no":"2026122422001400000000000010","out_trade_no":"mock","trade_status":"WAIT_BUYER_PAY","total_amount":"7.30"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	alipayClientProvider = func() *alipayv3.ClientV3 {
+		return buildAlipayTestClient(t, server.URL)
+	}
+
+	insertAlipayControllerTestUser(t, userID, 0)
+	for i := range orderCount {
+		insertAlipayControllerTestTopUp(t, fmt.Sprintf("alipay-reconcile-rotate-%02d", i), userID, 1, 7.30)
+	}
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("user_id = ?", userID).
+		Update("create_time", time.Now().Add(-2*time.Minute).Unix()).Error)
+
+	runAlipayReconcileOnce()
+	runAlipayReconcileOnce()
+
+	assert.Equal(t, orderCount, queryCalls)
+	assert.Equal(t, 1, newestQueried)
+}
+
+func TestAlipayReconcileStopsRecheckingClosedExpiredOrders(t *testing.T) {
+	restoreAlipaySettings(t)
+	setupAlipayTestDB(t)
+	setupAlipayEnabledForTest(t)
+
+	const tradeNo = "alipay-reconcile-closed-once"
+	queryCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/trade/query") {
+			queryCalls++
+			if queryCalls == 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"code":"ACQ.SYSTEM_ERROR","message":"mock failure"}`))
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"trade_no":"2026122422001400000000000011","out_trade_no":%q,"trade_status":"TRADE_CLOSED","total_amount":"7.30"}`, tradeNo)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	alipayClientProvider = func() *alipayv3.ClientV3 {
+		return buildAlipayTestClient(t, server.URL)
+	}
+
+	insertAlipayControllerTestUser(t, 316, 0)
+	insertAlipayControllerTestTopUp(t, tradeNo, 316, 1, 7.30)
+	require.NoError(t, model.UpdatePendingTopUpStatus(tradeNo, model.PaymentProviderAlipay, common.TopUpStatusExpired))
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", tradeNo).
+		Update("create_time", time.Now().Add(-16*time.Minute).Unix()).Error)
+
+	// A transient query failure is retried on the next pass.
+	runAlipayReconcileOnce()
+	assert.Equal(t, 1, queryCalls)
+	// A definitive closed result is final for this expired window.
+	runAlipayReconcileOnce()
+	assert.Equal(t, 2, queryCalls)
+	runAlipayReconcileOnce()
+	assert.Equal(t, 2, queryCalls)
+	assert.Equal(t, common.TopUpStatusExpired, model.GetTopUpByTradeNo(tradeNo).Status)
 }
 
 func TestAlipayNotifyLatePaymentWithinGraceCredits(t *testing.T) {

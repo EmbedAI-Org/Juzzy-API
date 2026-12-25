@@ -87,27 +87,67 @@ func recordAlipayQueryTime(tradeNo string, now time.Time) {
 	})
 }
 
-// GetAlipayClient 按当前配置构建支付宝 V3 客户端（公钥证书模式）。
+type alipayClientConfigKey struct {
+	appID      string
+	privateKey string
+	appCert    string
+	rootCert   string
+	publicCert string
+	sandbox    bool
+}
+
+type alipayClientCacheState struct {
+	mu          sync.Mutex
+	initialized bool
+	key         alipayClientConfigKey
+	client      *alipayv3.ClientV3
+}
+
+var alipayClientCache alipayClientCacheState
+
+// GetAlipayClient 按当前配置构建支付宝 V3 客户端（公钥证书模式），配置未变化时复用。
 func GetAlipayClient() *alipayv3.ClientV3 {
 	appID := strings.TrimSpace(setting.AlipayAppID)
 	privateKey := strings.TrimSpace(setting.AlipayPrivateKey)
-	if appID == "" || privateKey == "" || strings.TrimSpace(setting.AlipayAppCert) == "" ||
-		strings.TrimSpace(setting.AlipayRootCert) == "" || strings.TrimSpace(setting.AlipayPublicCert) == "" {
+	appCert := setting.AlipayAppCert
+	rootCert := setting.AlipayRootCert
+	publicCert := setting.AlipayPublicCert
+	if appID == "" || privateKey == "" || strings.TrimSpace(appCert) == "" ||
+		strings.TrimSpace(rootCert) == "" || strings.TrimSpace(publicCert) == "" {
+		alipayClientCache.mu.Lock()
+		alipayClientCache.initialized = false
+		alipayClientCache.key = alipayClientConfigKey{}
+		alipayClientCache.client = nil
+		alipayClientCache.mu.Unlock()
 		return nil
 	}
-	client, err := alipayv3.NewClientV3(appID, privateKey, !setting.AlipaySandbox)
+
+	key := alipayClientConfigKey{
+		appID:      appID,
+		privateKey: privateKey,
+		appCert:    appCert,
+		rootCert:   rootCert,
+		publicCert: publicCert,
+		sandbox:    setting.AlipaySandbox,
+	}
+	alipayClientCache.mu.Lock()
+	defer alipayClientCache.mu.Unlock()
+	if alipayClientCache.initialized && alipayClientCache.key == key {
+		return alipayClientCache.client
+	}
+
+	var client *alipayv3.ClientV3
+	built, err := alipayv3.NewClientV3(appID, privateKey, !key.sandbox)
 	if err != nil {
 		common.SysError(common.LogText("failed to create Alipay client: %s", err.Error()))
-		return nil
-	}
-	if err := client.SetCert(
-		[]byte(setting.AlipayAppCert),
-		[]byte(setting.AlipayRootCert),
-		[]byte(setting.AlipayPublicCert),
-	); err != nil {
+	} else if err := built.SetCert([]byte(appCert), []byte(rootCert), []byte(publicCert)); err != nil {
 		common.SysError(common.LogText("failed to load Alipay certificates: %s", err.Error()))
-		return nil
+	} else {
+		client = built
 	}
+	alipayClientCache.key = key
+	alipayClientCache.client = client
+	alipayClientCache.initialized = true
 	return client
 }
 
@@ -377,10 +417,15 @@ func queryAlipayOrderAndSettle(ctx context.Context, topUp *model.TopUp, callerIp
 	if client == nil {
 		return currentAlipayOrderStatus(topUp)
 	}
-	return settleAlipayOrderByQuery(ctx, client, topUp, callerIp)
+	status, _ := settleAlipayOrderByQuery(ctx, client, topUp, callerIp)
+	return status
 }
 
-func settleAlipayOrderByQuery(ctx context.Context, client *alipayv3.ClientV3, topUp *model.TopUp, callerIp string) string {
+// settleAlipayOrderByQuery queries Alipay and settles or expires the order. The
+// second result reports whether the outcome is final for the reconciliation
+// re-check: transient query or database failures return false so a later pass
+// retries the order.
+func settleAlipayOrderByQuery(ctx context.Context, client *alipayv3.ClientV3, topUp *model.TopUp, callerIp string) (string, bool) {
 	bm := gopay.BodyMap{}
 	bm.Set("out_trade_no", topUp.TradeNo)
 	queryCtx, cancel := context.WithTimeout(ctx, alipayQueryTimeout)
@@ -388,23 +433,23 @@ func settleAlipayOrderByQuery(ctx context.Context, client *alipayv3.ClientV3, to
 	rsp, err := client.TradeQuery(queryCtx, bm)
 	if err != nil {
 		logger.LogWarn(ctx, common.LogText("Alipay trade query failed trade_no=%s error=%q", topUp.TradeNo, err.Error()))
-		return currentAlipayOrderStatus(topUp)
+		return currentAlipayOrderStatus(topUp), false
 	}
 	if rsp == nil {
-		return currentAlipayOrderStatus(topUp)
+		return currentAlipayOrderStatus(topUp), false
 	}
 	if rsp.StatusCode != http.StatusOK {
 		if strings.EqualFold(rsp.ErrResponse.Code, alipayTradeNotExistCode) {
 			if topUp.Status == common.TopUpStatusExpired {
-				return common.TopUpStatusExpired
+				return common.TopUpStatusExpired, true
 			}
 			if isAlipayOrderExpired(topUp) && markAlipayOrderExpired(ctx, topUp, "query_trade_not_exist") {
-				return common.TopUpStatusExpired
+				return common.TopUpStatusExpired, true
 			}
-			return common.TopUpStatusPending
+			return common.TopUpStatusPending, false
 		}
 		logger.LogWarn(ctx, common.LogText("Alipay trade query rejected trade_no=%s status_code=%d code=%q message=%q", topUp.TradeNo, rsp.StatusCode, rsp.ErrResponse.Code, rsp.ErrResponse.Message))
-		return currentAlipayOrderStatus(topUp)
+		return currentAlipayOrderStatus(topUp), false
 	}
 
 	switch rsp.TradeStatus {
@@ -414,14 +459,17 @@ func settleAlipayOrderByQuery(ctx context.Context, client *alipayv3.ClientV3, to
 			switch {
 			case errors.Is(err, model.ErrTopUpAmountMismatch):
 				logger.LogError(ctx, common.LogText("Alipay query amount mismatch trade_no=%s paid_amount=%q expected_money=%.2f", topUp.TradeNo, rsp.TotalAmount, topUp.Money))
+				return currentAlipayOrderStatus(topUp), true
 			case errors.Is(err, model.ErrTopUpLatePaymentRejected):
 				logger.LogError(ctx, common.LogText("Alipay query late payment rejected outside grace trade_no=%s paid_amount=%q created_at=%d", topUp.TradeNo, rsp.TotalAmount, topUp.CreateTime))
+				return currentAlipayOrderStatus(topUp), true
 			case errors.Is(err, model.ErrPaymentMethodMismatch), errors.Is(err, model.ErrTopUpStatusInvalid), errors.Is(err, model.ErrTopUpNotFound):
 				logger.LogWarn(ctx, common.LogText("Alipay query settlement rejected trade_no=%s error=%q", topUp.TradeNo, err.Error()))
+				return currentAlipayOrderStatus(topUp), true
 			default:
 				logger.LogError(ctx, common.LogText("Alipay query settlement failed trade_no=%s error=%q", topUp.TradeNo, err.Error()))
+				return currentAlipayOrderStatus(topUp), false
 			}
-			return currentAlipayOrderStatus(topUp)
 		}
 		alipayStatusQueryTimes.Delete(topUp.TradeNo)
 		if alreadyDone {
@@ -431,25 +479,25 @@ func settleAlipayOrderByQuery(ctx context.Context, client *alipayv3.ClientV3, to
 		} else {
 			logger.LogInfo(ctx, common.LogText("Alipay top-up succeeded via query trade_no=%s", topUp.TradeNo))
 		}
-		return common.TopUpStatusSuccess
+		return common.TopUpStatusSuccess, true
 	case alipayTradeStatusClosed:
 		if topUp.Status == common.TopUpStatusExpired {
-			return common.TopUpStatusExpired
+			return common.TopUpStatusExpired, true
 		}
 		if markAlipayOrderExpired(ctx, topUp, "query_trade_closed") {
-			return common.TopUpStatusExpired
+			return common.TopUpStatusExpired, true
 		}
-		return common.TopUpStatusPending
+		return common.TopUpStatusPending, false
 	case alipayTradeStatusWaitBuyerPay:
 		if topUp.Status == common.TopUpStatusExpired {
-			return common.TopUpStatusExpired
+			return common.TopUpStatusExpired, false
 		}
 		if isAlipayOrderExpired(topUp) && closeExpiredAlipayOrder(ctx, client, topUp) {
-			return common.TopUpStatusExpired
+			return common.TopUpStatusExpired, true
 		}
-		return common.TopUpStatusPending
+		return common.TopUpStatusPending, false
 	default:
-		return currentAlipayOrderStatus(topUp)
+		return currentAlipayOrderStatus(topUp), false
 	}
 }
 

@@ -22,10 +22,10 @@ type TopUp struct {
 	Money           float64 `json:"money"`
 	TradeNo         string  `json:"trade_no" gorm:"unique;type:varchar(255);index"`
 	PaymentMethod   string  `json:"payment_method" gorm:"type:varchar(50)"`
-	PaymentProvider string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
-	CreateTime      int64   `json:"create_time"`
+	PaymentProvider string  `json:"payment_provider" gorm:"type:varchar(50);default:'';index:idx_top_ups_provider_status_create,priority:1"`
+	CreateTime      int64   `json:"create_time" gorm:"index:idx_top_ups_provider_status_create,priority:3"`
 	CompleteTime    int64   `json:"complete_time"`
-	Status          string  `json:"status"`
+	Status          string  `json:"status" gorm:"type:varchar(20);index:idx_top_ups_provider_status_create,priority:2"`
 }
 
 const (
@@ -152,33 +152,36 @@ func GetTopUpByTradeNo(tradeNo string) *TopUp {
 }
 
 // GetPendingAlipayTopUpsBefore returns a batch of pending Alipay direct orders
-// created no later than createdBefore, for background reconciliation.
-func GetPendingAlipayTopUpsBefore(createdBefore int64, limit int) ([]*TopUp, error) {
+// created no later than createdBefore, for background reconciliation. Passing
+// afterID advances the scan past previously processed orders.
+func GetPendingAlipayTopUpsBefore(createdBefore int64, afterID int, limit int) ([]*TopUp, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
+	query := DB.Where("payment_provider = ? AND status = ? AND create_time <= ?",
+		PaymentProviderAlipay, common.TopUpStatusPending, createdBefore)
+	if afterID > 0 {
+		query = query.Where("id > ?", afterID)
+	}
 	var topUps []*TopUp
-	err := DB.Where("payment_provider = ? AND status = ? AND create_time <= ?",
-		PaymentProviderAlipay, common.TopUpStatusPending, createdBefore).
-		Order("id asc").
-		Limit(limit).
-		Find(&topUps).Error
+	err := query.Order("id asc").Limit(limit).Find(&topUps).Error
 	return topUps, err
 }
 
 // GetExpiredAlipayTopUpsForLateCheck returns expired Alipay direct orders created
 // within [createdAfter, createdBefore], used to re-check orders that expired
-// recently for a possible late payment.
-func GetExpiredAlipayTopUpsForLateCheck(createdAfter, createdBefore int64, limit int) ([]*TopUp, error) {
+// recently for a possible late payment. Passing afterID advances the scan.
+func GetExpiredAlipayTopUpsForLateCheck(createdAfter, createdBefore int64, afterID int, limit int) ([]*TopUp, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
+	query := DB.Where("payment_provider = ? AND status = ? AND create_time >= ? AND create_time <= ?",
+		PaymentProviderAlipay, common.TopUpStatusExpired, createdAfter, createdBefore)
+	if afterID > 0 {
+		query = query.Where("id > ?", afterID)
+	}
 	var topUps []*TopUp
-	err := DB.Where("payment_provider = ? AND status = ? AND create_time >= ? AND create_time <= ?",
-		PaymentProviderAlipay, common.TopUpStatusExpired, createdAfter, createdBefore).
-		Order("id asc").
-		Limit(limit).
-		Find(&topUps).Error
+	err := query.Order("id asc").Limit(limit).Find(&topUps).Error
 	return topUps, err
 }
 

@@ -1,14 +1,21 @@
 package model
 
 import (
+	"fmt"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/glebarez/sqlite"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 func insertAlipayTopUpForTest(t *testing.T, tradeNo string, userID int, amount int64, money float64, provider string) {
@@ -30,6 +37,127 @@ func setAlipayTopUpCreateTimeForTest(t *testing.T, tradeNo string, createTime in
 	t.Helper()
 	require.NoError(t, DB.Model(&TopUp{}).Where("trade_no = ?", tradeNo).
 		Update("create_time", createTime).Error)
+}
+
+type legacyTopUpForReconcileIndexTest struct {
+	Id              int
+	UserId          int `gorm:"index"`
+	Amount          int64
+	Money           float64
+	TradeNo         string `gorm:"unique;type:varchar(255);index"`
+	PaymentMethod   string `gorm:"type:varchar(50)"`
+	PaymentProvider string `gorm:"type:varchar(50);default:''"`
+	CreateTime      int64
+	CompleteTime    int64
+	Status          string
+}
+
+func TestTopUpReconcileIndexDatabaseMatrix(t *testing.T) {
+	const indexName = "idx_top_ups_provider_status_create"
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			switch dialect {
+			case "sqlite":
+				driver = sqlite.Open(":memory:")
+			case "mysql":
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN is not configured")
+				}
+				driver = mysql.Open(dsn)
+			case "postgres":
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN is not configured")
+				}
+				driver = postgres.Open(dsn)
+			}
+			tablePrefix := fmt.Sprintf("topup_reconcile_idx_%d_", time.Now().UnixNano())
+			db, err := gorm.Open(driver, &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: tablePrefix}})
+			require.NoError(t, err)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
+			tableName := tablePrefix + "top_ups"
+
+			for _, upgrade := range []bool{false, true} {
+				t.Run(fmt.Sprintf("upgrade=%v", upgrade), func(t *testing.T) {
+					migrator := db.Migrator()
+					t.Cleanup(func() {
+						assert.NoError(t, migrator.DropTable(&TopUp{}))
+					})
+					var originalIndexes []gorm.Index
+					if upgrade {
+						require.NoError(t, db.Table(tableName).AutoMigrate(&legacyTopUpForReconcileIndexTest{}))
+						row := legacyTopUpForReconcileIndexTest{
+							UserId: 1, Amount: 2, Money: 7.30, TradeNo: "legacy-trade-no",
+							PaymentMethod: PaymentMethodAlipay, PaymentProvider: PaymentProviderAlipay,
+							CreateTime: 100, Status: common.TopUpStatusPending,
+						}
+						require.NoError(t, db.Table(tableName).Create(&row).Error)
+						originalIndexes, err = migrator.GetIndexes(tableName)
+						require.NoError(t, err)
+					}
+					for range 2 {
+						require.NoError(t, db.AutoMigrate(&TopUp{}))
+					}
+
+					require.True(t, migrator.HasIndex(&TopUp{}, indexName))
+					var columns []string
+					if dialect == "postgres" {
+						require.NoError(t, db.Raw(`
+SELECT attribute.attname
+FROM pg_catalog.pg_index AS index_meta
+CROSS JOIN LATERAL unnest(index_meta.indkey) WITH ORDINALITY AS index_column(attnum, ordinal_position)
+JOIN pg_catalog.pg_attribute AS attribute
+  ON attribute.attrelid = index_meta.indrelid AND attribute.attnum = index_column.attnum
+WHERE index_meta.indexrelid = to_regclass(?)
+ORDER BY index_column.ordinal_position
+`, indexName).Scan(&columns).Error)
+					} else {
+						indexes, err := migrator.GetIndexes(&TopUp{})
+						require.NoError(t, err)
+						for _, index := range indexes {
+							if index.Name() == indexName {
+								columns = index.Columns()
+								break
+							}
+						}
+					}
+					assert.Equal(t, []string{"payment_provider", "status", "create_time"}, columns)
+
+					if upgrade {
+						indexes, err := migrator.GetIndexes(tableName)
+						require.NoError(t, err)
+						byName := make(map[string]gorm.Index, len(indexes))
+						for _, index := range indexes {
+							byName[index.Name()] = index
+						}
+						for _, original := range originalIndexes {
+							preserved, ok := byName[original.Name()]
+							require.True(t, ok, "existing index %s must remain", original.Name())
+							assert.Equal(t, original.Columns(), preserved.Columns(), original.Name())
+							originalUnique, originalKnown := original.Unique()
+							preservedUnique, preservedKnown := preserved.Unique()
+							assert.Equal(t, originalKnown, preservedKnown, original.Name())
+							assert.Equal(t, originalUnique, preservedUnique, original.Name())
+						}
+						var row TopUp
+						require.NoError(t, db.Where("trade_no = ?", "legacy-trade-no").First(&row).Error)
+						assert.Equal(t, PaymentProviderAlipay, row.PaymentProvider)
+						assert.Equal(t, common.TopUpStatusPending, row.Status)
+						assert.Equal(t, int64(100), row.CreateTime)
+
+						duplicate := row
+						duplicate.Id = 0
+						assert.Error(t, db.Create(&duplicate).Error)
+					}
+				})
+			}
+		})
+	}
 }
 
 func TestRechargeAlipaySuccessAndIdempotent(t *testing.T) {

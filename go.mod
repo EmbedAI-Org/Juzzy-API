@@ -55,9 +55,9 @@ require (
 	golang.org/x/image v0.41.0
 	golang.org/x/net v0.55.0
 	golang.org/x/oauth2 v0.36.0
-	golang.org/x/sync v0.21.0
-	golang.org/x/sys v0.46.0
-	golang.org/x/text v0.38.0
+	golang.org/x/sync v0.20.0
+	golang.org/x/sys v0.45.0
+	golang.org/x/text v0.37.0
 	gopkg.in/yaml.v3 v3.0.1
 	gorm.io/driver/mysql v1.5.7
 	gorm.io/driver/postgres v1.5.9
@@ -187,3 +187,5 @@ replace github.com/QuantumNous/new-api/relaykit => ./relaykit
 replace github.com/QuantumNous/new-api/tokenkit => ./tokenkit
 
 replace github.com/go-pay/gopay => github.com/EmbedAI-Org/Juzzy-Gopay v0.0.0-20260822101907-68245f430d6b
+
+replace golang.org/x/crypto v0.53.0 => golang.org/x/crypto v0.52.0
