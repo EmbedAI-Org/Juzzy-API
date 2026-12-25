@@ -51,7 +51,7 @@ require (
 	github.com/tiktoken-go/tokenizer v0.8.1 // indirect
 	github.com/waffo-com/waffo-go v1.3.2
 	github.com/yapingcat/gomedia v0.0.0-20240906162731-17feea57090c
-	golang.org/x/crypto v0.52.0
+	golang.org/x/crypto v0.53.0
 	golang.org/x/image v0.41.0
 	golang.org/x/net v0.55.0
 	golang.org/x/oauth2 v0.36.0
@@ -77,6 +77,9 @@ require (
 	github.com/go-faster/city v1.0.1 // indirect
 	github.com/go-faster/errors v0.7.1 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.6 // indirect
+	github.com/go-pay/util v0.0.4 // indirect
+	github.com/go-pay/xlog v0.0.3 // indirect
+	github.com/go-pay/xtime v0.0.2 // indirect
 	github.com/hashicorp/go-version v1.8.0 // indirect
 	github.com/paulmach/orb v0.12.0 // indirect
 	github.com/pierrec/lz4/v4 v4.1.25 // indirect
@@ -173,6 +176,8 @@ require (
 	github.com/QuantumNous/new-api/pluginkit v0.0.0
 	github.com/QuantumNous/new-api/relaykit v0.3.8
 	github.com/QuantumNous/new-api/tokenkit v0.0.0
+	github.com/go-pay/crypto v0.0.3
+	github.com/go-pay/gopay v1.5.123
 )
 
 replace github.com/QuantumNous/new-api/pluginkit => ./pluginkit
@@ -180,3 +185,7 @@ replace github.com/QuantumNous/new-api/pluginkit => ./pluginkit
 replace github.com/QuantumNous/new-api/relaykit => ./relaykit
 
 replace github.com/QuantumNous/new-api/tokenkit => ./tokenkit
+
+replace github.com/go-pay/gopay => github.com/EmbedAI-Org/Juzzy-Gopay v0.0.0-20260822101907-68245f430d6b
+
+replace golang.org/x/crypto v0.53.0 => golang.org/x/crypto v0.52.0

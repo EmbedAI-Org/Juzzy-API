@@ -95,6 +95,16 @@ func InitOptionMap() {
 	common.OptionMap["Price"] = strconv.FormatFloat(operation_setting.Price, 'f', -1, 64)
 	common.OptionMap["USDExchangeRate"] = strconv.FormatFloat(operation_setting.USDExchangeRate, 'f', -1, 64)
 	common.OptionMap["MinTopUp"] = strconv.Itoa(operation_setting.MinTopUp)
+	common.OptionMap["AlipayEnabled"] = strconv.FormatBool(setting.AlipayEnabled)
+	common.OptionMap["AlipaySandbox"] = strconv.FormatBool(setting.AlipaySandbox)
+	common.OptionMap["AlipayAppID"] = setting.AlipayAppID
+	common.OptionMap["AlipayPrivateKey"] = setting.AlipayPrivateKey
+	common.OptionMap["AlipayAppCert"] = setting.AlipayAppCert
+	common.OptionMap["AlipayRootCert"] = setting.AlipayRootCert
+	common.OptionMap["AlipayPublicCert"] = setting.AlipayPublicCert
+	common.OptionMap["AlipayNotifyURL"] = setting.AlipayNotifyURL
+	common.OptionMap["AlipayMinTopUp"] = strconv.Itoa(setting.AlipayMinTopUp)
+	common.OptionMap["AlipayLatePaymentGraceHours"] = strconv.Itoa(setting.AlipayLatePaymentGraceHours)
 	common.OptionMap["StripeMinTopUp"] = strconv.Itoa(setting.StripeMinTopUp)
 	common.OptionMap["StripeApiSecret"] = setting.StripeApiSecret
 	common.OptionMap["StripeWebhookSecret"] = setting.StripeWebhookSecret
@@ -246,6 +256,9 @@ func validateOptionValue(key string, value string) error {
 	if err := operation_setting.ValidateEpaySignOption(key, value); err != nil {
 		return err
 	}
+	if err := setting.ValidateAlipayOption(key, value); err != nil {
+		return err
+	}
 	if err := operation_setting.ValidateModelSquareOption(key, value); err != nil {
 		return err
 	}
@@ -288,6 +301,65 @@ func validateOptionValue(key string, value string) error {
 	return nil
 }
 
+func isAlipayNotifyConfigOption(key string) bool {
+	switch key {
+	case "AlipayEnabled", "AlipaySandbox", "AlipayNotifyURL", "ServerAddress", "CustomCallbackAddress":
+		return true
+	default:
+		return false
+	}
+}
+
+// validateAlipayNotifyTransition validates the effective Alipay configuration
+// after applying the given option overrides. Production mode must have a
+// public http(s) notify URL so settlement does not rely solely on polling.
+func validateAlipayNotifyTransition(overrides map[string]string) error {
+	if len(overrides) == 0 {
+		return nil
+	}
+	relevant := false
+	for key := range overrides {
+		if isAlipayNotifyConfigOption(key) {
+			relevant = true
+			break
+		}
+	}
+	if !relevant {
+		return nil
+	}
+
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+
+	enabled := setting.AlipayEnabled
+	if value, ok := overrides["AlipayEnabled"]; ok {
+		enabled = value == "true"
+	}
+	sandbox := setting.AlipaySandbox
+	if value, ok := overrides["AlipaySandbox"]; ok {
+		sandbox = value == "true"
+	}
+	if !enabled || sandbox {
+		return nil
+	}
+
+	notifyURL := setting.AlipayNotifyURL
+	if value, ok := overrides["AlipayNotifyURL"]; ok {
+		notifyURL = value
+	}
+	callbackBase := operation_setting.CustomCallbackAddress
+	if value, ok := overrides["CustomCallbackAddress"]; ok {
+		callbackBase = value
+	}
+	if strings.TrimSpace(callbackBase) == "" {
+		callbackBase = system_setting.ServerAddress
+		if value, ok := overrides["ServerAddress"]; ok {
+			callbackBase = value
+		}
+	}
+	return setting.ValidateAlipayProductionNotifyURL(setting.ResolveAlipayNotifyURL(notifyURL, callbackBase))
+}
+
 func UpdateOption(key string, value string) error {
 	if IsRequestPolicyOption(key) {
 		return UpdateRequestPolicyOptions(map[string]string{key: value})
@@ -300,6 +372,9 @@ func UpdateOption(key string, value string) error {
 		return UpdateModelPricingOptions(map[string]string{key: value})
 	}
 	if err := validateOptionValue(key, value); err != nil {
+		return err
+	}
+	if err := validateAlipayNotifyTransition(map[string]string{key: value}); err != nil {
 		return err
 	}
 	// Save to database first
@@ -337,6 +412,9 @@ func UpdateOptionsBulk(values map[string]string) error {
 		if err := validateOptionValue(key, value); err != nil {
 			return err
 		}
+	}
+	if err := validateAlipayNotifyTransition(values); err != nil {
+		return err
 	}
 	var policySnapshot *RequestPolicySnapshot
 	for key := range values {
@@ -468,6 +546,8 @@ func updateOptionMap(key string, value string) (err error) {
 		case "TaskPluginEnabled":
 			constant.TaskPluginEnabled = boolValue
 			jsplugin.DefaultRegistry.SetEnabled(boolValue)
+		case "AlipayEnabled":
+			setting.AlipayEnabled = boolValue
 		case "DataExportEnabled":
 			common.DataExportEnabled = boolValue
 		case "DefaultCollapseSidebar":
@@ -549,6 +629,24 @@ func updateOptionMap(key string, value string) (err error) {
 		operation_setting.USDExchangeRate, _ = strconv.ParseFloat(value, 64)
 	case "MinTopUp":
 		operation_setting.MinTopUp, _ = strconv.Atoi(value)
+	case "AlipaySandbox":
+		setting.AlipaySandbox = value == "true"
+	case "AlipayAppID":
+		setting.AlipayAppID = value
+	case "AlipayPrivateKey":
+		setting.AlipayPrivateKey = value
+	case "AlipayAppCert":
+		setting.AlipayAppCert = value
+	case "AlipayRootCert":
+		setting.AlipayRootCert = value
+	case "AlipayPublicCert":
+		setting.AlipayPublicCert = value
+	case "AlipayNotifyURL":
+		setting.AlipayNotifyURL = value
+	case "AlipayMinTopUp":
+		setting.AlipayMinTopUp, _ = strconv.Atoi(value)
+	case "AlipayLatePaymentGraceHours":
+		setting.AlipayLatePaymentGraceHours, _ = strconv.Atoi(value)
 	case "StripeApiSecret":
 		setting.StripeApiSecret = value
 	case "StripeWebhookSecret":

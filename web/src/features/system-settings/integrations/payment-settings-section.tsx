@@ -105,6 +105,19 @@ function isHttpOriginUrl(value: string) {
   }
 }
 
+function isValidAlipayNotifyURL(value: string) {
+  const trimmed = value.trim()
+  if (!trimmed) return true
+
+  try {
+    const url = new URL(trimmed)
+    const isHttpProtocol = url.protocol === 'http:' || url.protocol === 'https:'
+    return isHttpProtocol && !!url.hostname && !url.search && !url.hash
+  } catch {
+    return false
+  }
+}
+
 const paymentSchema = z.object({
   PayAddress: z.string().refine((value) => {
     const trimmed = value.trim()
@@ -155,6 +168,25 @@ const paymentSchema = z.object({
       })
     }
   }),
+  AlipayEnabled: z.boolean(),
+  AlipaySandbox: z.boolean(),
+  AlipayAppID: z.string(),
+  AlipayPrivateKey: z.string(),
+  AlipayAppCert: z.string(),
+  AlipayRootCert: z.string(),
+  AlipayPublicCert: z.string(),
+  AlipayNotifyURL: z
+    .string()
+    .refine(
+      isValidAlipayNotifyURL,
+      'Enter a valid http(s) Notify URL without query parameters or fragment'
+    ),
+  AlipayMinTopUp: z.coerce.number().min(1),
+  AlipayLatePaymentGraceHours: z.coerce
+    .number()
+    .int('Enter a whole number between 0 and 720')
+    .min(0, 'Enter a whole number between 0 and 720')
+    .max(720, 'Enter a whole number between 0 and 720'),
   StripeApiSecret: z.string(),
   StripeWebhookSecret: z.string(),
   StripePriceId: z.string(),
@@ -444,6 +476,16 @@ export function PaymentSettingsSection({
       PayMethods: values.PayMethods.trim(),
       AmountOptions: values.AmountOptions.trim(),
       AmountDiscount: values.AmountDiscount.trim(),
+      AlipayEnabled: values.AlipayEnabled,
+      AlipaySandbox: values.AlipaySandbox,
+      AlipayAppID: values.AlipayAppID.trim(),
+      AlipayPrivateKey: values.AlipayPrivateKey.trim(),
+      AlipayAppCert: values.AlipayAppCert.trim(),
+      AlipayRootCert: values.AlipayRootCert.trim(),
+      AlipayPublicCert: values.AlipayPublicCert.trim(),
+      AlipayNotifyURL: values.AlipayNotifyURL.trim(),
+      AlipayMinTopUp: values.AlipayMinTopUp,
+      AlipayLatePaymentGraceHours: values.AlipayLatePaymentGraceHours,
       StripeApiSecret: values.StripeApiSecret.trim(),
       StripeWebhookSecret: values.StripeWebhookSecret.trim(),
       StripePriceId: values.StripePriceId.trim(),
@@ -491,6 +533,17 @@ export function PaymentSettingsSection({
       PayMethods: initialRef.current.PayMethods.trim(),
       AmountOptions: initialRef.current.AmountOptions.trim(),
       AmountDiscount: initialRef.current.AmountDiscount.trim(),
+      AlipayEnabled: initialRef.current.AlipayEnabled,
+      AlipaySandbox: initialRef.current.AlipaySandbox,
+      AlipayAppID: initialRef.current.AlipayAppID.trim(),
+      AlipayPrivateKey: initialRef.current.AlipayPrivateKey.trim(),
+      AlipayAppCert: initialRef.current.AlipayAppCert.trim(),
+      AlipayRootCert: initialRef.current.AlipayRootCert.trim(),
+      AlipayPublicCert: initialRef.current.AlipayPublicCert.trim(),
+      AlipayNotifyURL: initialRef.current.AlipayNotifyURL.trim(),
+      AlipayMinTopUp: initialRef.current.AlipayMinTopUp,
+      AlipayLatePaymentGraceHours:
+        initialRef.current.AlipayLatePaymentGraceHours,
       StripeApiSecret: initialRef.current.StripeApiSecret.trim(),
       StripeWebhookSecret: initialRef.current.StripeWebhookSecret.trim(),
       StripePriceId: initialRef.current.StripePriceId.trim(),
@@ -605,6 +658,63 @@ export function PaymentSettingsSection({
         key: 'payment_setting.amount_discount',
         value: sanitized.AmountDiscount,
       })
+    }
+
+    if (sanitized.AlipayAppID !== initial.AlipayAppID) {
+      updates.push({ key: 'AlipayAppID', value: sanitized.AlipayAppID })
+    }
+
+    if (
+      sanitized.AlipayPrivateKey &&
+      sanitized.AlipayPrivateKey !== initial.AlipayPrivateKey
+    ) {
+      updates.push({
+        key: 'AlipayPrivateKey',
+        value: sanitized.AlipayPrivateKey,
+      })
+    }
+
+    if (sanitized.AlipayAppCert !== initial.AlipayAppCert) {
+      updates.push({ key: 'AlipayAppCert', value: sanitized.AlipayAppCert })
+    }
+
+    if (sanitized.AlipayRootCert !== initial.AlipayRootCert) {
+      updates.push({ key: 'AlipayRootCert', value: sanitized.AlipayRootCert })
+    }
+
+    if (sanitized.AlipayPublicCert !== initial.AlipayPublicCert) {
+      updates.push({
+        key: 'AlipayPublicCert',
+        value: sanitized.AlipayPublicCert,
+      })
+    }
+
+    if (sanitized.AlipayNotifyURL !== initial.AlipayNotifyURL) {
+      updates.push({ key: 'AlipayNotifyURL', value: sanitized.AlipayNotifyURL })
+    }
+
+    if (sanitized.AlipayMinTopUp !== initial.AlipayMinTopUp) {
+      updates.push({ key: 'AlipayMinTopUp', value: sanitized.AlipayMinTopUp })
+    }
+
+    if (
+      sanitized.AlipayLatePaymentGraceHours !==
+      initial.AlipayLatePaymentGraceHours
+    ) {
+      updates.push({
+        key: 'AlipayLatePaymentGraceHours',
+        value: sanitized.AlipayLatePaymentGraceHours,
+      })
+    }
+
+    // Save sandbox/enabled last so the server validates the resulting
+    // production configuration against the already saved Notify URL.
+    if (sanitized.AlipaySandbox !== initial.AlipaySandbox) {
+      updates.push({ key: 'AlipaySandbox', value: sanitized.AlipaySandbox })
+    }
+
+    if (sanitized.AlipayEnabled !== initial.AlipayEnabled) {
+      updates.push({ key: 'AlipayEnabled', value: sanitized.AlipayEnabled })
     }
 
     if (
@@ -925,9 +1035,10 @@ export function PaymentSettingsSection({
           />
           <Tabs defaultValue='general' className='min-w-0'>
             <div className='overflow-x-auto pb-1'>
-              <TabsList className='grid min-w-[44rem] grid-cols-6'>
+              <TabsList className='grid min-w-[50rem] grid-cols-7'>
                 <TabsTrigger value='general'>{t('General')}</TabsTrigger>
                 <TabsTrigger value='epay'>Epay</TabsTrigger>
+                <TabsTrigger value='alipay'>{t('Alipay')}</TabsTrigger>
                 <TabsTrigger value='stripe'>{t('Stripe')}</TabsTrigger>
                 <TabsTrigger value='creem'>Creem</TabsTrigger>
                 <TabsTrigger value='waffo-pancake'>Waffo Pancake</TabsTrigger>
@@ -1385,6 +1496,310 @@ export function PaymentSettingsSection({
                     />
                   </div>
                 )}
+              </div>
+            </TabsContent>
+
+            <TabsContent value='alipay' className={paymentTabContentClassName}>
+              <div className='space-y-4'>
+                <div>
+                  <h3 className='text-lg font-medium'>
+                    {t('Alipay Direct Gateway')}
+                  </h3>
+                  <p className='text-muted-foreground text-sm'>
+                    {t(
+                      'Configuration for Alipay direct (当面付 QR code) payment'
+                    )}
+                  </p>
+                </div>
+
+                <div className='rounded-md bg-blue-50 p-4 text-sm text-blue-900 dark:bg-blue-950 dark:text-blue-100'>
+                  <p className='mb-2 font-medium'>
+                    {t('Callback Configuration:')}
+                  </p>
+                  <ul className='list-inside list-disc space-y-1'>
+                    <li>
+                      {t('Notify URL:')}{' '}
+                      <code className='rounded bg-blue-100 px-1 py-0.5 text-xs dark:bg-blue-900'>
+                        {'<ServerAddress>/api/alipay/notify'}
+                      </code>
+                    </li>
+                    <li>
+                      {t(
+                        'Enable Sandbox mode to use the Alipay sandbox gateway; disable it for production.'
+                      )}
+                    </li>
+                    <li>
+                      {currentFormValues.AlipaySandbox
+                        ? t(
+                            'In sandbox mode an empty Notify URL is allowed, but settlement then relies on status polling while the QR dialog stays open. Configure a public HTTPS URL to test asynchronous notifications.'
+                          )
+                        : t(
+                            'In production mode, enabling Alipay requires a public http(s) Notify URL; when left blank, the server derives it from the callback address plus /api/alipay/notify. Localhost and private addresses are rejected.'
+                          )}
+                    </li>
+                  </ul>
+                </div>
+
+                <div className='grid gap-6 md:grid-cols-3'>
+                  <FormField
+                    control={form.control}
+                    name='AlipayEnabled'
+                    render={({ field }) => (
+                      <FormItem>
+                        <SettingsSwitchItem>
+                          <SettingsSwitchContent>
+                            <FormLabel>{t('Enable Alipay direct')}</FormLabel>
+                            <FormDescription>
+                              {t(
+                                'Show Alipay as a top-up method when credentials are configured'
+                              )}
+                            </FormDescription>
+                          </SettingsSwitchContent>
+                          <FormControl>
+                            <Switch
+                              checked={field.value}
+                              onCheckedChange={field.onChange}
+                            />
+                          </FormControl>
+                        </SettingsSwitchItem>
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipaySandbox'
+                    render={({ field }) => (
+                      <FormItem>
+                        <SettingsSwitchItem>
+                          <SettingsSwitchContent>
+                            <FormLabel>{t('Sandbox mode')}</FormLabel>
+                            <FormDescription>
+                              {t('Use the Alipay sandbox environment')}
+                            </FormDescription>
+                          </SettingsSwitchContent>
+                          <FormControl>
+                            <Switch
+                              checked={field.value}
+                              onCheckedChange={field.onChange}
+                            />
+                          </FormControl>
+                        </SettingsSwitchItem>
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayMinTopUp'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Minimum top-up')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            step='1'
+                            min={1}
+                            {...safeNumberFieldProps(field)}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Minimum top-up amount for Alipay direct')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                <div className='grid gap-6 md:grid-cols-2'>
+                  <FormField
+                    control={form.control}
+                    name='AlipayAppID'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Alipay App ID')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='2021000000000000'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Application App ID from the Alipay Open Platform'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayPrivateKey'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Application private key')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='password'
+                            placeholder={t(
+                              'RSA2 private key (leave blank unless updating)'
+                            )}
+                            autoComplete='new-password'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'RSA2 application private key generated locally'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayNotifyURL'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Notify URL')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='https://example.com/api/alipay/notify'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Leave blank to derive from the callback address plus /api/alipay/notify. Production mode requires a public URL.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayLatePaymentGraceHours'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Late payment grace period (hours)')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            step='1'
+                            min={0}
+                            max={720}
+                            {...safeNumberFieldProps(field)}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Auto-credit expired Alipay orders when a late payment succeeds within this many hours after order creation; 0 disables late auto-credit.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                <div className='grid gap-6 md:grid-cols-3'>
+                  <FormField
+                    control={form.control}
+                    name='AlipayAppCert'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Application public key certificate')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={6}
+                            className='font-mono text-xs'
+                            placeholder='-----BEGIN CERTIFICATE-----'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'PEM content of appCertPublicKey_xxx.crt'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayRootCert'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Alipay root certificate')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={6}
+                            className='font-mono text-xs'
+                            placeholder='-----BEGIN CERTIFICATE-----'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('PEM content of alipayRootCert.crt')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayPublicCert'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Alipay public key certificate')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={6}
+                            className='font-mono text-xs'
+                            placeholder='-----BEGIN CERTIFICATE-----'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'PEM content of alipayCertPublicKey_RSA2.crt'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
               </div>
             </TabsContent>
 

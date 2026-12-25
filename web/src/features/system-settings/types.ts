@@ -323,6 +323,16 @@ export type BillingSettings = {
   'payment_setting.compliance_confirmed_at': number
   'payment_setting.compliance_confirmed_by': number
   'payment_setting.compliance_confirmed_ip': string
+  AlipayEnabled: boolean
+  AlipaySandbox: boolean
+  AlipayAppID: string
+  AlipayPrivateKey: string
+  AlipayAppCert: string
+  AlipayRootCert: string
+  AlipayPublicCert: string
+  AlipayNotifyURL: string
+  AlipayMinTopUp: number
+  AlipayLatePaymentGraceHours: number
   StripeApiSecret: string
   StripeWebhookSecret: string
   StripePriceId: string

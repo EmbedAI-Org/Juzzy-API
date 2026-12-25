@@ -1,0 +1,137 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
+import { I18nextProvider, initReactI18next } from 'react-i18next'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { BillingHistoryDialog } from '@/features/wallet/components/dialogs/billing-history-dialog'
+import type { TopupRecord } from '@/features/wallet/types'
+import en from '@/i18n/locales/en.json'
+import zh from '@/i18n/locales/zh.json'
+import { api } from '@/lib/api'
+
+vi.mock('@/hooks/use-admin', () => ({
+  useIsAdmin: () => true,
+}))
+
+const i18n = createInstance()
+
+beforeEach(async () => {
+  await i18n.use(initReactI18next).init({
+    lng: 'en',
+    fallbackLng: false,
+    nsSeparator: false,
+    resources: { en, zh },
+    interpolation: { escapeValue: false },
+  })
+})
+
+afterEach(() => vi.restoreAllMocks())
+
+function makeRecord(overrides: Partial<TopupRecord>): TopupRecord {
+  return {
+    id: 1,
+    user_id: 7,
+    status: 'pending',
+    amount: 10,
+    money: 10,
+    trade_no: 'order',
+    payment_method: 'alipay_direct',
+    create_time: 1,
+    ...overrides,
+  }
+}
+
+async function renderBillingHistory(records: TopupRecord[]) {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: { total: records.length, items: records },
+    },
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <BillingHistoryDialog open onOpenChange={vi.fn()} />
+    </I18nextProvider>
+  )
+  await screen.findByText(records[0].trade_no)
+}
+
+it('shows Complete Order only for pending and expired Alipay direct orders', async () => {
+  await renderBillingHistory([
+    makeRecord({ id: 1, trade_no: 'order-pending-alipay' }),
+    makeRecord({
+      id: 2,
+      status: 'expired',
+      trade_no: 'order-expired-alipay',
+    }),
+    makeRecord({
+      id: 3,
+      status: 'expired',
+      trade_no: 'order-expired-stripe',
+      payment_method: 'stripe',
+    }),
+    makeRecord({
+      id: 4,
+      status: 'success',
+      trade_no: 'order-success-alipay',
+    }),
+  ])
+
+  expect(
+    screen.getAllByRole('button', { name: 'Complete Order' })
+  ).toHaveLength(2)
+  expect(
+    screen.getAllByRole('button', { name: 'Force Complete' })
+  ).toHaveLength(2)
+})
+
+it('requires the force completion acknowledgement and sends force=true', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true },
+  })
+  await renderBillingHistory([
+    makeRecord({
+      id: 2,
+      status: 'expired',
+      trade_no: 'order-expired-alipay',
+    }),
+  ])
+
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Force Complete' }))
+
+  const confirm = screen.getByRole('button', {
+    name: 'Confirm Force Complete',
+  })
+  expect(confirm).toBeDisabled()
+
+  await user.click(screen.getByRole('checkbox'))
+  expect(confirm).toBeEnabled()
+  await user.click(confirm)
+
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith('/api/user/topup/complete', {
+      trade_no: 'order-expired-alipay',
+      force: true,
+    })
+  )
+})

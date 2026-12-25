@@ -27,10 +27,11 @@ import (
 func GetTopUpInfo(c *gin.Context) {
 	complianceConfirmed := operation_setting.IsPaymentComplianceConfirmed()
 
-	// 获取支付方式
-	payMethods := operation_setting.PayMethods
-	if !complianceConfirmed {
-		payMethods = []map[string]string{}
+	// 获取支付方式：仅在易支付真正启用时返回 PayMethods，
+	// 避免未配置易支付时默认的 alipay/wxpay 等入口与直连渠道重复或默认选中错误。
+	payMethods := []map[string]string{}
+	if complianceConfirmed && isEpayTopUpEnabled() {
+		payMethods = append(payMethods, operation_setting.PayMethods...)
 	}
 
 	// 如果启用了 Stripe 支付，添加到支付方法列表
@@ -52,6 +53,26 @@ func GetTopUpInfo(c *gin.Context) {
 				"min_topup": strconv.Itoa(setting.StripeMinTopUp),
 			}
 			payMethods = append(payMethods, stripeMethod)
+		}
+	}
+
+	// 如果启用了支付宝直连，添加到支付方法列表
+	enableAlipay := isAlipayTopUpEnabled()
+	if enableAlipay {
+		hasAlipay := false
+		for _, method := range payMethods {
+			if method["type"] == model.PaymentMethodAlipay {
+				hasAlipay = true
+				break
+			}
+		}
+		if !hasAlipay {
+			payMethods = append(payMethods, map[string]string{
+				"name":      "支付宝",
+				"type":      model.PaymentMethodAlipay,
+				"color":     "#1677FF",
+				"min_topup": strconv.FormatInt(getAlipayMinTopup(), 10),
+			})
 		}
 	}
 
@@ -100,6 +121,8 @@ func GetTopUpInfo(c *gin.Context) {
 
 	data := gin.H{
 		"enable_online_topup":              isEpayTopUpEnabled(),
+		"enable_alipay_topup":              enableAlipay,
+		"alipay_min_topup":                 getAlipayMinTopup(),
 		"enable_stripe_topup":              isStripeTopUpEnabled(),
 		"enable_creem_topup":               isCreemTopUpEnabled(),
 		"enable_waffo_topup":               enableWaffo,
@@ -607,6 +630,7 @@ func GetAllTopUps(c *gin.Context) {
 
 type AdminCompleteTopupRequest struct {
 	TradeNo string `json:"trade_no"`
+	Force   bool   `json:"force"`
 }
 
 // AdminCompleteTopUp 管理员补单接口
@@ -621,9 +645,29 @@ func AdminCompleteTopUp(c *gin.Context) {
 	LockOrder(req.TradeNo)
 	defer UnlockOrder(req.TradeNo)
 
+	topUp := model.GetTopUpByTradeNo(req.TradeNo)
+	needsVerify := needsAlipayManualCompleteVerification(topUp)
+	forceBypass := req.Force && needsVerify
+
+	// 支付宝直连的 pending/expired 订单默认必须先向支付宝查单确认已支付且金额一致；
+	// 只有在管理员显式传 force=true 强制补单时才跳过该校验。
+	if needsVerify && !req.Force {
+		if err := verifyAlipayOrderPaidForManualComplete(c.Request.Context(), topUp); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+
 	if err := model.ManualCompleteTopUp(req.TradeNo, c.ClientIP()); err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if forceBypass {
+		logger.LogWarn(c.Request.Context(), common.LogText("Alipay manual completion bypassed payment verification trade_no=%s operator_id=%d target_user_id=%d client_ip=%s", req.TradeNo, c.GetInt("id"), topUp.UserId, c.ClientIP()))
+		recordManageAudit(c, "user.topup_force_complete", map[string]any{
+			"trade_no":       req.TradeNo,
+			"target_user_id": topUp.UserId,
+		})
 	}
 	common.ApiSuccess(c, nil)
 }
