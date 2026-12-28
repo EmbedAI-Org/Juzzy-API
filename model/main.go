@@ -68,14 +68,16 @@ var DB *gorm.DB
 var LOG_DB *gorm.DB
 
 func CheckSetup() {
-	var activatedRoots int64
-	if err := DB.Model(&User{}).Where("role = ? AND status = ?", common.RoleRootUser, common.UserStatusEnabled).Count(&activatedRoots).Error; err != nil {
+	// Legacy startup-only snapshot. Request handlers must use ReadSetupState
+	// directly so concurrent requests and other nodes never rely on this flag.
+	state, err := ReadSetupState()
+	if err != nil {
 		common.SysError(common.LogText("failed to check root activation state: %s", err.Error()))
 		constant.Setup = false
 		return
 	}
-	constant.Setup = GetSetup() != nil && activatedRoots == 1
-	if !constant.Setup {
+	constant.Setup = state.Status
+	if !state.Status {
 		common.SysLog(common.LogText("system is waiting for secure root activation"))
 	}
 }

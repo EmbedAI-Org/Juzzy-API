@@ -359,6 +359,7 @@ func TestTelegramOAuthBindingRejectsChangedAccountsAndDuplicateOwnership(t *test
 
 func TestTelegramOAuthConfigurationAndLegacyEndpoints(t *testing.T) {
 	fixture := setupTelegramOAuthTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Setup{}, &model.RootBootstrapToken{}))
 	previousBotToken := common.TelegramBotToken
 	t.Cleanup(func() { common.TelegramBotToken = previousBotToken })
 	require.NoError(t, model.UpdateOptionsBulk(map[string]string{

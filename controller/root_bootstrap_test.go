@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func setupStatusControllerTestDB(t *testing.T) {
+	t.Helper()
+	db := openTokenControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Setup{}, &model.User{}, &model.RootBootstrapToken{}))
+}
 
 func setupRootBootstrapHTTPTest(t *testing.T) (*gin.Engine, string) {
 	t.Helper()
@@ -162,7 +169,7 @@ func TestRootBootstrapHTTPSecurityBoundaries(t *testing.T) {
 	response = rootBootstrapRequest(t, router, "/api/setup/root/activate", activateBody, "site.test", "https://site.test", sessionCookie)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	assert.NotContains(t, response.Body.String(), password)
-	assert.True(t, constant.Setup)
+	assert.NotNil(t, model.GetSetup())
 	require.NoError(t, model.DB.First(&root, root.Id).Error)
 	assert.Equal(t, common.UserStatusEnabled, root.Status)
 
@@ -204,6 +211,20 @@ func TestSetupStatusReflectsActivationFromAnotherProcess(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, model.ActivateRootBootstrap(claim.SessionToken, claim.CSRFToken, enrollment.FlowToken, code))
 	constant.Setup = false
+	router.GET("/api/status", GetStatus)
+
+	// The very first status request on this node must observe the other node's
+	// committed activation without visiting /api/setup first.
+	statusResponse := httptest.NewRecorder()
+	router.ServeHTTP(statusResponse, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	require.Equal(t, http.StatusOK, statusResponse.Code)
+	var statusResult struct {
+		Data struct {
+			Setup bool `json:"setup"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(statusResponse.Body.Bytes(), &statusResult))
+	assert.True(t, statusResult.Data.Setup)
 
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/setup", nil))
@@ -214,5 +235,20 @@ func TestSetupStatusReflectsActivationFromAnotherProcess(t *testing.T) {
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
 	assert.True(t, result.Data.Status)
 	assert.False(t, result.Data.RootBootstrapPending)
-	assert.True(t, constant.Setup)
+	assert.False(t, constant.Setup, "request handlers must not mutate the legacy global flag")
+
+	var wait sync.WaitGroup
+	start := make(chan struct{})
+	for range 4 {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			<-start
+			parallelResponse := httptest.NewRecorder()
+			router.ServeHTTP(parallelResponse, httptest.NewRequest(http.MethodGet, "/api/setup", nil))
+			assert.Equal(t, http.StatusOK, parallelResponse.Code)
+		}()
+	}
+	close(start)
+	wait.Wait()
 }

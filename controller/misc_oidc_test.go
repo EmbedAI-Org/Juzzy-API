@@ -13,6 +13,7 @@ import (
 )
 
 func TestGetStatusReturnsEffectiveOIDCDisplayName(t *testing.T) {
+	setupStatusControllerTestDB(t)
 	settings := system_setting.GetOIDCSettings()
 	originalDisplayName := settings.DisplayName
 	originalOptionMap := common.OptionMap

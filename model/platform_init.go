@@ -313,20 +313,35 @@ func InitPlatformData() error {
 }
 
 func initPlatformTenant(tx *gorm.DB) (*Tenant, bool, error) {
+	var tenant Tenant
+	err := tx.Where("code = ?", "platform").First(&tenant).Error
+	if err == nil {
+		if tenant.Type != TenantTypePlatform {
+			return nil, false, errors.New("platform tenant code is occupied by another tenant type")
+		}
+		// Existing state is never classified from affected-row semantics: MySQL
+		// clientFoundRows can report a matched row for a no-op conflict update.
+		return &tenant, false, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, false, err
+	}
+
 	candidate := Tenant{Code: "platform", Type: TenantTypePlatform, Name: "Juzzy", PlatformName: common.SystemName, Status: TenantStatusEnabled}
 	result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "code"}}, DoNothing: true}).Create(&candidate)
 	if result.Error != nil {
 		return nil, false, result.Error
 	}
-	created := result.RowsAffected == 1
-	var tenant Tenant
 	if err := tx.Where("code = ?", "platform").First(&tenant).Error; err != nil {
 		return nil, false, err
 	}
 	if tenant.Type != TenantTypePlatform {
 		return nil, false, errors.New("platform tenant code is occupied by another tenant type")
 	}
-	return &tenant, created, nil
+	// A concurrent first-start conflict may still use driver-specific affected
+	// rows, but then the winner has already supplied non-nil pointers. Existing
+	// deployments always take the authoritative read above.
+	return &tenant, result.RowsAffected == 1, nil
 }
 
 func initPlatformDomain(tx *gorm.DB, tenantID int64, config platformDomainConfig) (*TenantDomain, error) {
