@@ -318,21 +318,21 @@ func TestTryTieredSettle_NoRequestInput_FallsBackToDefault(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 type recordingBillingSettler struct {
-	preConsumedQuota int
-	reserveTargets   []int
+	preConsumedQuota int64
+	reserveTargets   []int64
 }
 
-func (*recordingBillingSettler) Settle(int) error { return nil }
+func (*recordingBillingSettler) Settle(int64) error { return nil }
 
 func (*recordingBillingSettler) Refund(*gin.Context) {}
 
 func (*recordingBillingSettler) NeedsRefund() bool { return false }
 
-func (s *recordingBillingSettler) GetPreConsumedQuota() int {
+func (s *recordingBillingSettler) GetPreConsumedQuota() int64 {
 	return s.preConsumedQuota
 }
 
-func (s *recordingBillingSettler) Reserve(targetQuota int) error {
+func (s *recordingBillingSettler) Reserve(targetQuota int64) error {
 	s.reserveTargets = append(s.reserveTargets, targetQuota)
 	if targetQuota > s.preConsumedQuota {
 		s.preConsumedQuota = targetQuota
@@ -340,7 +340,7 @@ func (s *recordingBillingSettler) Reserve(targetQuota int) error {
 	return nil
 }
 
-func (s *recordingBillingSettler) ReserveBeforeSubmit(targetQuota int) error {
+func (s *recordingBillingSettler) ReserveBeforeSubmit(targetQuota int64) error {
 	return s.Reserve(targetQuota)
 }
 
@@ -365,11 +365,11 @@ func TestPrepareTieredBillingForSelectedGroupUpdatesReservation(t *testing.T) {
 	}
 
 	require.Nil(t, PrepareTieredBillingForSelectedGroup(nil, relayInfo))
-	require.Equal(t, []int{100_000}, billing.reserveTargets)
-	assert.Equal(t, 100_000, billing.preConsumedQuota)
-	assert.Equal(t, 100_000, relayInfo.FinalPreConsumedQuota)
-	assert.Equal(t, 0.20, relayInfo.TieredBillingSnapshot.GroupRatio)
-	assert.Equal(t, 100_000, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
+	require.EqualValues(t, []int64{100_000}, billing.reserveTargets)
+	assert.EqualValues(t, 100_000, billing.preConsumedQuota)
+	assert.EqualValues(t, 100_000, relayInfo.FinalPreConsumedQuota)
+	assert.EqualValues(t, 0.20, relayInfo.TieredBillingSnapshot.GroupRatio)
+	assert.EqualValues(t, 100_000, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
 }
 
 func TestPrepareTieredBillingForSelectedGroupStartsBillingAfterFreeGroup(t *testing.T) {
@@ -406,13 +406,13 @@ func TestPrepareTieredBillingForSelectedGroupStartsBillingAfterFreeGroup(t *test
 	require.Nil(t, PrepareTieredBillingForSelectedGroup(ctx, relayInfo))
 	require.NotNil(t, relayInfo.Billing)
 	assert.False(t, relayInfo.PriceData.FreeModel, "FreeModel must be cleared after switching to a paid group")
-	assert.Equal(t, 100_000, relayInfo.FinalPreConsumedQuota)
-	assert.Equal(t, 0.20, relayInfo.TieredBillingSnapshot.GroupRatio)
-	assert.Equal(t, 100_000, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
+	assert.EqualValues(t, 100_000, relayInfo.FinalPreConsumedQuota)
+	assert.EqualValues(t, 0.20, relayInfo.TieredBillingSnapshot.GroupRatio)
+	assert.EqualValues(t, 100_000, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
 
 	userQuota, err := model.GetUserQuota(userID, false)
 	require.NoError(t, err)
-	assert.Equal(t, 400_000, userQuota)
+	assert.EqualValues(t, 400_000, userQuota)
 }
 
 func TestPrepareTieredBillingForSelectedGroupPaidToFreeKeepsFreeModelFalse(t *testing.T) {
@@ -441,7 +441,7 @@ func TestPrepareTieredBillingForSelectedGroupPaidToFreeKeepsFreeModelFalse(t *te
 	// settlement already yields 0 for GroupRatio == 0 and the session refunds.
 	assert.False(t, relayInfo.PriceData.FreeModel)
 	assert.Empty(t, billing.reserveTargets)
-	assert.Equal(t, 50_000, relayInfo.FinalPreConsumedQuota)
+	assert.EqualValues(t, 50_000, relayInfo.FinalPreConsumedQuota)
 }
 
 func TestPrepareTieredBillingForSelectedGroupTopUpArrearsAllowsNegativeBalance(t *testing.T) {
@@ -482,19 +482,19 @@ func TestPrepareTieredBillingForSelectedGroupTopUpArrearsAllowsNegativeBalance(t
 	require.Nil(t, PrepareTieredBillingForSelectedGroup(nil, relayInfo))
 
 	// Full reservation recorded; wallet charged the full delta into arrears.
-	assert.Equal(t, 100_000, session.GetPreConsumedQuota())
-	assert.Equal(t, 100_000, relayInfo.FinalPreConsumedQuota)
-	assert.Equal(t, 100_000, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
+	assert.EqualValues(t, 100_000, session.GetPreConsumedQuota())
+	assert.EqualValues(t, 100_000, relayInfo.FinalPreConsumedQuota)
+	assert.EqualValues(t, 100_000, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
 	userQuota, err := model.GetUserQuota(userID, false)
 	require.NoError(t, err)
-	assert.Equal(t, -30_000, userQuota)
+	assert.EqualValues(t, -30_000, userQuota)
 
 	// Settlement still reconciles against the full reservation: actual 80k
 	// refunds the 20k over-reserve, landing at seed - (actual - initial) = -10k.
 	require.NoError(t, session.Settle(80_000))
 	userQuota, err = model.GetUserQuota(userID, false)
 	require.NoError(t, err)
-	assert.Equal(t, -10_000, userQuota)
+	assert.EqualValues(t, -10_000, userQuota)
 }
 
 func TestBillingSessionReserveWalletTopUpDecrementsBalance(t *testing.T) {
@@ -515,11 +515,11 @@ func TestBillingSessionReserveWalletTopUpDecrementsBalance(t *testing.T) {
 
 	require.NoError(t, session.Reserve(100_000))
 
-	assert.Equal(t, 100_000, session.GetPreConsumedQuota())
-	assert.Equal(t, 100_000, relayInfo.FinalPreConsumedQuota)
+	assert.EqualValues(t, 100_000, session.GetPreConsumedQuota())
+	assert.EqualValues(t, 100_000, relayInfo.FinalPreConsumedQuota)
 	userQuota, err := model.GetUserQuota(userID, false)
 	require.NoError(t, err)
-	assert.Equal(t, 450_000, userQuota)
+	assert.EqualValues(t, 450_000, userQuota)
 }
 
 func TestTryTieredSettleUsesFinalGroupAfterRetry(t *testing.T) {
@@ -557,9 +557,9 @@ func TestTryTieredSettleUsesFinalGroupAfterRetry(t *testing.T) {
 
 			require.True(t, ok)
 			require.NotNil(t, result)
-			assert.Equal(t, tt.wantQuota, quota)
-			assert.Equal(t, tt.finalGroupRatio, relayInfo.TieredBillingSnapshot.GroupRatio)
-			assert.Equal(t, tt.wantQuota, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
+			assert.EqualValues(t, tt.wantQuota, quota)
+			assert.EqualValues(t, tt.finalGroupRatio, relayInfo.TieredBillingSnapshot.GroupRatio)
+			assert.EqualValues(t, tt.wantQuota, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
 		})
 	}
 }
@@ -784,14 +784,14 @@ func TestImageCacheBilling(t *testing.T) {
 			usage := &dto.Usage{PromptTokens: 1000, CompletionTokens: 100,
 				PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 300, ImageTokens: 600, CachedTokensDetails: tc.details}}
 			params := BuildTieredTokenParams(usage, false, billingexpr.UsedVars(tc.expression))
-			assert.Equal(t, tc.p, params.P)
-			assert.Equal(t, tc.cr, params.CR)
-			assert.Equal(t, tc.img, params.Img)
-			assert.Equal(t, tc.imgCR, params.ImgCR)
-			assert.Equal(t, float64(1000), params.Len)
+			assert.EqualValues(t, tc.p, params.P)
+			assert.EqualValues(t, tc.cr, params.CR)
+			assert.EqualValues(t, tc.img, params.Img)
+			assert.EqualValues(t, tc.imgCR, params.ImgCR)
+			assert.EqualValues(t, float64(1000), params.Len)
 			result, err := billingexpr.ComputeTieredQuota(makeSnapshot(tc.expression, 1, 1000, 100), params)
 			require.NoError(t, err)
-			assert.Equal(t, tc.quota, result.ActualQuotaAfterGroup)
+			assert.EqualValues(t, tc.quota, result.ActualQuotaAfterGroup)
 		})
 	}
 }
@@ -968,9 +968,9 @@ func TestBuildTieredTokenParams_ClaudeUnsplitCacheWrites(t *testing.T) {
 				ClaudeCacheCreation1hTokens: tc.split1h,
 			}
 			params := BuildTieredTokenParams(usage, true, billingexpr.UsedVars(expr))
-			assert.Equal(t, tc.wantCC, params.CC)
-			assert.Equal(t, tc.wantCC1h, params.CC1h)
-			assert.Equal(t, float64(100+10000), params.Len, "len counts every cache write")
+			assert.EqualValues(t, tc.wantCC, params.CC)
+			assert.EqualValues(t, tc.wantCC1h, params.CC1h)
+			assert.EqualValues(t, float64(100+10000), params.Len, "len counts every cache write")
 		})
 	}
 }
@@ -1012,18 +1012,18 @@ func TestBuildTieredTokenParams_UnpricedLongTTLCacheWrites(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			isClaude := tc.usage.UsageSemantic == "anthropic"
 			params := BuildTieredTokenParams(&tc.usage, isClaude, billingexpr.UsedVars(tc.expr))
-			assert.Equal(t, tc.p, params.P)
-			assert.Equal(t, tc.cc, params.CC)
-			assert.Equal(t, tc.cc1h, params.CC1h)
-			assert.Equal(t, tc.cc12h, params.CC12h)
+			assert.EqualValues(t, tc.p, params.P)
+			assert.EqualValues(t, tc.cc, params.CC)
+			assert.EqualValues(t, tc.cc1h, params.CC1h)
+			assert.EqualValues(t, tc.cc12h, params.CC12h)
 			wantLen := float64(tc.usage.PromptTokens)
 			if isClaude {
 				wantLen += float64(tc.usage.PromptTokensDetails.CacheCreationTokensTotal())
 			}
-			assert.Equal(t, wantLen, params.Len, "len keeps the unweighted counts")
+			assert.EqualValues(t, wantLen, params.Len, "len keeps the unweighted counts")
 			cost, _, err := billingexpr.RunExpr(tc.expr, params)
 			require.NoError(t, err)
-			assert.Equal(t, tc.cost, cost)
+			assert.EqualValues(t, tc.cost, cost)
 		})
 	}
 }
@@ -1164,15 +1164,15 @@ func TestSamePriceCacheReadsRemainInInput(t *testing.T) {
 			merged := `tier("base", p * 60 + c * 120` + tc.extra + `)`
 			separate := `tier("base", p * 60 + c * 120 + cr * 60` + tc.extra + `)`
 			params := BuildTieredTokenParams(&tc.usage, tc.usage.UsageSemantic == "anthropic", billingexpr.UsedVars(merged))
-			assert.Equal(t, tc.input, params.P)
+			assert.EqualValues(t, tc.input, params.P)
 			cost, _, err := billingexpr.RunExpr(merged, params)
 			require.NoError(t, err)
-			assert.Equal(t, tc.cost, cost)
+			assert.EqualValues(t, tc.cost, cost)
 			separateParams := BuildTieredTokenParams(&tc.usage, tc.usage.UsageSemantic == "anthropic", billingexpr.UsedVars(separate))
 			previousCost, _, err := billingexpr.RunExpr(separate, separateParams)
 			require.NoError(t, err)
-			assert.Equal(t, previousCost, cost, "folding cache reads into input must preserve the charge")
-			assert.Equal(t, separateParams.Len, params.Len, "tier conditions keep the full context length")
+			assert.EqualValues(t, previousCost, cost, "folding cache reads into input must preserve the charge")
+			assert.EqualValues(t, separateParams.Len, params.Len, "tier conditions keep the full context length")
 		})
 	}
 }

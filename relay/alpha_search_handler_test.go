@@ -79,20 +79,20 @@ func TestBuildAlphaSearchRequestBodyRewritesModel(t *testing.T) {
 }
 
 type recordedSettlement struct {
-	settled  []int
+	settled  []int64
 	refunded bool
 }
 
-func (s *recordedSettlement) Settle(quota int) error {
+func (s *recordedSettlement) Settle(quota int64) error {
 	s.settled = append(s.settled, quota)
 	return nil
 }
-func (s *recordedSettlement) Refund(*gin.Context)    { s.refunded = true }
-func (*recordedSettlement) NeedsRefund() bool        { return false }
-func (*recordedSettlement) GetPreConsumedQuota() int { return 0 }
-func (*recordedSettlement) Reserve(int) error        { return nil }
+func (s *recordedSettlement) Refund(*gin.Context)      { s.refunded = true }
+func (*recordedSettlement) NeedsRefund() bool          { return false }
+func (*recordedSettlement) GetPreConsumedQuota() int64 { return 0 }
+func (*recordedSettlement) Reserve(int64) error        { return nil }
 
-func (*recordedSettlement) ReserveBeforeSubmit(int) error { return nil }
+func (*recordedSettlement) ReserveBeforeSubmit(int64) error { return nil }
 
 // /v1/tools/search and /v1/tools/fetch follow /v1/alpha/search: the raw body
 // reaches /v1/tools/* unchanged and the response returns unchanged. With only
@@ -113,20 +113,20 @@ func TestDeepSeekToolsHelper(t *testing.T) {
 	tests := []struct {
 		name, path, body, response string
 		channelType, status        int
-		settled                    []int
+		settled                    []int64
 		refunded                   bool
 	}{
 		{name: "search with results", path: search, body: `{"query":"deepseek","count":2,"future_field":{"nested":true}}`,
-			response: results, channelType: constant.ChannelTypeDeepSeek, status: http.StatusOK, settled: []int{375}},
+			response: results, channelType: constant.ChannelTypeDeepSeek, status: http.StatusOK, settled: []int64{375}},
 		{name: "search without results", path: search, body: `{"query":"site:none.invalid deepseek"}`,
 			response: `{"results":[]}`, channelType: constant.ChannelTypeDeepSeek, status: http.StatusOK, refunded: true},
 		{name: "fetch with page content", path: fetch, body: `{"url":"https://example.com/"}`,
-			response: `{"title":"Example Domain","content":"# Example Domain"}`, channelType: constant.ChannelTypeDeepSeek, status: http.StatusOK, settled: []int{375}},
+			response: `{"title":"Example Domain","content":"# Example Domain"}`, channelType: constant.ChannelTypeDeepSeek, status: http.StatusOK, settled: []int64{375}},
 		{name: "fetch failure keeps its status", path: fetch, body: `{"url":"https://example.com/missing"}`,
 			response:    `{"error":{"message":"failed to fetch URL","type":"not_found_error","param":null,"code":"invalid_request_error"}}`,
 			channelType: constant.ChannelTypeDeepSeek, status: http.StatusNotFound},
 		{name: "search through a New API channel", path: search, body: `{"query":"deepseek"}`,
-			response: results, channelType: constant.ChannelTypeNewAPI, status: http.StatusOK, settled: []int{375}},
+			response: results, channelType: constant.ChannelTypeNewAPI, status: http.StatusOK, settled: []int64{375}},
 		{name: "channel without the endpoint", path: search, body: `{"query":"deepseek"}`, channelType: constant.ChannelTypeOpenAI},
 	}
 	for _, tc := range tests {

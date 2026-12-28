@@ -659,7 +659,9 @@ func setupAuthFlowControllerTest(t *testing.T) *authFlowTestOAuthProvider {
 	previousType := common.MainDatabaseType()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.AuthFlow{}, &model.User{}, &model.UserSession{}, &model.AuditLog{}))
+	require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.AuthFlow{}, &model.User{}, &model.UserSession{}, &model.AuditLog{}))
+	platform := model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}
+	require.NoError(t, db.Create(&platform).Error)
 	model.DB, model.LOG_DB = db, db
 	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
 	provider := &authFlowTestOAuthProvider{}

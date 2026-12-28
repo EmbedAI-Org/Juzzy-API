@@ -17,15 +17,15 @@ func TestExternalIdentityClaimEnforcesSingleOwnerAtomically(t *testing.T) {
 	require.NoError(t, DB.Create(&second).Error)
 
 	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
-		return ClaimExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, "telegram-123", first.Id)
+		return ClaimExternalIdentityWithTx(tx, first.TenantId, ExternalIdentityProviderTelegram, "telegram-123", first.Id)
 	}))
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		return ClaimExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, "telegram-123", second.Id)
+		return ClaimExternalIdentityWithTx(tx, second.TenantId, ExternalIdentityProviderTelegram, "telegram-123", second.Id)
 	})
 	assert.ErrorIs(t, err, ErrExternalIdentityAlreadyClaimed)
 
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		return ClaimExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, "telegram-456", first.Id)
+		return ClaimExternalIdentityWithTx(tx, first.TenantId, ExternalIdentityProviderTelegram, "telegram-456", first.Id)
 	})
 	assert.ErrorIs(t, err, ErrExternalIdentityAlreadyClaimed)
 
@@ -36,10 +36,10 @@ func TestExternalIdentityClaimEnforcesSingleOwnerAtomically(t *testing.T) {
 	assert.Equal(t, "telegram-123", claims[0].Subject)
 
 	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
-		return ReleaseExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, first.Id)
+		return ReleaseExternalIdentityWithTx(tx, first.TenantId, ExternalIdentityProviderTelegram, first.Id)
 	}))
 	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
-		return ClaimExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, "telegram-123", second.Id)
+		return ClaimExternalIdentityWithTx(tx, second.TenantId, ExternalIdentityProviderTelegram, "telegram-123", second.Id)
 	}))
 }
 
@@ -49,7 +49,7 @@ func TestClearTelegramBindingReleasesIdentityClaim(t *testing.T) {
 	user := User{Username: "telegram-unbind", Password: "password", TelegramId: "telegram-unbind-id"}
 	require.NoError(t, DB.Create(&user).Error)
 	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
-		return ClaimExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, user.TelegramId, user.Id)
+		return ClaimExternalIdentityWithTx(tx, user.TenantId, ExternalIdentityProviderTelegram, user.TelegramId, user.Id)
 	}))
 
 	require.NoError(t, user.ClearBinding(ExternalIdentityProviderTelegram))

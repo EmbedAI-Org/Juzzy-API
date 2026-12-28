@@ -157,11 +157,20 @@ func setupRelayRouterTestDB(t *testing.T) {
 	originalLogDatabaseType := common.LogDatabaseType()
 	originalSQLDSN, hadSQLDSN := os.LookupEnv("SQL_DSN")
 
-	common.IsMasterNode = false
+	common.IsMasterNode = true
 	common.RedisEnabled = false
 	common.SQLitePath = fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	require.NoError(t, os.Setenv("SQL_DSN", "local"))
+	t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
+	t.Setenv("PLATFORM_SITE_HOST", "site.test")
+	t.Setenv("PLATFORM_API_HOST", "api.test")
+	t.Setenv("PLATFORM_SITE_ORIGIN", "https://site.test")
+	t.Setenv("PLATFORM_API_ORIGIN", "https://api.test")
+	t.Setenv("ROOT_EMAIL", "root@test.invalid")
+	bootstrapFile := t.TempDir() + "/root-bootstrap-token"
+	require.NoError(t, os.WriteFile(bootstrapFile, []byte(strings.Repeat("01", 32)), 0o600))
+	t.Setenv("ROOT_BOOTSTRAP_TOKEN_FILE", bootstrapFile)
 	require.NoError(t, model.InitDB())
 	model.LOG_DB = model.DB
 	require.NoError(t, model.DB.AutoMigrate(&model.User{}, &model.Token{}, &model.Ability{}))

@@ -22,11 +22,24 @@ if tonumber(redis.call('HGET', KEYS[1], 'Id') or '0') ~= tonumber(ARGV[2])
   or redis.call('HEXISTS', KEYS[1], 'Quota') == 0 then
   return -1
 end
-local quota = tonumber(redis.call('HGET', KEYS[1], 'Quota'))
-if quota == nil or quota < tonumber(ARGV[1]) then
+local function unsignedDecimal(value)
+  value = tostring(value)
+  if string.sub(value, 1, 1) == '-' then return nil end
+  value = string.gsub(value, '^0+', '')
+  if value == '' then return '0' end
+  return value
+end
+local function greaterOrEqual(left, right)
+  left, right = unsignedDecimal(left), unsignedDecimal(right)
+  if left == nil or right == nil then return false end
+  if #left ~= #right then return #left > #right end
+  return left >= right
+end
+local quota = redis.call('HGET', KEYS[1], 'Quota') or '0'
+if not greaterOrEqual(quota, ARGV[1]) then
   return 0
 end
-redis.call('HINCRBY', KEYS[1], 'Quota', -tonumber(ARGV[1]))
+redis.call('HINCRBY', KEYS[1], 'Quota', '-'..ARGV[1])
 return 1`
 
 const userQuotaDeltaScript = `
@@ -44,12 +57,25 @@ if tonumber(redis.call('HGET', KEYS[1], 'Id') or '0') ~= tonumber(ARGV[2])
   or redis.call('HEXISTS', KEYS[1], 'UsedQuota') == 0 then
   return -1
 end
-local remain = tonumber(redis.call('HGET', KEYS[1], 'RemainQuota'))
-if remain == nil or remain < tonumber(ARGV[1]) then
+local function unsignedDecimal(value)
+  value = tostring(value)
+  if string.sub(value, 1, 1) == '-' then return nil end
+  value = string.gsub(value, '^0+', '')
+  if value == '' then return '0' end
+  return value
+end
+local function greaterOrEqual(left, right)
+  left, right = unsignedDecimal(left), unsignedDecimal(right)
+  if left == nil or right == nil then return false end
+  if #left ~= #right then return #left > #right end
+  return left >= right
+end
+local remain = redis.call('HGET', KEYS[1], 'RemainQuota') or '0'
+if not greaterOrEqual(remain, ARGV[1]) then
   return 0
 end
-redis.call('HINCRBY', KEYS[1], 'RemainQuota', -tonumber(ARGV[1]))
-redis.call('HINCRBY', KEYS[1], 'UsedQuota', tonumber(ARGV[1]))
+redis.call('HINCRBY', KEYS[1], 'RemainQuota', '-'..ARGV[1])
+redis.call('HINCRBY', KEYS[1], 'UsedQuota', ARGV[1])
 redis.call('HSET', KEYS[1], 'AccessedTime', ARGV[3])
 return 1`
 
@@ -59,8 +85,10 @@ if tonumber(redis.call('HGET', KEYS[1], 'Id') or '0') ~= tonumber(ARGV[2])
   or redis.call('HEXISTS', KEYS[1], 'UsedQuota') == 0 then
   return -1
 end
-redis.call('HINCRBY', KEYS[1], 'RemainQuota', tonumber(ARGV[1]))
-redis.call('HINCRBY', KEYS[1], 'UsedQuota', -tonumber(ARGV[1]))
+local delta = ARGV[1]
+local inverse = string.sub(delta, 1, 1) == '-' and string.sub(delta, 2) or '-'..delta
+redis.call('HINCRBY', KEYS[1], 'RemainQuota', delta)
+redis.call('HINCRBY', KEYS[1], 'UsedQuota', inverse)
 redis.call('HSET', KEYS[1], 'AccessedTime', ARGV[3])
 return 1`
 
@@ -104,7 +132,7 @@ func cacheApplyTokenQuotaDelta(id int, key string, delta int64) (cacheQuotaResul
 
 // persistUserQuotaDelta 把已在缓存侧预扣成功的增量落库；批量模式下入队，
 // 直写模式下要求行存在（用户已删除时报错，交由调用方补偿缓存）。
-func persistUserQuotaDelta(id int, delta int) error {
+func persistUserQuotaDelta(id int, delta int64) error {
 	if common.BatchUpdateEnabled {
 		addNewRecord(BatchUpdateTypeUserQuota, id, delta)
 		return nil
@@ -119,7 +147,7 @@ func persistUserQuotaDelta(id int, delta int) error {
 	return nil
 }
 
-func persistTokenQuotaDelta(id int, delta int) error {
+func persistTokenQuotaDelta(id int, delta int64) error {
 	if common.BatchUpdateEnabled {
 		addNewRecord(BatchUpdateTypeTokenQuota, id, delta)
 		return nil
@@ -140,14 +168,14 @@ func persistTokenQuotaDelta(id int, delta int) error {
 	return nil
 }
 
-func reserveUserQuotaDB(id int, quota int) (bool, error) {
+func reserveUserQuotaDB(id int, quota int64) (bool, error) {
 	result := DB.Model(&User{}).
 		Where("id = ? AND quota >= ?", id, quota).
 		Update("quota", gorm.Expr("quota - ?", quota))
 	return result.RowsAffected == 1, result.Error
 }
 
-func reserveTokenQuotaDB(id int, quota int) (bool, error) {
+func reserveTokenQuotaDB(id int, quota int64) (bool, error) {
 	result := DB.Model(&Token{}).
 		Where("id = ? AND remain_quota >= ?", id, quota).
 		Updates(map[string]any{
@@ -161,7 +189,7 @@ func reserveTokenQuotaDB(id int, quota int) (bool, error) {
 // TryReserveUserQuota atomically checks and deducts a user's wallet quota.
 // 缓存命中时以缓存余额为准（避免批量模式下过期的数据库余额放大并发超扣）；
 // Redis 异常或水合失败时降级为数据库条件更新，保证服务可用。
-func TryReserveUserQuota(id int, quota int) (bool, error) {
+func TryReserveUserQuota(id int, quota int64) (bool, error) {
 	if quota < 0 {
 		return false, errors.New("quota cannot be negative")
 	}
@@ -199,7 +227,7 @@ func TryReserveUserQuota(id int, quota int) (bool, error) {
 
 // TryReserveTokenQuota atomically checks and deducts a token quota. Unlimited
 // tokens skip the balance check but still update remain/used accounting.
-func TryReserveTokenQuota(id int, key string, quota int, unlimited bool) (bool, error) {
+func TryReserveTokenQuota(id int, key string, quota int64, unlimited bool) (bool, error) {
 	if quota < 0 {
 		return false, errors.New("quota cannot be negative")
 	}

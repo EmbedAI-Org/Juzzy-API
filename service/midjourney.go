@@ -31,7 +31,7 @@ func CovertMjpActionToModelName(mjAction string) string {
 }
 
 // PrepareMidjourneyTaskBilling sets the durable refund marker before the task is inserted.
-func PrepareMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.Midjourney, quota int, shouldBill bool) (bool, error) {
+func PrepareMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.Midjourney, quota int64, shouldBill bool) (bool, error) {
 	if task == nil {
 		return false, errors.New("Midjourney task is nil")
 	}

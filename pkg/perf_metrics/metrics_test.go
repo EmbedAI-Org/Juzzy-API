@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,7 +202,16 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			t.Setenv("SQL_DSN", dsn)
 			oldDB, oldPath, oldMaster, oldRedis := model.DB, common.SQLitePath, common.IsMasterNode, common.RedisEnabled
 			oldType, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
-			common.SQLitePath, common.IsMasterNode, common.RedisEnabled = filepath.Join(t.TempDir(), "perf.db"), false, false
+			common.SQLitePath, common.IsMasterNode, common.RedisEnabled = filepath.Join(t.TempDir(), "perf.db"), true, false
+			t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
+			t.Setenv("PLATFORM_SITE_HOST", "site.test")
+			t.Setenv("PLATFORM_API_HOST", "api.test")
+			t.Setenv("PLATFORM_SITE_ORIGIN", "https://site.test")
+			t.Setenv("PLATFORM_API_ORIGIN", "https://api.test")
+			t.Setenv("ROOT_EMAIL", "root@test.invalid")
+			bootstrapFile := filepath.Join(t.TempDir(), "root-bootstrap-token")
+			require.NoError(t, os.WriteFile(bootstrapFile, []byte(strings.Repeat("01", 32)), 0o600))
+			t.Setenv("ROOT_BOOTSTRAP_TOKEN_FILE", bootstrapFile)
 			hotBuckets.Clear()
 			t.Cleanup(func() {
 				model.DB, common.SQLitePath, common.IsMasterNode, common.RedisEnabled = oldDB, oldPath, oldMaster, oldRedis

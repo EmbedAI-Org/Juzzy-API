@@ -57,8 +57,17 @@ func setupResponsesWSRequestTest(t *testing.T) (*model.User, *model.Token) {
 	setting.ModelRequestRateLimitMutex.Unlock()
 	t.Setenv("SQL_DSN", os.Getenv("TEST_RESPONSES_SQL_DSN"))
 	t.Setenv("LOG_SQL_DSN", os.Getenv("TEST_RESPONSES_LOG_SQL_DSN"))
-	common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled = false, false, false
+	common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled = true, false, false
 	common.SQLitePath = filepath.Join(t.TempDir(), "responses.db")
+	t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
+	t.Setenv("PLATFORM_SITE_HOST", "site.test")
+	t.Setenv("PLATFORM_API_HOST", "api.test")
+	t.Setenv("PLATFORM_SITE_ORIGIN", "https://site.test")
+	t.Setenv("PLATFORM_API_ORIGIN", "https://api.test")
+	t.Setenv("ROOT_EMAIL", "root@test.invalid")
+	bootstrapFile := filepath.Join(t.TempDir(), "root-bootstrap-token")
+	require.NoError(t, os.WriteFile(bootstrapFile, []byte(strings.Repeat("01", 32)), 0o600))
+	t.Setenv("ROOT_BOOTSTRAP_TOKEN_FILE", bootstrapFile)
 	require.NoError(t, model.InitDB())
 	db := model.DB
 	sqlDB, err := db.DB()
@@ -125,7 +134,7 @@ func newResponsesWSTestRunner(t *testing.T, token *model.Token) (relay.Responses
 	request.Header.Set("X-Application-Header", "preserved")
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, request)
-	require.Equal(t, http.StatusOK, response.Code)
+	require.EqualValues(t, http.StatusOK, response.Code)
 	require.NotNil(t, runner)
 	return runner, request
 }
@@ -141,15 +150,15 @@ func TestResponsesWSRequestRunnerRefreshesBillingContextAndCleansBody(t *testing
 	var storage common.BodyStorage
 	request := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"input":"first"}`))
 	require.Nil(t, runner(request, "ws-first", func(c *gin.Context) *types.NewAPIError {
-		assert.Equal(t, user.Id, c.GetInt("id"))
-		assert.Equal(t, 100, c.GetInt("token_quota"))
-		assert.Equal(t, "203.0.113.8", c.ClientIP())
-		assert.Equal(t, "ws-first", c.GetString(common.RequestIdKey))
-		assert.Equal(t, "ws-first", c.Request.Context().Value(common.RequestIdKey))
+		assert.EqualValues(t, user.Id, c.GetInt("id"))
+		assert.EqualValues(t, 100, common.GetContextKeyInt64(c, constant.ContextKeyTokenQuota))
+		assert.EqualValues(t, "203.0.113.8", c.ClientIP())
+		assert.EqualValues(t, "ws-first", c.GetString(common.RequestIdKey))
+		assert.EqualValues(t, "ws-first", c.Request.Context().Value(common.RequestIdKey))
 		for _, header := range []string{"Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol", "Content-Length", "Content-Encoding"} {
 			assert.Empty(t, c.GetHeader(header))
 		}
-		assert.Equal(t, "preserved", c.GetHeader("X-Application-Header"))
+		assert.EqualValues(t, "preserved", c.GetHeader("X-Application-Header"))
 		c.Set("previous_turn", true)
 		var err error
 		storage, err = common.GetBodyStorage(c)
@@ -169,15 +178,15 @@ func TestResponsesWSRequestRunnerRefreshesBillingContextAndCleansBody(t *testing
 	}).Error)
 	request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"input":"second"}`))
 	require.Nil(t, runner(request, "ws-second", func(c *gin.Context) *types.NewAPIError {
-		assert.Equal(t, 2, c.GetInt("token_quota"))
+		assert.EqualValues(t, 2, common.GetContextKeyInt64(c, constant.ContextKeyTokenQuota))
 		assert.True(t, c.GetBool("token_model_limit_enabled"))
 		modelLimits, _ := c.Get("token_model_limit")
-		assert.Equal(t, map[string]bool{"gpt-5.1": true}, modelLimits)
-		assert.Equal(t, "updated", common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
+		assert.EqualValues(t, map[string]bool{"gpt-5.1": true}, modelLimits)
+		assert.EqualValues(t, "updated", common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
 		userSetting, ok := common.GetContextKeyType[dto.UserSetting](c, constant.ContextKeyUserSetting)
 		require.True(t, ok)
-		assert.Equal(t, "wallet_only", userSetting.BillingPreference)
-		assert.Equal(t, "ws-second", c.GetString(common.RequestIdKey))
+		assert.EqualValues(t, "wallet_only", userSetting.BillingPreference)
+		assert.EqualValues(t, "ws-second", c.GetString(common.RequestIdKey))
 		_, leaked := c.Get("previous_turn")
 		assert.False(t, leaked)
 		_, leaked = c.Get(common.KeyBodyStorage)
@@ -222,7 +231,7 @@ func TestResponsesWSRequestRunnerRejectsRevokedCredentials(t *testing.T) {
 				return nil
 			})
 			require.NotNil(t, apiError)
-			assert.Equal(t, tc.status, apiError.StatusCode)
+			assert.EqualValues(t, tc.status, apiError.StatusCode)
 			assert.False(t, called)
 			assert.NotContains(t, apiError.Error(), token.Key)
 		})
@@ -242,10 +251,10 @@ func TestResponsesWSRequestRunnerUsesExistingMemoryRateLimit(t *testing.T) {
 	require.Nil(t, runner(httptest.NewRequest(http.MethodPost, "/v1/responses", nil), "first", handle))
 	apiError := runner(httptest.NewRequest(http.MethodPost, "/v1/responses", nil), "limited", handle)
 	require.NotNil(t, apiError)
-	assert.Equal(t, http.StatusTooManyRequests, apiError.StatusCode)
+	assert.EqualValues(t, http.StatusTooManyRequests, apiError.StatusCode)
 	message := i18n.Translate("", i18n.MsgRateLimitTotalReached, map[string]any{"Minutes": 1, "Max": 1})
-	assert.Equal(t, common.MessageWithRequestId(message, "limited"), apiError.Error())
-	assert.Equal(t, 1, called)
+	assert.EqualValues(t, common.MessageWithRequestId(message, "limited"), apiError.Error())
+	assert.EqualValues(t, 1, called)
 }
 
 func TestResponsesWSRequestRunnerSharesRedisSuccessLimitWithHTTP(t *testing.T) {
@@ -270,7 +279,7 @@ func TestResponsesWSRequestRunnerSharesRedisSuccessLimitWithHTTP(t *testing.T) {
 	request.Header.Set("Authorization", "Bearer sk-"+token.Key)
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, request)
-	assert.Equal(t, http.StatusTooManyRequests, response.Code)
+	assert.EqualValues(t, http.StatusTooManyRequests, response.Code)
 	assert.False(t, called)
 }
 
@@ -333,8 +342,8 @@ func newResponsesWSBillingTest(t *testing.T, expression string, handle func(*web
 	previousTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 30
 	t.Cleanup(func() { constant.StreamingTimeout = previousTimeout })
-	previousBatch, previousLogs, previousCount, previousQuota := common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.CountToken, common.QuotaPerUnit
-	common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.CountToken, common.QuotaPerUnit = false, true, false, 500000
+	previousBatch, previousLogs, previousCount := common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.CountToken
+	common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.CountToken = false, true, false
 	saved := map[string]string{}
 	require.NoError(t, config.GlobalConfig.SaveToDB(func(key, value string) error {
 		switch key {
@@ -344,7 +353,7 @@ func newResponsesWSBillingTest(t *testing.T, expression string, handle func(*web
 		return nil
 	}))
 	t.Cleanup(func() {
-		common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.CountToken, common.QuotaPerUnit = previousBatch, previousLogs, previousCount, previousQuota
+		common.BatchUpdateEnabled, common.LogConsumeEnabled, constant.CountToken = previousBatch, previousLogs, previousCount
 		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
 	})
 	expressions, err := common.Marshal(map[string]string{"ws-billing": expression})
@@ -450,8 +459,8 @@ func TestResponsesInterruptedStreamHealth(t *testing.T) {
 			}
 			if scenario == "websocket timeout" {
 				require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hello"}`)))
-				assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
-				assert.Equal(t, "response.output_text.delta", readResponsesWSTestEvent(t, fixture.client)["type"])
+				assert.EqualValues(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
+				assert.EqualValues(t, "response.output_text.delta", readResponsesWSTestEvent(t, fixture.client)["type"])
 				_, _, err := fixture.client.ReadMessage()
 				require.Error(t, err, "idle timeout closes the incomplete stream")
 			} else {
@@ -493,7 +502,7 @@ func TestResponsesInterruptedStreamHealth(t *testing.T) {
 				return
 			}
 			requests, successes := waitPerfCounters(t, 1)
-			assert.Equal(t, int64(1), requests)
+			assert.EqualValues(t, int64(1), requests)
 			assert.Zero(t, successes)
 		})
 	}
@@ -516,15 +525,15 @@ func assertResponsesWSAccounting(t *testing.T, fixture *responsesWSBillingTest, 
 	require.Len(t, logs, len(expectedQuotas))
 	var charged int
 	for index, quota := range expectedQuotas {
-		assert.Equal(t, quota, logs[index].Quota)
+		assert.EqualValues(t, quota, logs[index].Quota)
 		charged += quota
 	}
 	require.NoError(t, model.DB.First(fixture.token, fixture.token.Id).Error)
 	require.NoError(t, model.DB.First(fixture.user, fixture.user.Id).Error)
-	assert.Equal(t, 3000-charged, fixture.token.RemainQuota)
-	assert.Equal(t, charged, fixture.token.UsedQuota)
-	assert.Equal(t, 100000-charged, fixture.user.Quota)
-	assert.Equal(t, charged, fixture.user.UsedQuota)
+	assert.EqualValues(t, 3000-charged, fixture.token.RemainQuota)
+	assert.EqualValues(t, charged, fixture.token.UsedQuota)
+	assert.EqualValues(t, 100000-charged, fixture.user.Quota)
+	assert.EqualValues(t, charged, fixture.user.UsedQuota)
 }
 
 func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
@@ -577,18 +586,18 @@ func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
 			} `json:"response"`
 		}
 		require.NoError(t, common.Unmarshal(data, &terminal))
-		require.Equal(t, "response.completed", terminal.Type, "unexpected response: %s", data)
-		assert.Equal(t, fmt.Sprintf("resp_%d", index+1), terminal.Response.ID)
+		require.EqualValues(t, "response.completed", terminal.Type, "unexpected response: %s", data)
+		assert.EqualValues(t, fmt.Sprintf("resp_%d", index+1), terminal.Response.ID)
 		observed := <-received
-		assert.Equal(t, "Bearer upstream-first", observed.Authorization)
-		assert.Equal(t, "gpt-4o", observed.Model)
-		assert.Equal(t, "response.create", observed.Type)
+		assert.EqualValues(t, "Bearer upstream-first", observed.Authorization)
+		assert.EqualValues(t, "gpt-4o", observed.Model)
+		assert.EqualValues(t, "response.create", observed.Type)
 		if index == 0 {
 			assert.Empty(t, observed.PreviousResponseID)
-			assert.Equal(t, "default", observed.ServiceTier)
+			assert.EqualValues(t, "default", observed.ServiceTier)
 		} else {
-			assert.Equal(t, "resp_1", observed.PreviousResponseID)
-			assert.Equal(t, "priority", observed.ServiceTier)
+			assert.EqualValues(t, "resp_1", observed.PreviousResponseID)
+			assert.EqualValues(t, "priority", observed.ServiceTier)
 		}
 	}
 
@@ -601,18 +610,18 @@ func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
 		Status int    `json:"status"`
 	}
 	require.NoError(t, common.Unmarshal(data, &rejection))
-	assert.Equal(t, "error", rejection.Type)
-	assert.Equal(t, http.StatusUnauthorized, rejection.Status)
-	assert.Equal(t, int32(1), fixture.connections.Load())
+	assert.EqualValues(t, "error", rejection.Type)
+	assert.EqualValues(t, http.StatusUnauthorized, rejection.Status)
+	assert.EqualValues(t, int32(1), fixture.connections.Load())
 	assert.Empty(t, received, "exhausted token must be rejected before contacting upstream")
 	var logs []model.Log
 	require.NoError(t, model.LOG_DB.Where("type = ?", model.LogTypeConsume).Order("id").Find(&logs).Error)
 	require.Len(t, logs, 2)
 	for index, expectedQuota := range []int{1000, 2000} {
-		assert.Equal(t, expectedQuota, logs[index].Quota)
-		assert.Equal(t, fmt.Sprintf("responses-ws-billing-ws-%d", index), logs[index].RequestId)
-		assert.Equal(t, 1000, logs[index].PromptTokens)
-		assert.Equal(t, 10, logs[index].CompletionTokens)
+		assert.EqualValues(t, expectedQuota, logs[index].Quota)
+		assert.EqualValues(t, fmt.Sprintf("responses-ws-billing-ws-%d", index), logs[index].RequestId)
+		assert.EqualValues(t, 1000, logs[index].PromptTokens)
+		assert.EqualValues(t, 10, logs[index].CompletionTokens)
 	}
 	// Routing decisions are persisted per request: the first create selects a
 	// channel, later creates on the same connection reuse it as a pin.
@@ -631,7 +640,7 @@ func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
 		require.NoError(t, common.UnmarshalJsonStr(logs[index].Other, &other))
 		var decisions []string
 		for _, event := range other.AdminInfo.RequestPolicy {
-			assert.Equal(t, fixture.channel.Id, event.ChannelID)
+			assert.EqualValues(t, fixture.channel.Id, event.ChannelID)
 			decisions = append(decisions, event.Decision.Action+":"+event.Decision.Reason)
 		}
 		assert.Contains(t, decisions, wantDecision, "request %d policy events: %v", index, decisions)
@@ -639,9 +648,9 @@ func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
 	require.NoError(t, model.DB.First(token, token.Id).Error)
 	require.NoError(t, model.DB.First(user, user.Id).Error)
 	assert.Zero(t, token.RemainQuota)
-	assert.Equal(t, 3000, token.UsedQuota)
-	assert.Equal(t, 97000, user.Quota)
-	assert.Equal(t, 3000, user.UsedQuota)
+	assert.EqualValues(t, 3000, token.UsedQuota)
+	assert.EqualValues(t, 97000, user.Quota)
+	assert.EqualValues(t, 3000, user.UsedQuota)
 }
 
 // Both transports must reach the same upstream target with the same
@@ -694,8 +703,8 @@ func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
 			require.NoError(t, model.DB.Model(fixture.channel).Updates(map[string]any{"type": tc.channelType, "settings": fixture.channel.OtherSettings}).Error)
 
 			require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi"}`)))
-			assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
-			assert.Equal(t, tc.want("upstream-first"), <-targets)
+			assert.EqualValues(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
+			assert.EqualValues(t, tc.want("upstream-first"), <-targets)
 
 			request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hi","stream":true}`))
 			require.NoError(t, err)
@@ -706,7 +715,7 @@ func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
 			body, err := io.ReadAll(response.Body)
 			require.NoError(t, err)
 			require.NoError(t, response.Body.Close())
-			assert.Equal(t, http.StatusOK, response.StatusCode)
+			assert.EqualValues(t, http.StatusOK, response.StatusCode)
 			assert.Contains(t, string(body), terminal)
 			select {
 			case <-fixture.httpDone:
@@ -714,7 +723,7 @@ func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
 				t.Fatal("HTTP request did not finish")
 			}
 			// The polling multi-key channel rotates to its second key for the HTTP request.
-			assert.Equal(t, tc.want("upstream-second"), <-targets)
+			assert.EqualValues(t, tc.want("upstream-second"), <-targets)
 			fixture.closeAndWait(t)
 			assertResponsesWSAccounting(t, fixture, []int{1000, 1000})
 		})
@@ -737,10 +746,10 @@ func TestResponsesWebSocketDisconnectSettlesDeliveredOutputOnce(t *testing.T) {
 		_, _, _ = ws.ReadMessage()
 	})
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi","max_output_tokens":1}`)))
-	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
+	assert.EqualValues(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
 	delta := readResponsesWSTestEvent(t, fixture.client)
-	require.Equal(t, "response.output_text.delta", delta["type"])
-	assert.Equal(t, "hello", delta["delta"])
+	require.EqualValues(t, "response.output_text.delta", delta["type"])
+	assert.EqualValues(t, "hello", delta["delta"])
 	fixture.closeAndWait(t)
 	assertResponsesWSAccounting(t, fixture, []int{1})
 	keys, err := common.RDB.Keys(context.Background(), "perf:ws-billing:*").Result()
@@ -787,20 +796,20 @@ func TestResponsesWebSocketCancelErrorDoesNotFinishActiveRequest(t *testing.T) {
 	// conflict is an acknowledgement that the client loop processed both frames.
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.cancel","response_id":"wrong"}`)))
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"before-acceptance"}`)))
-	assert.Equal(t, float64(http.StatusConflict), readResponsesWSTestEvent(t, fixture.client)["status"])
+	assert.EqualValues(t, float64(http.StatusConflict), readResponsesWSTestEvent(t, fixture.client)["status"])
 	allowCreated <- struct{}{}
-	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
+	assert.EqualValues(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
 	cancelError := readResponsesWSTestEvent(t, fixture.client)
-	assert.Equal(t, "error", cancelError["type"])
-	assert.Equal(t, float64(http.StatusBadRequest), cancelError["status"])
+	assert.EqualValues(t, "error", cancelError["type"])
+	assert.EqualValues(t, float64(http.StatusBadRequest), cancelError["status"])
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"overlapping","stream_id":"other","event_id":"busy"}`)))
 	conflict := readResponsesWSTestEvent(t, fixture.client)
-	assert.Equal(t, "error", conflict["type"])
-	assert.Equal(t, float64(http.StatusConflict), conflict["status"])
-	assert.Equal(t, "other", conflict["stream_id"])
-	assert.Equal(t, "busy", conflict["event_id"])
+	assert.EqualValues(t, "error", conflict["type"])
+	assert.EqualValues(t, float64(http.StatusConflict), conflict["status"])
+	assert.EqualValues(t, "other", conflict["stream_id"])
+	assert.EqualValues(t, "busy", conflict["event_id"])
 	complete <- struct{}{}
-	assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
+	assert.EqualValues(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
 	fixture.closeAndWait(t)
 	assertResponsesWSAccounting(t, fixture, []int{1000})
 }
@@ -815,7 +824,7 @@ func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing
 		{name: "bare error", upstream: `{"type":"error","status":500,"message":"upstream rejected"}`, status: http.StatusInternalServerError, wantType: "invalid_request_error", wantMessage: "upstream rejected"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			preConsumed := make(chan int, 1)
+			preConsumed := make(chan int64, 1)
 			tokenID := make(chan int, 1)
 			// Pre-consume no longer estimates completion tokens, so an output-priced expression reserves nothing to refund.
 			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(ws *websocket.Conn, _ *http.Request) {
@@ -846,12 +855,12 @@ func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing
 			}))
 			require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi","max_output_tokens":10}`)))
 			rejection := readResponsesWSTestEvent(t, fixture.client)
-			assert.Equal(t, "error", rejection["type"])
-			assert.Equal(t, float64(tc.status), rejection["status"])
+			assert.EqualValues(t, "error", rejection["type"])
+			assert.EqualValues(t, float64(tc.status), rejection["status"])
 			rejectionError, _ := rejection["error"].(map[string]any)
-			assert.Equal(t, tc.wantType, rejectionError["type"])
-			assert.Equal(t, tc.wantMessage, rejectionError["message"])
-			assert.Equal(t, 2000, <-preConsumed, "the rejected request reserved quota before contacting upstream")
+			assert.EqualValues(t, tc.wantType, rejectionError["type"])
+			assert.EqualValues(t, tc.wantMessage, rejectionError["message"])
+			assert.EqualValues(t, 2000, <-preConsumed, "the rejected request reserved quota before contacting upstream")
 			deadline := time.NewTimer(3 * time.Second)
 			defer deadline.Stop()
 			for {
@@ -913,8 +922,8 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 						if !assert.NoError(t, common.Unmarshal(request, &body)) {
 							return
 						}
-						assert.Equal(t, "planner", body["stream_id"])
-						assert.Equal(t, "gpt-4o", body["model"])
+						assert.EqualValues(t, "planner", body["stream_id"])
+						assert.EqualValues(t, "gpt-4o", body["model"])
 						output := events
 						if transport == "http-sse" || turn > 0 {
 							output = []string{`{"type":"response.completed","stream_id":"planner","response":{"id":"second","status":"completed","usage":{"input_tokens":1000,"output_tokens":1,"total_tokens":1001}}}`}
@@ -940,7 +949,7 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 					body, err := io.ReadAll(response.Body)
 					require.NoError(t, err)
 					require.NoError(t, response.Body.Close())
-					assert.Equal(t, http.StatusOK, response.StatusCode)
+					assert.EqualValues(t, http.StatusOK, response.StatusCode)
 					assert.Contains(t, string(body), terminal)
 				} else {
 					require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","stream_id":"planner","model":"ws-billing","input":"hi","max_output_tokens":1}`)))
@@ -955,14 +964,14 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 					// The first terminal must complete settlement and middleware before
 					// admitting this immediately following request.
 					require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","stream_id":"planner","model":"ws-billing","input":"next","max_output_tokens":1}`)))
-					assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
+					assert.EqualValues(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
 					quotas = append(quotas, 1000)
 				}
 				require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","event_id":"limited","stream_id":"planner","model":"ws-billing","input":"limited"}`)))
 				limited := readResponsesWSTestEvent(t, fixture.client)
-				assert.Equal(t, float64(http.StatusTooManyRequests), limited["status"])
-				assert.Equal(t, "planner", limited["stream_id"])
-				assert.Equal(t, "limited", limited["event_id"])
+				assert.EqualValues(t, float64(http.StatusTooManyRequests), limited["status"])
+				assert.EqualValues(t, "planner", limited["stream_id"])
+				assert.EqualValues(t, "limited", limited["event_id"])
 				fixture.closeAndWait(t)
 				assertResponsesWSAccounting(t, fixture, quotas)
 				var logs []model.Log
@@ -972,14 +981,14 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 				require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
 				stream := other["stream_status"].(map[string]any)
 				if tc.failed {
-					assert.Equal(t, "error", stream["status"])
-					assert.Equal(t, "failed", stream["response_status"])
+					assert.EqualValues(t, "error", stream["status"])
+					assert.EqualValues(t, "failed", stream["response_status"])
 				} else {
-					assert.Equal(t, "ok", stream["status"])
+					assert.EqualValues(t, "ok", stream["status"])
 					if tc.name == "completed-at-output-limit" {
-						assert.Equal(t, "incomplete", stream["response_status"])
+						assert.EqualValues(t, "incomplete", stream["response_status"])
 					} else {
-						assert.Equal(t, "completed", stream["response_status"])
+						assert.EqualValues(t, "completed", stream["response_status"])
 					}
 				}
 				assert.NotContains(t, logs[0].Other, "sensitive upstream detail")
@@ -988,8 +997,8 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 					expectedRequests--
 				}
 				requests, successes := waitPerfCounters(t, expectedRequests)
-				assert.Equal(t, expectedRequests, requests)
-				assert.Equal(t, int64(1), successes)
+				assert.EqualValues(t, expectedRequests, requests)
+				assert.EqualValues(t, int64(1), successes)
 			})
 		}
 	}
@@ -1038,11 +1047,11 @@ func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 				t.Fatal("HTTP request did not finish")
 			}
 			fixture.closeAndWait(t)
-			assert.Equal(t, int64(tc.attempts), attempts.Load())
+			assert.EqualValues(t, int64(tc.attempts), attempts.Load())
 			if !tc.success {
-				assert.Equal(t, tc.firstStatus, response.StatusCode)
+				assert.EqualValues(t, tc.firstStatus, response.StatusCode)
 			} else {
-				assert.Equal(t, http.StatusOK, response.StatusCode)
+				assert.EqualValues(t, http.StatusOK, response.StatusCode)
 			}
 			if tc.ignored {
 				keys, err := common.RDB.Keys(context.Background(), "perf:ws-billing:*").Result()
@@ -1051,9 +1060,9 @@ func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 				return
 			}
 			requests, successes := waitPerfCounters(t, 1)
-			assert.Equal(t, int64(1), requests)
+			assert.EqualValues(t, int64(1), requests)
 			if tc.success {
-				assert.Equal(t, int64(1), successes)
+				assert.EqualValues(t, int64(1), successes)
 			} else {
 				assert.Zero(t, successes)
 			}
@@ -1067,16 +1076,16 @@ func TestResponsesWebSocketLocalErrorsKeepStreamIdentity(t *testing.T) {
 	})
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","event_id":"invalid","stream_id":"planner","model":"ws-billing","max_output_tokens":18446744073709551615}`)))
 	invalid := readResponsesWSTestEvent(t, fixture.client)
-	assert.Equal(t, float64(http.StatusBadRequest), invalid["status"])
-	assert.Equal(t, "planner", invalid["stream_id"])
-	assert.Equal(t, "invalid", invalid["event_id"])
+	assert.EqualValues(t, float64(http.StatusBadRequest), invalid["status"])
+	assert.EqualValues(t, "planner", invalid["stream_id"])
+	assert.EqualValues(t, "invalid", invalid["event_id"])
 	fixture.token.Status = common.TokenStatusDisabled
 	require.NoError(t, fixture.token.SelectUpdate())
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","event_id":"revoked","stream_id":"planner","model":"ws-billing","input":"hi"}`)))
 	revoked := readResponsesWSTestEvent(t, fixture.client)
-	assert.Equal(t, float64(http.StatusUnauthorized), revoked["status"])
-	assert.Equal(t, "planner", revoked["stream_id"])
-	assert.Equal(t, "revoked", revoked["event_id"])
+	assert.EqualValues(t, float64(http.StatusUnauthorized), revoked["status"])
+	assert.EqualValues(t, "planner", revoked["stream_id"])
+	assert.EqualValues(t, "revoked", revoked["event_id"])
 	fixture.closeAndWait(t)
 	assertResponsesWSAccounting(t, fixture, nil)
 }
@@ -1101,7 +1110,7 @@ func TestResponsesWebSocketAmbiguousControlErrorClosesAndSettlesOnce(t *testing.
 		_, _, _ = ws.ReadMessage()
 	})
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi"}`)))
-	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
+	assert.EqualValues(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.cancel","response_id":"active"}`)))
 	body, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
 	require.NoError(t, err)
@@ -1110,7 +1119,7 @@ func TestResponsesWebSocketAmbiguousControlErrorClosesAndSettlesOnce(t *testing.
 	// A dropped socket would read as a synthetic 1006; 1011 is the gateway's frame.
 	var closeErr *websocket.CloseError
 	require.ErrorAs(t, err, &closeErr, "an unattributed error must close the connection instead of remaining busy")
-	assert.Equal(t, websocket.CloseInternalServerErr, closeErr.Code)
+	assert.EqualValues(t, websocket.CloseInternalServerErr, closeErr.Code)
 	fixture.closeAndWait(t)
 	assertResponsesWSAccounting(t, fixture, []int{1000})
 }
@@ -1150,13 +1159,13 @@ func TestResponsesWebSocketCloseCodes(t *testing.T) {
 			require.NoError(t, fixture.client.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second)))
 		}, code: websocket.CloseNormalClosure, upstreamCode: websocket.CloseNormalClosure},
 		{name: "channel disabled", events: []string{completed}, end: func(t *testing.T, fixture *responsesWSBillingTest) {
-			require.Equal(t, 1, service.CloseActiveWebSocketsForChannel(fixture.channel.Id, service.ChannelDisabledCloseReason))
+			require.EqualValues(t, 1, service.CloseActiveWebSocketsForChannel(fixture.channel.Id, service.ChannelDisabledCloseReason))
 		}, code: websocket.ClosePolicyViolation, reason: service.ChannelDisabledCloseReason, upstreamCode: websocket.ClosePolicyViolation},
 		{name: "token revoked", events: []string{completed}, end: func(t *testing.T, fixture *responsesWSBillingTest) {
 			fixture.token.Status = common.TokenStatusDisabled
 			require.NoError(t, fixture.token.SelectUpdate())
 			require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"again"}`)))
-			assert.Equal(t, float64(http.StatusUnauthorized), readResponsesWSTestEvent(t, fixture.client)["status"])
+			assert.EqualValues(t, float64(http.StatusUnauthorized), readResponsesWSTestEvent(t, fixture.client)["status"])
 		}, code: websocket.ClosePolicyViolation, upstreamCode: websocket.ClosePolicyViolation},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1208,13 +1217,13 @@ func TestResponsesWebSocketCloseCodes(t *testing.T) {
 			_, _, err := fixture.client.ReadMessage()
 			var closeErr *websocket.CloseError
 			require.ErrorAs(t, err, &closeErr)
-			assert.Equal(t, tc.code, closeErr.Code)
-			assert.Equal(t, tc.reason, closeErr.Text)
+			assert.EqualValues(t, tc.code, closeErr.Code)
+			assert.EqualValues(t, tc.reason, closeErr.Text)
 			fixture.closeAndWait(t)
 			assertResponsesWSAccounting(t, fixture, []int{1000})
 			if tc.upstreamCode != 0 {
 				require.Len(t, upstreamCodes, 1)
-				assert.Equal(t, tc.upstreamCode, <-upstreamCodes)
+				assert.EqualValues(t, tc.upstreamCode, <-upstreamCodes)
 			}
 		})
 	}
@@ -1245,7 +1254,7 @@ func TestResponsesWebSocketRejectsSecondControlWhileOnePending(t *testing.T) {
 		_, _, _ = ws.ReadMessage()
 	})
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi"}`)))
-	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
+	assert.EqualValues(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.cancel","event_id":"first-cancel","response_id":"active"}`)))
 	select {
 	case <-receivedCancel:
@@ -1254,13 +1263,13 @@ func TestResponsesWebSocketRejectsSecondControlWhileOnePending(t *testing.T) {
 	}
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.cancel","event_id":"second-cancel","response_id":"active"}`)))
 	rejected := readResponsesWSTestEvent(t, fixture.client)
-	assert.Equal(t, "error", rejected["type"])
-	assert.Equal(t, float64(http.StatusBadRequest), rejected["status"])
-	assert.Equal(t, "second-cancel", rejected["event_id"])
+	assert.EqualValues(t, "error", rejected["type"])
+	assert.EqualValues(t, float64(http.StatusBadRequest), rejected["status"])
+	assert.EqualValues(t, "second-cancel", rejected["event_id"])
 	rejectedError, _ := rejected["error"].(map[string]any)
 	assert.Contains(t, rejectedError["message"], "already pending")
 	release <- struct{}{}
-	assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
+	assert.EqualValues(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
 	fixture.closeAndWait(t)
 	assertResponsesWSAccounting(t, fixture, []int{1000})
 }
@@ -1292,13 +1301,13 @@ func TestResponsesWebSocketAcceptsCancelAfterControlError(t *testing.T) {
 		_, _, _ = ws.ReadMessage()
 	})
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi"}`)))
-	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
+	assert.EqualValues(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.cancel","response_id":"wrong"}`)))
 	cancelError := readResponsesWSTestEvent(t, fixture.client)
-	assert.Equal(t, "error", cancelError["type"])
-	assert.Equal(t, float64(http.StatusBadRequest), cancelError["status"])
+	assert.EqualValues(t, "error", cancelError["type"])
+	assert.EqualValues(t, float64(http.StatusBadRequest), cancelError["status"])
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.cancel","response_id":"active"}`)))
-	assert.Equal(t, "response.cancelled", readResponsesWSTestEvent(t, fixture.client)["type"])
+	assert.EqualValues(t, "response.cancelled", readResponsesWSTestEvent(t, fixture.client)["type"])
 	fixture.closeAndWait(t)
 	assertResponsesWSAccounting(t, fixture, []int{1000})
 }
@@ -1335,12 +1344,12 @@ func TestResponsesWebSocketIgnoresLateErrorForPreviousResponse(t *testing.T) {
 				_, _, _ = ws.ReadMessage()
 			})
 			require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"first"}`)))
-			assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
-			assert.Equal(t, tc.firstTerminalType, readResponsesWSTestEvent(t, fixture.client)["type"])
+			assert.EqualValues(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
+			assert.EqualValues(t, tc.firstTerminalType, readResponsesWSTestEvent(t, fixture.client)["type"])
 			require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"second"}`)))
 			created := readResponsesWSTestEvent(t, fixture.client)
-			require.Equal(t, "response.created", created["type"], "the late error must not reach the client or end the request: %v", created)
-			assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
+			require.EqualValues(t, "response.created", created["type"], "the late error must not reach the client or end the request: %v", created)
+			assert.EqualValues(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
 			fixture.closeAndWait(t)
 			assertResponsesWSAccounting(t, fixture, []int{1000, 1000})
 		})
@@ -1367,11 +1376,11 @@ func TestResponsesWebSocketForwardsErrorForOtherResponseWithoutEndingRequest(t *
 		_, _, _ = ws.ReadMessage()
 	})
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi"}`)))
-	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
+	assert.EqualValues(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
 	stray, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
 	require.NoError(t, err)
 	assert.JSONEq(t, strayError, string(stray))
-	assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
+	assert.EqualValues(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
 	fixture.closeAndWait(t)
 	assertResponsesWSAccounting(t, fixture, []int{1000})
 	var logs []model.Log
@@ -1380,8 +1389,8 @@ func TestResponsesWebSocketForwardsErrorForOtherResponseWithoutEndingRequest(t *
 	var other map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
 	stream, _ := other["stream_status"].(map[string]any)
-	assert.Equal(t, "ok", stream["status"])
-	assert.Equal(t, "completed", stream["response_status"])
+	assert.EqualValues(t, "ok", stream["status"])
+	assert.EqualValues(t, "completed", stream["response_status"])
 }
 
 // Requests rejected before a RelayInfo exists reach the model health sampler
@@ -1412,8 +1421,8 @@ func TestResponsesWebSocketPreRoutingRejectionsFollowHealthClassification(t *tes
 			tc.reject(t, fixture)
 			require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi"}`)))
 			rejected := readResponsesWSTestEvent(t, fixture.client)
-			assert.Equal(t, "error", rejected["type"])
-			assert.Equal(t, float64(tc.status), rejected["status"])
+			assert.EqualValues(t, "error", rejected["type"])
+			assert.EqualValues(t, float64(tc.status), rejected["status"])
 			fixture.closeAndWait(t)
 			assertResponsesWSAccounting(t, fixture, nil)
 			if !tc.sampled {
@@ -1423,7 +1432,7 @@ func TestResponsesWebSocketPreRoutingRejectionsFollowHealthClassification(t *tes
 				return
 			}
 			requests, successes := waitPerfCounters(t, 1)
-			assert.Equal(t, int64(1), requests)
+			assert.EqualValues(t, int64(1), requests)
 			assert.Zero(t, successes)
 		})
 	}

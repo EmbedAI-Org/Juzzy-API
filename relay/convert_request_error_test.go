@@ -28,22 +28,22 @@ import (
 )
 
 type imageReservation struct {
-	held, limit int
+	held, limit int64
 }
 
-func (s *imageReservation) Reserve(quota int) error {
+func (s *imageReservation) Reserve(quota int64) error {
 	if quota > s.limit {
 		return errors.New("insufficient image quota")
 	}
 	s.held = max(s.held, quota)
 	return nil
 }
-func (s *imageReservation) GetPreConsumedQuota() int { return s.held }
-func (*imageReservation) Settle(int) error           { return nil }
-func (*imageReservation) Refund(*gin.Context)        {}
-func (*imageReservation) NeedsRefund() bool          { return false }
+func (s *imageReservation) GetPreConsumedQuota() int64 { return s.held }
+func (*imageReservation) Settle(int64) error           { return nil }
+func (*imageReservation) Refund(*gin.Context)          {}
+func (*imageReservation) NeedsRefund() bool            { return false }
 
-func (s *imageReservation) ReserveBeforeSubmit(quota int) error { return s.Reserve(quota) }
+func (s *imageReservation) ReserveBeforeSubmit(quota int64) error { return s.Reserve(quota) }
 
 func TestImageRequestReservesFinalQuantityBeforeUpstream(t *testing.T) {
 	service.InitHttpClient()
@@ -149,27 +149,27 @@ func TestImageRequestReservesFinalQuantityBeforeUpstream(t *testing.T) {
 			apiErr := ImageHelper(c, info)
 			require.NotNil(t, apiErr)
 			if tc.status != 0 {
-				assert.Equal(t, tc.status, apiErr.StatusCode)
+				assert.EqualValues(t, tc.status, apiErr.StatusCode)
 				assert.Empty(t, received, "no upstream submission before quantity validation and reservation")
 				return
 			}
-			assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
+			assert.EqualValues(t, http.StatusBadGateway, apiErr.StatusCode)
 			require.Len(t, received, 1)
 			body := <-received
 			switch {
 			case tc.deleted:
 				assert.False(t, ojson.GetBytes(body, member).Exists(), string(body))
 			case tc.passThrough:
-				assert.Equal(t, tc.body, string(body))
+				assert.EqualValues(t, tc.body, string(body))
 			default:
-				assert.Equal(t, int64(tc.count), ojson.GetBytes(body, member).Int())
+				assert.EqualValues(t, int64(tc.count), ojson.GetBytes(body, member).Int())
 			}
-			assert.Equal(t, tc.count*20000, info.PriceData.QuotaToPreConsume)
+			assert.EqualValues(t, tc.count*20000, info.PriceData.QuotaToPreConsume)
 			assert.GreaterOrEqual(t, reservation.held, info.PriceData.QuotaToPreConsume)
 			assert.Nil(t, info.BillingImageCount)
 			if tc.tiered {
-				assert.Equal(t, tc.body, string(info.BillingRequestInput.Body))
-				assert.Equal(t, 1, *info.BillingRequestInput.ImageCount)
+				assert.EqualValues(t, tc.body, string(info.BillingRequestInput.Body))
+				assert.EqualValues(t, 1, *info.BillingRequestInput.ImageCount)
 			}
 		})
 	}
@@ -208,8 +208,8 @@ func TestOptInSafeToolLossRejectedAsBadRequestWithAdminDiagnostics(t *testing.T)
 
 	apiErr := newConvertRequestFailedError(c, info, convErr)
 	require.NotNil(t, apiErr)
-	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
-	assert.Equal(t, types.ErrorCodeConvertRequestFailed, apiErr.GetErrorCode())
+	assert.EqualValues(t, http.StatusBadRequest, apiErr.StatusCode)
+	assert.EqualValues(t, types.ErrorCodeConvertRequestFailed, apiErr.GetErrorCode())
 	assert.True(t, types.IsSkipRetryError(apiErr))
 
 	diagnostics := info.ConversionDiagnostics()
@@ -241,8 +241,8 @@ func TestUnknownModelModifierIsBadRequestWithoutRetry(t *testing.T) {
 
 	apiErr := newConvertRequestFailedError(c, info, err)
 	require.NotNil(t, apiErr)
-	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
-	assert.Equal(t, types.ErrorCodeConvertRequestFailed, apiErr.GetErrorCode())
+	assert.EqualValues(t, http.StatusBadRequest, apiErr.StatusCode)
+	assert.EqualValues(t, types.ErrorCodeConvertRequestFailed, apiErr.GetErrorCode())
 	assert.True(t, types.IsSkipRetryError(apiErr))
 }
 
@@ -283,7 +283,7 @@ func TestGeminiThinkingControlsConvertBestEffort(t *testing.T) {
 		converted, ok := result.Value.(*dto.GeminiChatRequest)
 		require.True(t, ok)
 		require.NotNil(t, converted.GenerationConfig.ThinkingConfig)
-		assert.Equal(t, "medium", converted.GenerationConfig.ThinkingConfig.ThinkingLevel)
+		assert.EqualValues(t, "medium", converted.GenerationConfig.ThinkingConfig.ThinkingLevel)
 		assert.Nil(t, converted.GenerationConfig.ThinkingConfig.ThinkingBudget)
 		assert.True(t, hasHostDiagnosticCode(info.ConversionDiagnostics(), "gemini_budget_to_level"))
 	})
@@ -304,14 +304,14 @@ func TestGeminiThinkingControlsConvertBestEffort(t *testing.T) {
 			ChannelMeta:     &relaycommon.ChannelMeta{UpstreamModelName: "gemini-3.1-pro-preview-thinking"},
 		}
 		require.NoError(t, helper.ApplyReasoningModelSuffix(c, info, req))
-		assert.Equal(t, "gemini-3.1-pro-preview", info.UpstreamModelName)
+		assert.EqualValues(t, "gemini-3.1-pro-preview", info.UpstreamModelName)
 
 		result, err := service.ConvertRequest(c, info, types.RelayFormatGemini, req)
 		require.NoError(t, err)
 		converted, ok := result.Value.(*dto.GeminiChatRequest)
 		require.True(t, ok)
 		require.NotNil(t, converted.GenerationConfig.ThinkingConfig)
-		assert.Equal(t, "low", converted.GenerationConfig.ThinkingConfig.ThinkingLevel)
+		assert.EqualValues(t, "low", converted.GenerationConfig.ThinkingConfig.ThinkingLevel)
 		assert.Nil(t, converted.GenerationConfig.ThinkingConfig.ThinkingBudget)
 	})
 
@@ -337,7 +337,7 @@ func TestGeminiThinkingControlsConvertBestEffort(t *testing.T) {
 		require.NoError(t, err)
 		converted, ok := result.Value.(*dto.GeneralOpenAIRequest)
 		require.True(t, ok)
-		assert.Equal(t, "medium", converted.ReasoningEffort)
+		assert.EqualValues(t, "medium", converted.ReasoningEffort)
 		assert.True(t, hasHostDiagnosticCode(info.ConversionDiagnostics(), "gemini_budget_to_level"))
 	})
 }
@@ -362,8 +362,8 @@ func TestImageHelperKeepsAdaptorClassifiedConvertError(t *testing.T) {
 	apiErr := ImageHelper(c, info)
 
 	require.NotNil(t, apiErr)
-	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
-	assert.Equal(t, types.ErrorCodeInvalidRequest, apiErr.GetErrorCode())
+	assert.EqualValues(t, http.StatusBadRequest, apiErr.StatusCode)
+	assert.EqualValues(t, types.ErrorCodeInvalidRequest, apiErr.GetErrorCode())
 	assert.True(t, types.IsSkipRetryError(apiErr), "other channels must not be asked to serve the same name")
 	assert.Contains(t, apiErr.Error(), "not served by the alibaba task plugin")
 }
@@ -414,11 +414,11 @@ func TestImageHelperLocalFailuresAreRequestErrors(t *testing.T) {
 			apiErr := ImageHelper(c, info)
 
 			require.NotNil(t, apiErr)
-			assert.Equal(t, tc.code, apiErr.GetErrorCode())
-			assert.Equal(t, tc.status, apiErr.StatusCode)
+			assert.EqualValues(t, tc.code, apiErr.GetErrorCode())
+			assert.EqualValues(t, tc.status, apiErr.StatusCode)
 			assert.False(t, types.IsChannelError(apiErr))
 			assert.True(t, types.IsSkipRetryError(apiErr), "the same request fails the same way on every channel")
-			assert.Equal(t, "local", service.RelayErrorSource(apiErr))
+			assert.EqualValues(t, "local", service.RelayErrorSource(apiErr))
 		})
 	}
 }

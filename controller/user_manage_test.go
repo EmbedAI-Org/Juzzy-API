@@ -142,16 +142,16 @@ func TestManageUserDisableAdvancesAuthVersionOnceAndRevokesSession(t *testing.T)
 
 	identity, proof := manageUserProof(t, db, service.VerificationOperation{Scope: service.VerificationScopeAdminUserManage, Context: []byte(fmt.Sprintf(`{"user_id":%d,"action":"disable"}`, user.Id))})
 	recorder := performVerifiedManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"disable"}`, user.Id), identity, proof)
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	assert.Contains(t, recorder.Body.String(), `"success":true`)
 
 	var updated model.User
 	require.NoError(t, db.First(&updated, user.Id).Error)
-	assert.Equal(t, common.UserStatusDisabled, updated.Status)
+	assert.EqualValues(t, common.UserStatusDisabled, updated.Status)
 	assert.EqualValues(t, 2, updated.AuthVersion)
 	var session model.UserSession
 	require.NoError(t, db.First(&session, "sid = ?", "managed-disable-session").Error)
-	assert.Equal(t, model.UserSessionStatusRevoked, session.Status)
+	assert.EqualValues(t, model.UserSessionStatusRevoked, session.Status)
 }
 
 func TestManageUserDemoteAdvancesAuthVersionAndRevokesSessionsOnce(t *testing.T) {
@@ -184,21 +184,21 @@ func TestManageUserDemoteAdvancesAuthVersionAndRevokesSessionsOnce(t *testing.T)
 
 	identity, proof := manageUserProof(t, db, service.VerificationOperation{Scope: service.VerificationScopeAdminUserManage, Context: []byte(fmt.Sprintf(`{"user_id":%d,"action":"demote"}`, user.Id))})
 	recorder := performVerifiedManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"demote"}`, user.Id), identity, proof)
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	assert.Contains(t, recorder.Body.String(), `"success":true`)
 
 	var updated model.User
 	require.NoError(t, db.First(&updated, user.Id).Error)
-	assert.Equal(t, common.RoleCommonUser, updated.Role)
+	assert.EqualValues(t, common.RoleCommonUser, updated.Role)
 	assert.EqualValues(t, 2, updated.AuthVersion)
 	var sessions []model.UserSession
 	require.NoError(t, db.Where("user_id = ?", user.Id).Order("sid asc").Find(&sessions).Error)
 	require.Len(t, sessions, 2)
 	for _, session := range sessions {
-		assert.Equal(t, model.UserSessionStatusRevoked, session.Status)
-		assert.Equal(t, "admin_demote", session.RevokedReason)
+		assert.EqualValues(t, model.UserSessionStatusRevoked, session.Status)
+		assert.EqualValues(t, "admin_demote", session.RevokedReason)
 	}
-	assert.Equal(t, 1, sessionUpdateCount)
+	assert.EqualValues(t, 1, sessionUpdateCount)
 }
 
 func TestManageUserDeleteReturnsImmediatelyAndUnknownActionFails(t *testing.T) {
@@ -225,7 +225,7 @@ func TestManageUserDeleteReturnsImmediatelyAndUnknownActionFails(t *testing.T) {
 	assert.Contains(t, recorder.Body.String(), `"success":false`)
 	require.NoError(t, db.First(&unchanged, unchanged.Id).Error)
 	assert.EqualValues(t, 1, unchanged.AuthVersion)
-	assert.Equal(t, common.UserStatusEnabled, unchanged.Status)
+	assert.EqualValues(t, common.UserStatusEnabled, unchanged.Status)
 }
 
 func createQuotaTestOperator(t *testing.T, db *gorm.DB, role int) model.User {
@@ -258,22 +258,22 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 			createQuotaTestOperator(t, db, common.RoleRootUser)
 
 			recorder := performManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":%q,"value":%d}`, user.Id, tc.mode, tc.value))
-			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.EqualValues(t, http.StatusOK, recorder.Code)
 			require.Contains(t, recorder.Body.String(), `"success":true`)
 			require.NoError(t, db.First(&user, user.Id).Error)
-			assert.Equal(t, tc.wantQuota, user.Quota)
+			assert.EqualValues(t, tc.wantQuota, user.Quota)
 
 			logs, total, err := model.GetAllLogs(model.LogFilter{Type: model.LogTypeTopup}, 0, 20)
 			require.NoError(t, err)
 			assert.EqualValues(t, 1, total)
 			require.Len(t, logs, 1)
-			assert.Equal(t, user.Id, logs[0].UserId)
-			assert.Equal(t, user.Username, logs[0].Username)
-			assert.Equal(t, tc.content, logs[0].Content)
+			assert.EqualValues(t, user.Id, logs[0].UserId)
+			assert.EqualValues(t, user.Username, logs[0].Username)
+			assert.EqualValues(t, tc.content, logs[0].Content)
 			model.FormatAdminLogs(logs)
 			var other model.AuditOther
 			require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
-			assert.Equal(t, &model.AuditAdminInfo{AdminID: 9999, AdminUsername: "root-operator", AdminRole: common.RoleRootUser, AuthMethod: "session"}, other.AdminInfo)
+			assert.EqualValues(t, &model.AuditAdminInfo{AdminID: 9999, AdminUsername: "root-operator", AdminRole: common.RoleRootUser, AuthMethod: "session"}, other.AdminInfo)
 
 			logs, total, err = model.GetUserLogs(user.Id, model.LogFilter{Type: model.LogTypeTopup}, 0, 20)
 			require.NoError(t, err)
@@ -283,7 +283,7 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 			require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
 			assert.Nil(t, other.AdminInfo)
 			require.NotNil(t, other.Op)
-			assert.Equal(t, tc.action, other.Op.Action)
+			assert.EqualValues(t, tc.action, other.Op.Action)
 			params, err := common.Marshal(other.Op.Params)
 			require.NoError(t, err)
 			expectedParams := model.AuditFields{"target_user_id": user.Id, "target_username": user.Username, "mode": tc.mode, "requested_quota": tc.value, "from": 1000, "to": tc.wantQuota}
@@ -293,7 +293,7 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 			expected, err := common.Marshal(expectedParams)
 			require.NoError(t, err)
 			assert.JSONEq(t, string(expected), string(params))
-			assert.Equal(t, "quota-test-request", logs[0].RequestId)
+			assert.EqualValues(t, "quota-test-request", logs[0].RequestId)
 			assert.Empty(t, logs[0].Ip, "recipient logs must not disclose the administrator IP")
 
 			logs, total, err = model.GetUserLogs(9999, model.LogFilter{Type: model.LogTypeTopup}, 0, 20)
@@ -303,14 +303,14 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 			var audits []model.AuditLog
 			require.NoError(t, model.LOG_DB.Find(&audits).Error)
 			require.Len(t, audits, 1)
-			assert.Equal(t, 9999, audits[0].UserId)
-			assert.Equal(t, "root-operator", audits[0].Username)
-			assert.Equal(t, tc.action, audits[0].Action)
+			assert.EqualValues(t, 9999, audits[0].UserId)
+			assert.EqualValues(t, "root-operator", audits[0].Username)
+			assert.EqualValues(t, tc.action, audits[0].Action)
 			assert.True(t, audits[0].Success)
 			params, err = common.Marshal(audits[0].Other.Op.Params)
 			require.NoError(t, err)
 			assert.JSONEq(t, string(expected), string(params))
-			assert.Equal(t, "quota-test-request", audits[0].RequestId)
+			assert.EqualValues(t, "quota-test-request", audits[0].RequestId)
 		})
 	}
 }
@@ -318,7 +318,7 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 func TestManageUserQuotaFailuresDoNotRecordTopup(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode string
-		value      int
+		value      int64
 		failUpdate bool
 	}{
 		{"zero_add", "add", 0, false},
@@ -343,7 +343,7 @@ func TestManageUserQuotaFailuresDoNotRecordTopup(t *testing.T) {
 			recorder := performManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":%q,"value":%d}`, user.Id, tc.mode, tc.value))
 			assert.Contains(t, recorder.Body.String(), `"success":false`)
 			require.NoError(t, db.First(&user, user.Id).Error)
-			assert.Equal(t, 1000, user.Quota)
+			assert.EqualValues(t, 1000, user.Quota)
 			var logCount, auditCount int64
 			require.NoError(t, model.LOG_DB.Model(&model.Log{}).Count(&logCount).Error)
 			require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Count(&auditCount).Error)
@@ -383,7 +383,7 @@ func TestManageUserQuotaLogFailureKeepsSuccessfulAdjustment(t *testing.T) {
 			recorder := performManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":"add","value":500}`, user.Id))
 			assert.Contains(t, recorder.Body.String(), `"success":true`)
 			require.NoError(t, db.First(&user, user.Id).Error)
-			assert.Equal(t, 1500, user.Quota)
+			assert.EqualValues(t, 1500, user.Quota)
 			var logCount, auditCount int64
 			require.NoError(t, model.LOG_DB.Model(&model.Log{}).Count(&logCount).Error)
 			require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Count(&auditCount).Error)
@@ -400,9 +400,10 @@ func TestManageUserQuotaLogFailureKeepsSuccessfulAdjustment(t *testing.T) {
 
 func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
 	for _, tc := range []struct {
-		name, mode, reason                                string
-		before, value, targetID, targetRole, operatorRole int
-		deleted, failRead                                 bool
+		name, mode, reason                 string
+		before, value                      int64
+		targetID, targetRole, operatorRole int
+		deleted, failRead                  bool
 	}{
 		{name: "zero_id", mode: "add", value: 1, reason: "invalid_parameters"},
 		{name: "negative_id", mode: "subtract", value: 1, targetID: -1, reason: "invalid_parameters"},
@@ -447,7 +448,7 @@ func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
 				require.NoError(t, db.Callback().Query().Remove("test:quota_read_error"))
 			}
 			require.NoError(t, db.Unscoped().First(&user, user.Id).Error)
-			assert.Equal(t, tc.before, user.Quota)
+			assert.EqualValues(t, tc.before, user.Quota)
 			var audits []model.AuditLog
 			require.NoError(t, model.LOG_DB.Find(&audits).Error)
 			require.Len(t, audits, 1)
@@ -487,7 +488,7 @@ func TestManageUserQuotaMiddlewareKeepsOneOperationPerRequest(t *testing.T) {
 		request.Header.Set("Authorization", "Bearer "+pat)
 		request.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(recorder, request)
-		assert.Equal(t, http.StatusOK, recorder.Code)
+		assert.EqualValues(t, http.StatusOK, recorder.Code)
 		assert.Contains(t, recorder.Body.String(), fmt.Sprintf(`"success":%t`, tc.success))
 		requestID := recorder.Header().Get(common.RequestIdKey)
 		require.NotEmpty(t, requestID)
@@ -495,13 +496,13 @@ func TestManageUserQuotaMiddlewareKeepsOneOperationPerRequest(t *testing.T) {
 		require.NoError(t, model.LOG_DB.Where("request_id = ?", requestID).Find(&audits).Error)
 		require.Len(t, audits, 2, "one operation audit and one PAT request audit")
 		for _, audit := range audits {
-			assert.Equal(t, tc.success, audit.Success)
+			assert.EqualValues(t, tc.success, audit.Success)
 			if audit.Category != model.AuditCategoryOperation {
 				continue
 			}
-			assert.Equal(t, tc.action, audit.Action)
-			assert.Equal(t, operator.Id, audit.UserId)
-			assert.Equal(t, "/api/user/manage", audit.Route)
+			assert.EqualValues(t, tc.action, audit.Action)
+			assert.EqualValues(t, operator.Id, audit.UserId)
+			assert.EqualValues(t, "/api/user/manage", audit.Route)
 			if tc.success {
 				params, err := common.Marshal(audit.Other.Op.Params)
 				require.NoError(t, err)
@@ -518,7 +519,7 @@ func TestManageUserQuotaMiddlewareKeepsOneOperationPerRequest(t *testing.T) {
 		}
 	}
 	require.NoError(t, db.First(&operator, operator.Id).Error)
-	assert.Equal(t, 1100, operator.Quota)
+	assert.EqualValues(t, 1100, operator.Quota)
 }
 
 func TestManageUserQuotaConcurrentSnapshots(t *testing.T) {
@@ -537,11 +538,11 @@ func TestManageUserQuotaConcurrentSnapshots(t *testing.T) {
 	type result struct {
 		adjustment *model.UserQuotaAdjustment
 		err        error
-		value      int
+		value      int64
 	}
 	results := make(chan result, 2)
-	for _, value := range []int{10, 20} {
-		go func(value int) {
+	for _, value := range []int64{10, 20} {
+		go func(value int64) {
 			adjustment, err := model.AdjustUserQuota(user.Id, common.RoleRootUser, "add", value)
 			results <- result{adjustment, err, value}
 		}(value)
@@ -558,25 +559,25 @@ func TestManageUserQuotaConcurrentSnapshots(t *testing.T) {
 			continue
 		}
 		require.NotNil(t, result.adjustment)
-		assert.Equal(t, result.value, result.adjustment.After-result.adjustment.Before)
+		assert.EqualValues(t, result.value, result.adjustment.After-result.adjustment.Before)
 		committed = append(committed, *result.adjustment)
 	}
 	require.NoError(t, db.Callback().Query().Remove("test:concurrent_quota_start"))
 	require.NotEmpty(t, committed)
 	sort.Slice(committed, func(i, j int) bool { return committed[i].Before < committed[j].Before })
-	balance := 1000
+	balance := int64(1000)
 	for _, adjustment := range committed {
-		assert.Equal(t, balance, adjustment.Before)
+		assert.EqualValues(t, balance, adjustment.Before)
 		balance = adjustment.After
 	}
 	require.NoError(t, db.First(&user, user.Id).Error)
-	assert.Equal(t, balance, user.Quota)
+	assert.EqualValues(t, balance, user.Quota)
 }
 
 func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode                               string
-		before, cached, value, after, wantCached int
+		before, cached, value, after, wantCached int64
 		failUpdate, failCache, missingCache      bool
 	}{
 		{name: "add_preserves_reservations", mode: "add", before: 1000, cached: 900, value: 500, after: 1500, wantCached: 1400},
@@ -599,7 +600,7 @@ func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 			require.NoError(t, db.Create(&user).Error)
 			cache, err := model.GetUserCache(user.Id)
 			require.NoError(t, err)
-			assert.Equal(t, tc.before, cache.Quota)
+			assert.EqualValues(t, tc.before, cache.Quota)
 			_, err = model.GetUserCache(operator.Id)
 			require.NoError(t, err)
 			keys := server.Keys()
@@ -611,7 +612,7 @@ func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 				}
 			}
 			require.NotEmpty(t, quotaKey)
-			server.HSet(quotaKey, "Quota", strconv.Itoa(tc.cached))
+			server.HSet(quotaKey, "Quota", strconv.FormatInt(tc.cached, 10))
 			if tc.missingCache {
 				server.Del(quotaKey)
 			}
@@ -628,16 +629,16 @@ func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 			recorder := performManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":%q,"value":%d}`, user.Id, tc.mode, tc.value))
 			assert.Contains(t, recorder.Body.String(), fmt.Sprintf(`"success":%t`, !tc.failUpdate))
 			require.NoError(t, db.First(&user, user.Id).Error)
-			assert.Equal(t, tc.after, user.Quota)
+			assert.EqualValues(t, tc.after, user.Quota)
 			if tc.missingCache {
 				// Log username lookup may hydrate the whole user after commit.
 				if server.Exists(quotaKey) {
-					assert.Equal(t, strconv.Itoa(user.Id), server.HGet(quotaKey, "Id"))
+					assert.EqualValues(t, strconv.Itoa(user.Id), server.HGet(quotaKey, "Id"))
 					assert.NotEmpty(t, server.HGet(quotaKey, "CacheSchema"))
-					assert.Equal(t, strconv.Itoa(tc.after), server.HGet(quotaKey, "Quota"))
+					assert.EqualValues(t, strconv.FormatInt(tc.after, 10), server.HGet(quotaKey, "Quota"))
 				}
 			} else if !tc.failCache {
-				assert.Equal(t, strconv.Itoa(tc.wantCached), server.HGet(quotaKey, "Quota"))
+				assert.EqualValues(t, strconv.FormatInt(tc.wantCached, 10), server.HGet(quotaKey, "Quota"))
 			}
 		})
 	}
@@ -720,7 +721,7 @@ func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 
 			assert.Contains(t, recorder.Body.String(), fmt.Sprintf(`"success":%t`, tc.wantSuccess))
 			require.NoError(t, db.First(&user, user.Id).Error)
-			assert.Equal(t, tc.want, user.GetSetting())
+			assert.EqualValues(t, tc.want, user.GetSetting())
 		})
 	}
 }

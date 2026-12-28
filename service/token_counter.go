@@ -89,7 +89,7 @@ func CountRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *relayco
 				duration = 0
 			}
 			// 一分钟 1000 token，与 $price / minute 对齐。
-			totalAudioToken += common.QuotaRound(math.Ceil(duration) / 60.0 * 1000)
+			totalAudioToken += int(common.QuotaRound(math.Ceil(duration) / 60.0 * 1000))
 		}
 		return totalAudioToken, nil
 	}
@@ -254,7 +254,7 @@ func CountAudioTokenInput(audioBase64 string, audioFormat string) (int, error) {
 		return 0, err
 	}
 	// duration 来自用户提供的音频元数据，饱和转换防止 int 回绕
-	return common.QuotaFromFloat(duration / 60 * 100 / 0.06), nil
+	return int(common.QuotaFromFloat(duration / 60 * 100 / 0.06)), nil
 }
 
 func CountAudioTokenOutput(audioBase64 string, audioFormat string) (int, error) {
@@ -266,5 +266,5 @@ func CountAudioTokenOutput(audioBase64 string, audioFormat string) (int, error) 
 		return 0, err
 	}
 	// duration 来自上游返回的音频元数据，饱和转换防止 int 回绕
-	return common.QuotaFromFloat(duration / 60 * 200 / 0.24), nil
+	return int(common.QuotaFromFloat(duration / 60 * 200 / 0.24)), nil
 }

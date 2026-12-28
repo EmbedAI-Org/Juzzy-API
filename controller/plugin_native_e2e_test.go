@@ -36,14 +36,14 @@ import (
 
 type nativeRouteBilling struct {
 	events      []string
-	preConsumed int
+	preConsumed int64
 	userID      int
 	settled     bool
 	reserveErr  error
 }
 
 // Settle charges what the reservation did not cover.
-func (b *nativeRouteBilling) Settle(quota int) error {
+func (b *nativeRouteBilling) Settle(quota int64) error {
 	b.events = append(b.events, "settle")
 	if quota > b.preConsumed {
 		if err := model.DecreaseUserQuota(b.userID, quota-b.preConsumed, true); err != nil {
@@ -66,11 +66,11 @@ func (b *nativeRouteBilling) NeedsRefund() bool {
 	return !b.settled && b.preConsumed > 0
 }
 
-func (b *nativeRouteBilling) GetPreConsumedQuota() int {
+func (b *nativeRouteBilling) GetPreConsumedQuota() int64 {
 	return b.preConsumed
 }
 
-func (b *nativeRouteBilling) Reserve(quota int) error {
+func (b *nativeRouteBilling) Reserve(quota int64) error {
 	b.events = append(b.events, "reserve")
 	if b.reserveErr != nil {
 		return b.reserveErr
@@ -84,7 +84,7 @@ func (b *nativeRouteBilling) Reserve(quota int) error {
 
 // ReserveBeforeSubmit holds nothing: this fixture charges in Reserve once the
 // upstream has accepted.
-func (*nativeRouteBilling) ReserveBeforeSubmit(int) error { return nil }
+func (*nativeRouteBilling) ReserveBeforeSubmit(int64) error { return nil }
 
 func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -161,7 +161,7 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	require.NotNil(t, generation)
 	submitBinding, found := generation.LookupDeclaredRoute(http.MethodPost, "/kling/v1/videos/text2video")
 	require.True(t, found)
-	require.Equal(t, "kling", submitBinding.Plugin.Meta.Key)
+	require.EqualValues(t, "kling", submitBinding.Plugin.Meta.Key)
 
 	submitRecorder := httptest.NewRecorder()
 	submitContext, _ := gin.CreateTestContext(submitRecorder)
@@ -184,8 +184,8 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 
 	middleware.PrepareTaskPluginRoute()(submitContext)
 	require.False(t, submitContext.IsAborted(), submitRecorder.Body.String())
-	require.Equal(t, "kling-v3", submitContext.GetString("resolved_task_model"))
-	require.Equal(t, "text_to_video", submitContext.GetString("task_action"))
+	require.EqualValues(t, "kling-v3", submitContext.GetString("resolved_task_model"))
+	require.EqualValues(t, "text_to_video", submitContext.GetString("task_action"))
 	require.Nil(t, middleware.SetupContextForSelectedChannel(submitContext, &channel, "kling-v3"))
 
 	billing := &nativeRouteBilling{userID: 7}
@@ -207,20 +207,20 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	outcome, taskErr := executeTaskSubmissionWith(submitContext, relayInfo, relay.RelayTaskSubmit)
 	require.Nil(t, taskErr)
 	require.NotNil(t, outcome)
-	require.Equal(t, []string{"reserve", "settle"}, billing.events)
+	require.EqualValues(t, []string{"reserve", "settle"}, billing.events)
 	require.False(t, submitContext.Writer.Written())
 
 	presentTaskSubmission(submitContext, outcome)
-	require.Equal(t, http.StatusOK, submitRecorder.Code)
+	require.EqualValues(t, http.StatusOK, submitRecorder.Code)
 	assert.Contains(t, submitRecorder.Body.String(), `"task_id":"task_kling_public"`)
 	assert.NotContains(t, submitRecorder.Body.String(), "kling-private-1")
-	assert.Equal(t, int32(1), submitCalls.Load())
+	assert.EqualValues(t, int32(1), submitCalls.Load())
 
 	var persisted model.Task
 	require.NoError(t, database.Where("task_id = ?", "task_kling_public").First(&persisted).Error)
-	assert.Equal(t, constant.TaskPlatform("kling"), persisted.Platform)
-	assert.Equal(t, "kling-private-1", persisted.PrivateData.UpstreamTaskID)
-	assert.Equal(t, model.TaskStatus(model.TaskStatusNotStart), persisted.Status)
+	assert.EqualValues(t, constant.TaskPlatform("kling"), persisted.Platform)
+	assert.EqualValues(t, "kling-private-1", persisted.PrivateData.UpstreamTaskID)
+	assert.EqualValues(t, model.TaskStatus(model.TaskStatusNotStart), persisted.Status)
 
 	previousAdaptorFactory := service.GetTaskAdaptorFunc
 	service.GetTaskAdaptorFunc = func(platform constant.TaskPlatform) service.TaskPollingAdaptor {
@@ -235,13 +235,13 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	)
 
 	require.NoError(t, database.Where("task_id = ?", "task_kling_public").First(&persisted).Error)
-	assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), persisted.Status)
-	assert.Equal(t, "100%", persisted.Progress)
-	assert.Equal(t, 1, persisted.Quota)
-	assert.Equal(t, int32(1), queryCalls.Load())
+	assert.EqualValues(t, model.TaskStatus(model.TaskStatusSuccess), persisted.Status)
+	assert.EqualValues(t, "100%", persisted.Progress)
+	assert.EqualValues(t, 1, persisted.Quota)
+	assert.EqualValues(t, int32(1), queryCalls.Load())
 	var settledUser model.User
 	require.NoError(t, database.First(&settledUser, 7).Error)
-	assert.Equal(t, 999_999, settledUser.Quota)
+	assert.EqualValues(t, 999_999, settledUser.Quota)
 
 	queryBinding, found := generation.LookupDeclaredRoute(http.MethodGet, "/kling/v1/videos/text2video/:task_id")
 	require.True(t, found)
@@ -260,7 +260,7 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	middleware.PrepareTaskPluginRoute()(queryContext)
 
 	require.True(t, queryContext.IsAborted())
-	require.Equal(t, http.StatusOK, queryRecorder.Code)
+	require.EqualValues(t, http.StatusOK, queryRecorder.Code)
 	assert.Contains(t, queryRecorder.Body.String(), `"task_id":"task_kling_public"`)
 	assert.Contains(t, queryRecorder.Body.String(), `"task_status":"succeed"`)
 	assert.NotContains(t, queryRecorder.Body.String(), "kling-private-1")
@@ -359,7 +359,7 @@ func TestDoubaoRelayedImageStreamSettlement(t *testing.T) {
 	require.NotNil(t, generation)
 	binding, found := generation.LookupDeclaredRoute(http.MethodPost, "/api/v3/images/generations")
 	require.True(t, found)
-	require.Equal(t, "doubao", binding.Plugin.Meta.Key)
+	require.EqualValues(t, "doubao", binding.Plugin.Meta.Key)
 
 	for _, tc := range []struct {
 		prompt, firstFrame string
@@ -403,27 +403,27 @@ func TestDoubaoRelayedImageStreamSettlement(t *testing.T) {
 			started := time.Now()
 			outcome, taskErr := executeTaskSubmissionWith(c, relayInfo, relay.RelayTaskSubmit)
 			assert.Less(t, time.Since(started), 10*time.Second, "the submission deadline bounds a relayed stream")
-			assert.Equal(t, []string{"reserve", "settle"}, billing.events, "a relayed stream is never refunded")
+			assert.EqualValues(t, []string{"reserve", "settle"}, billing.events, "a relayed stream is never refunded")
 			assert.True(t, strings.HasPrefix(recorder.Body.String(), tc.firstFrame), recorder.Body.String())
 			relayed := recorder.Body.String()
 			if tc.prompt == "insert_fails" {
 				require.NotNil(t, taskErr)
-				assert.Equal(t, "task_insert_failed", taskErr.Code)
+				assert.EqualValues(t, "task_insert_failed", taskErr.Code)
 				respondTaskSubmissionError(c, taskErr)
 			} else {
 				require.Nil(t, taskErr)
-				assert.Equal(t, tc.wantQuota, outcome.Task.Quota)
-				assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), outcome.Task.Status)
+				assert.EqualValues(t, tc.wantQuota, outcome.Task.Quota)
+				assert.EqualValues(t, model.TaskStatus(model.TaskStatusSuccess), outcome.Task.Status)
 				presentTaskSubmission(c, outcome)
 			}
-			assert.Equal(t, relayed, recorder.Body.String(), "nothing follows the relayed events")
+			assert.EqualValues(t, relayed, recorder.Body.String(), "nothing follows the relayed events")
 			var user model.User
 			require.NoError(t, database.First(&user, 7).Error)
-			assert.Equal(t, 1_000_000-tc.wantQuota, user.Quota, "the delivered images are charged")
+			assert.EqualValues(t, 1_000_000-tc.wantQuota, user.Quota, "the delivered images are charged")
 			var consumeLogs []model.Log
 			require.NoError(t, database.Where("type = ?", model.LogTypeConsume).Find(&consumeLogs).Error)
 			require.Len(t, consumeLogs, 1)
-			assert.Equal(t, tc.wantQuota, consumeLogs[0].Quota)
+			assert.EqualValues(t, tc.wantQuota, consumeLogs[0].Quota)
 		})
 	}
 }
@@ -432,7 +432,7 @@ func TestDoubaoRelayedImageStreamSettlement(t *testing.T) {
 // billing session does, so a refund shows in the user's quota.
 type reservingBilling struct{ nativeRouteBilling }
 
-func (b *reservingBilling) ReserveBeforeSubmit(quota int) error { return b.Reserve(quota) }
+func (b *reservingBilling) ReserveBeforeSubmit(quota int64) error { return b.Reserve(quota) }
 
 // A task submission runs the request plugins: ingress on the client body
 // before it is decoded, priced or reserved, egress on the body the task
@@ -526,7 +526,7 @@ export function egress(ctx, req) {
 		require.NoError(t, database.Where("type = ?", logType).Order("id DESC").First(&entry).Error)
 		return entry
 	}
-	quota := func() int {
+	quota := func() int64 {
 		var user model.User
 		require.NoError(t, database.First(&user, 7).Error)
 		return user.Quota
@@ -536,15 +536,15 @@ export function egress(ctx, req) {
 	// is decoded, priced or reserved, and its error log has the record.
 	recorder, billing, taskErr := submit(`[{"id":"door","name":"Door","plugin":"rp-task","enabled":true,"global":true,"config":{"reject":true}}]`, "task_rp_rejected")
 	require.NotNil(t, taskErr)
-	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.EqualValues(t, http.StatusBadRequest, recorder.Code)
 	assert.JSONEq(t, `{"code":"request_rejected","message":"No task (code: blocked.task)","data":null}`, recorder.Body.String())
 	assert.NotContains(t, billing.events, "reserve")
 	assert.Empty(t, sent)
-	assert.Equal(t, 1_000_000, quota())
+	assert.EqualValues(t, 1_000_000, quota())
 	errorLog := lastLog(model.LogTypeError)
 	assert.Zero(t, errorLog.ChannelId)
 	assert.JSONEq(t, `[{"plugin":"rp-task","name":{"en":"Task"},"stage":"ingress","rejected":{"code":"blocked.task"}}]`, gjson.Get(errorLog.Other, "request_plugins").Raw)
-	assert.Equal(t, "reject", gjson.Get(errorLog.Other, "admin_info.request_plugins.0.action").Str)
+	assert.EqualValues(t, "reject", gjson.Get(errorLog.Other, "admin_info.request_plugins.0.action").Str)
 
 	// The redacted prompt is what the task plugin decodes, prices, sends and
 	// stores; the consume log shows the change.
@@ -558,7 +558,7 @@ export function egress(ctx, req) {
 	assert.JSONEq(t, `{"prompt":"mail [email] a cat"}`, string(task.Data))
 	consumeLog := lastLog(model.LogTypeConsume)
 	assert.JSONEq(t, `[{"plugin":"rp-task","name":{"en":"Task"},"stage":"ingress","changes":[{"op":"replace","path":"prompt","value":"mail [email] a cat"}]}]`, gjson.Get(consumeLog.Other, "request_plugins").Raw)
-	assert.Equal(t, "redact", gjson.Get(consumeLog.Other, "admin_info.request_plugins.0.instance").Str)
+	assert.EqualValues(t, "redact", gjson.Get(consumeLog.Other, "admin_info.request_plugins.0.instance").Str)
 	assert.NotContains(t, consumeLog.Other, "a@b.c")
 	charged := 1_000_000 - quota()
 	assert.Positive(t, charged)
@@ -571,14 +571,14 @@ export function egress(ctx, req) {
 		{"id":"final","name":"Final","plugin":"rp-task","enabled":true,"global":true,"config":{"egress":true}}
 	]`, "task_rp_egress")
 	require.NotNil(t, taskErr)
-	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.Equal(t, "request_rejected", taskErr.Code)
-	assert.Equal(t, "task mail [email] a cat (code: blocked.egress)", taskErr.Message)
-	assert.Equal(t, []string{"reserve", "refund"}, billing.events)
+	assert.EqualValues(t, http.StatusBadRequest, recorder.Code)
+	assert.EqualValues(t, "request_rejected", taskErr.Code)
+	assert.EqualValues(t, "task mail [email] a cat (code: blocked.egress)", taskErr.Message)
+	assert.EqualValues(t, []string{"reserve", "refund"}, billing.events)
 	assert.Empty(t, sent)
-	assert.Equal(t, before, quota())
+	assert.EqualValues(t, before, quota())
 	errorLog = lastLog(model.LogTypeError)
-	assert.Equal(t, channel.Id, errorLog.ChannelId)
+	assert.EqualValues(t, channel.Id, errorLog.ChannelId)
 	assert.JSONEq(t, `{"plugin":"rp-task","name":{"en":"Task"},"stage":"egress","rejected":{"code":"blocked.egress"}}`, gjson.Get(errorLog.Other, `request_plugins.#(stage=="egress")`).Raw)
 }
 
@@ -648,6 +648,6 @@ export function ingress(ctx, req) {
 	_, taskErr := executeTaskSubmissionWith(c, relayInfo, relay.RelayTaskSubmit)
 
 	require.Nil(t, taskErr)
-	assert.Equal(t, "task: mail [email] a lighthouse", gjson.Get(sent, "prompt").Str, sent)
-	assert.Equal(t, "kling-v3", gjson.Get(sent, "model_name").Str)
+	assert.EqualValues(t, "task: mail [email] a lighthouse", gjson.Get(sent, "prompt").Str, sent)
+	assert.EqualValues(t, "kling-v3", gjson.Get(sent, "model_name").Str)
 }

@@ -229,7 +229,7 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if info.BillingImageCount != nil {
 		imageN = *info.BillingImageCount
 	} else if count, ok := info.PriceData.OtherRatios()["n"]; ok && info.PriceData.UsePrice && count >= 1 && count <= dto.MaxImageN {
-		imageN = common.QuotaRound(count)
+		imageN = int(common.QuotaRound(count))
 	}
 
 	if usage.(*dto.Usage).TotalTokens == 0 {

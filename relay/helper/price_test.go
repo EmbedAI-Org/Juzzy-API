@@ -64,11 +64,11 @@ func TestModelPriceHelperTieredUsesPreloadedRequestInput(t *testing.T) {
 		BillingRatios: map[string]float64{"n": 3},
 	})
 	require.NoError(t, err)
-	require.Equal(t, 1500, priceData.QuotaToPreConsume)
+	require.EqualValues(t, 1500, priceData.QuotaToPreConsume)
 	require.NotNil(t, info.TieredBillingSnapshot)
-	require.Equal(t, "stream", info.TieredBillingSnapshot.EstimatedTier)
-	require.Equal(t, billing_setting.BillingModeTieredExpr, info.TieredBillingSnapshot.BillingMode)
-	require.Equal(t, common.QuotaPerUnit, info.TieredBillingSnapshot.QuotaPerUnit)
+	require.EqualValues(t, "stream", info.TieredBillingSnapshot.EstimatedTier)
+	require.EqualValues(t, billing_setting.BillingModeTieredExpr, info.TieredBillingSnapshot.BillingMode)
+	require.EqualValues(t, common.QuotaPerUnit, info.TieredBillingSnapshot.QuotaPerUnit)
 }
 
 func TestFixedPricePreConsumeAndRealtimeRejection(t *testing.T) {
@@ -103,11 +103,11 @@ func TestFixedPricePreConsumeAndRealtimeRejection(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, 7500, price.QuotaToPreConsume)
+			assert.EqualValues(t, 7500, price.QuotaToPreConsume)
 			require.NotNil(t, info.TieredBillingSnapshot)
-			assert.Equal(t, billingexpr.BillingUnitRequest, info.TieredBillingSnapshot.EstimatedBillingUnit)
+			assert.EqualValues(t, billingexpr.BillingUnitRequest, info.TieredBillingSnapshot.EstimatedBillingUnit)
 			require.NotNil(t, info.TieredBillingSnapshot.EstimatedFixedPrice)
-			assert.Equal(t, 0.01, *info.TieredBillingSnapshot.EstimatedFixedPrice)
+			assert.EqualValues(t, 0.01, *info.TieredBillingSnapshot.EstimatedFixedPrice)
 		})
 	}
 }
@@ -170,7 +170,7 @@ func TestModelPriceHelperTieredInputPreConsumeMultiplier(t *testing.T) {
 			operation_setting.GetQuotaSetting().PreConsumeMultiplier = tc.multiplier
 			priceData, err := ModelPriceHelper(ctx, info, tc.prompt, &types.TokenCountMeta{MaxTokens: tc.maxTokens})
 			require.NoError(t, err)
-			assert.Equal(t, tc.expected, priceData.QuotaToPreConsume)
+			assert.EqualValues(t, tc.expected, priceData.QuotaToPreConsume)
 			require.NotNil(t, info.TieredBillingSnapshot)
 			actual, err := billingexpr.ComputeTieredQuotaWithRequest(info.TieredBillingSnapshot, billingexpr.TokenParams{P: 1000, C: 100, Len: 1000}, *info.BillingRequestInput)
 			require.NoError(t, err)
@@ -178,7 +178,7 @@ func TestModelPriceHelperTieredInputPreConsumeMultiplier(t *testing.T) {
 			if tc.group == "free" {
 				wantActual = 0
 			}
-			assert.Equal(t, wantActual, actual.ActualQuotaAfterGroup, "reservation multiplier must not change settlement")
+			assert.EqualValues(t, wantActual, actual.ActualQuotaAfterGroup, "reservation multiplier must not change settlement")
 		})
 	}
 }
@@ -218,8 +218,8 @@ func TestModelPriceHelperTieredRejectsPreConsumeOverflow(t *testing.T) {
 
 	var clamp *common.QuotaClamp
 	require.ErrorAs(t, err, &clamp)
-	require.Equal(t, "QuotaRound", clamp.Op)
-	require.Equal(t, common.QuotaClampOverflow, clamp.Kind)
+	require.EqualValues(t, "QuotaRound", clamp.Op)
+	require.EqualValues(t, common.QuotaClampOverflow, clamp.Kind)
 }
 
 func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T) {
@@ -234,7 +234,7 @@ func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T)
 	modelPrices, err := common.Marshal(map[string]float64{
 		"fixed-image-price":      0.04,
 		"fractional-image-price": 0.0000012,
-		"overflow-image-price":   float64(common.MaxQuota) / common.QuotaPerUnit / 2,
+		"overflow-image-price":   float64(common.MaxQuota) / float64(common.QuotaPerUnit) / 2,
 	})
 	require.NoError(t, err)
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(string(modelPrices)))
@@ -245,7 +245,7 @@ func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T)
 	tests := []struct {
 		name           string
 		model          string
-		wantQuota      int
+		wantQuota      int64
 		wantUsePrice   bool
 		wantImageCount bool
 	}{
@@ -281,10 +281,10 @@ func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T)
 			priceData, err := ModelPriceHelper(ctx, info, 1000, meta)
 
 			require.NoError(t, err)
-			require.Equal(t, tt.wantQuota, priceData.QuotaToPreConsume)
-			require.Equal(t, tt.wantUsePrice, priceData.UsePrice)
-			require.Equal(t, tt.wantImageCount, priceData.HasOtherRatio("n"))
-			require.Equal(t, priceData.OtherRatios(), info.PriceData.OtherRatios())
+			require.EqualValues(t, tt.wantQuota, priceData.QuotaToPreConsume)
+			require.EqualValues(t, tt.wantUsePrice, priceData.UsePrice)
+			require.EqualValues(t, tt.wantImageCount, priceData.HasOtherRatio("n"))
+			require.EqualValues(t, priceData.OtherRatios(), info.PriceData.OtherRatios())
 		})
 	}
 
@@ -303,14 +303,14 @@ func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T)
 	priceData, err := ModelPriceHelper(ctx, info, 0, meta)
 	require.NoError(t, err)
 	// 0.0000012 * 500000 * 3 = 1.8, then truncate once to 1.
-	require.Equal(t, 1, priceData.QuotaToPreConsume)
+	require.EqualValues(t, 1, priceData.QuotaToPreConsume)
 
 	ctx, info = newInfo("overflow-image-price")
 	_, err = ModelPriceHelper(ctx, info, 0, meta)
 	var clamp *common.QuotaClamp
 	require.ErrorAs(t, err, &clamp)
-	require.Equal(t, "QuotaFromFloat", clamp.Op)
-	require.Equal(t, common.QuotaClampOverflow, clamp.Kind)
+	require.EqualValues(t, "QuotaFromFloat", clamp.Op)
+	require.EqualValues(t, common.QuotaClampOverflow, clamp.Kind)
 	require.Nil(t, info.Billing)
 }
 
@@ -349,8 +349,8 @@ func TestModelPriceHelperUsesSuffixedOriginLikeMain(t *testing.T) {
 	suffixedPrice, err := ModelPriceHelper(ctx, suffixed, 1000, &types.TokenCountMeta{})
 	require.NoError(t, err)
 	assert.Empty(t, suffixed.BillingModelName)
-	assert.Equal(t, "gemini-2.5-flash-thinking-8192", suffixed.GetBillingModelName())
-	assert.Equal(t, 0.075, suffixedPrice.ModelRatio)
+	assert.EqualValues(t, "gemini-2.5-flash-thinking-8192", suffixed.GetBillingModelName())
+	assert.EqualValues(t, 0.075, suffixedPrice.ModelRatio)
 
 	geminiSettings := model_setting.GetGeminiSettings()
 	oldThinking := geminiSettings.ThinkingAdapterEnabled
@@ -365,8 +365,8 @@ func TestModelPriceHelperUsesSuffixedOriginLikeMain(t *testing.T) {
 	adapterOnPrice, err := ModelPriceHelper(ctx, adapterOn, 1000, &types.TokenCountMeta{})
 	require.NoError(t, err)
 	assert.Empty(t, adapterOn.BillingModelName)
-	assert.Equal(t, "gemini-2.5-flash-thinking-8192", adapterOn.GetBillingModelName())
-	assert.Equal(t, 0.075, adapterOnPrice.ModelRatio)
+	assert.EqualValues(t, "gemini-2.5-flash-thinking-8192", adapterOn.GetBillingModelName())
+	assert.EqualValues(t, 0.075, adapterOnPrice.ModelRatio)
 
 	base := &relaycommon.RelayInfo{
 		OriginModelName: "gemini-2.5-flash",
@@ -376,8 +376,8 @@ func TestModelPriceHelperUsesSuffixedOriginLikeMain(t *testing.T) {
 	basePrice, err := ModelPriceHelper(ctx, base, 1000, &types.TokenCountMeta{})
 	require.NoError(t, err)
 	assert.Empty(t, base.BillingModelName)
-	assert.Equal(t, "gemini-2.5-flash", base.GetBillingModelName())
-	assert.Equal(t, 0.15, basePrice.ModelRatio)
+	assert.EqualValues(t, "gemini-2.5-flash", base.GetBillingModelName())
+	assert.EqualValues(t, 0.15, basePrice.ModelRatio)
 }
 
 func TestModelPriceHelperHonorsCustomClaudeThinkingAlias(t *testing.T) {
@@ -413,8 +413,8 @@ func TestModelPriceHelperHonorsCustomClaudeThinkingAlias(t *testing.T) {
 	priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 	require.NoError(t, err)
 	assert.Empty(t, info.BillingModelName)
-	assert.Equal(t, "claude-3-7-sonnet-thinking", info.GetBillingModelName())
-	assert.Equal(t, 3.0, priceData.ModelRatio)
+	assert.EqualValues(t, "claude-3-7-sonnet-thinking", info.GetBillingModelName())
+	assert.EqualValues(t, 3.0, priceData.ModelRatio)
 }
 
 func TestModelPriceHelperCanonicalBillingLadder(t *testing.T) {
@@ -447,8 +447,8 @@ func TestModelPriceHelperCanonicalBillingLadder(t *testing.T) {
 		}
 		priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 		require.NoError(t, err)
-		assert.Equal(t, "qwen3-max@effort:high@thinking:on", info.BillingModelName)
-		assert.Equal(t, 4.0, priceData.ModelRatio)
+		assert.EqualValues(t, "qwen3-max@effort:high@thinking:on", info.BillingModelName)
+		assert.EqualValues(t, 4.0, priceData.ModelRatio)
 	})
 
 	t.Run("level3 thinking form shuffled budget", func(t *testing.T) {
@@ -467,8 +467,8 @@ func TestModelPriceHelperCanonicalBillingLadder(t *testing.T) {
 		}
 		priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 		require.NoError(t, err)
-		assert.Equal(t, "qwen3-max@thinking:on", info.BillingModelName)
-		assert.Equal(t, 3.0, priceData.ModelRatio)
+		assert.EqualValues(t, "qwen3-max@thinking:on", info.BillingModelName)
+		assert.EqualValues(t, 3.0, priceData.ModelRatio)
 	})
 
 	t.Run("level4 base fallback", func(t *testing.T) {
@@ -487,8 +487,8 @@ func TestModelPriceHelperCanonicalBillingLadder(t *testing.T) {
 		}
 		priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 		require.NoError(t, err)
-		assert.Equal(t, "qwen3-max", info.BillingModelName)
-		assert.Equal(t, 1.25, priceData.ModelRatio)
+		assert.EqualValues(t, "qwen3-max", info.BillingModelName)
+		assert.EqualValues(t, 1.25, priceData.ModelRatio)
 	})
 
 	t.Run("thinking minus one bills as on", func(t *testing.T) {
@@ -505,8 +505,8 @@ func TestModelPriceHelperCanonicalBillingLadder(t *testing.T) {
 		}
 		priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 		require.NoError(t, err)
-		assert.Equal(t, "qwen3-max@thinking:on", info.BillingModelName)
-		assert.Equal(t, 3.0, priceData.ModelRatio)
+		assert.EqualValues(t, "qwen3-max@thinking:on", info.BillingModelName)
+		assert.EqualValues(t, 3.0, priceData.ModelRatio)
 	})
 }
 
@@ -543,8 +543,8 @@ func TestModelPriceHelperMigratesLegacyGeminiWildcardToCanonical(t *testing.T) {
 	}
 	priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 	require.NoError(t, err)
-	assert.Equal(t, "gemini-2.5-flash@thinking:on", info.BillingModelName)
-	assert.Equal(t, 0.09, priceData.ModelRatio)
+	assert.EqualValues(t, "gemini-2.5-flash@thinking:on", info.BillingModelName)
+	assert.EqualValues(t, 0.09, priceData.ModelRatio)
 }
 
 func TestModelPriceHelperModifierNameFallsBackToBase(t *testing.T) {
@@ -573,8 +573,8 @@ func TestModelPriceHelperModifierNameFallsBackToBase(t *testing.T) {
 	}
 	priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 	require.NoError(t, err)
-	assert.Equal(t, "qwen3.8-max", info.BillingModelName)
-	assert.Equal(t, 2.0, priceData.ModelRatio)
+	assert.EqualValues(t, "qwen3.8-max", info.BillingModelName)
+	assert.EqualValues(t, 2.0, priceData.ModelRatio)
 }
 
 func TestModelPriceHelperExemptAtNameBillsVerbatim(t *testing.T) {
@@ -610,8 +610,8 @@ func TestModelPriceHelperExemptAtNameBillsVerbatim(t *testing.T) {
 	priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 	require.NoError(t, err)
 	assert.Empty(t, info.BillingModelName)
-	assert.Equal(t, "opaque@sha256:deadbeef", info.GetBillingModelName())
-	assert.Equal(t, 7.0, priceData.ModelRatio)
+	assert.EqualValues(t, "opaque@sha256:deadbeef", info.GetBillingModelName())
+	assert.EqualValues(t, 7.0, priceData.ModelRatio)
 }
 
 func TestModelPriceHelperPreservesGpt51CodexMaxIdentity(t *testing.T) {
@@ -642,8 +642,8 @@ func TestModelPriceHelperPreservesGpt51CodexMaxIdentity(t *testing.T) {
 	priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 	require.NoError(t, err)
 	assert.Empty(t, info.BillingModelName)
-	assert.Equal(t, "gpt-5.1-codex-max", info.GetBillingModelName())
-	assert.Equal(t, 1.75, priceData.ModelRatio)
+	assert.EqualValues(t, "gpt-5.1-codex-max", info.GetBillingModelName())
+	assert.EqualValues(t, 1.75, priceData.ModelRatio)
 }
 
 // DeepSeek thinking tails and @ modifiers bill at the base model's built-in
@@ -688,16 +688,16 @@ func TestModelPriceHelperDeepSeekThinkingTailsBillAtBase(t *testing.T) {
 		}
 		_, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 		require.NoError(t, err, origin)
-		assert.Equal(t, base, info.BillingModelName, origin)
+		assert.EqualValues(t, base, info.BillingModelName, origin)
 		expression, _ := billing_setting.GetBuiltinBillingExpr(base)
 		require.NotNil(t, info.TieredBillingSnapshot, origin)
-		assert.Equal(t, expression, info.TieredBillingSnapshot.ExprString, origin)
+		assert.EqualValues(t, expression, info.TieredBillingSnapshot.ExprString, origin)
 	}
 
 	info := &relaycommon.RelayInfo{OriginModelName: "deepseek-v4-pro-max", UserGroup: "default", UsingGroup: "default"}
 	_, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 	require.Error(t, err)
-	assert.Equal(t, "deepseek-v4-pro-max", info.GetBillingModelName())
+	assert.EqualValues(t, "deepseek-v4-pro-max", info.GetBillingModelName())
 }
 
 func TestModelPriceHelperNativeGeminiNoThinkingDoesNotAliasBillingModel(t *testing.T) {
@@ -741,8 +741,8 @@ func TestModelPriceHelperNativeGeminiNoThinkingDoesNotAliasBillingModel(t *testi
 	priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 	require.NoError(t, err)
 	assert.Empty(t, info.BillingModelName)
-	assert.Equal(t, "gemini-3-pro", info.GetBillingModelName())
-	assert.Equal(t, 1.25, priceData.ModelRatio)
+	assert.EqualValues(t, "gemini-3-pro", info.GetBillingModelName())
+	assert.EqualValues(t, 1.25, priceData.ModelRatio)
 	assert.NotEqual(t, 37.5, priceData.ModelRatio)
 }
 
@@ -762,9 +762,10 @@ func TestInputPreConsumeMultiplierLegacyAndRequestPrices(t *testing.T) {
 		"group_ratio_setting.group_ratio": `{"default":1}`,
 	}))
 	for _, tc := range []struct {
-		model        string
-		multiplier   float64
-		prompt, want int
+		model      string
+		multiplier float64
+		prompt     int
+		want       int64
 	}{
 		{"legacy-input-policy", 0.5, 100, 75},
 		{"legacy-input-policy", 2.5, 100, 375},
@@ -780,25 +781,25 @@ func TestInputPreConsumeMultiplierLegacyAndRequestPrices(t *testing.T) {
 			info := &relaycommon.RelayInfo{OriginModelName: tc.model, UserGroup: "default", UsingGroup: "default", BillingRequestInput: &billingexpr.RequestInput{}}
 			price, err := ModelPriceHelper(ctx, info, tc.prompt, &types.TokenCountMeta{MaxTokens: 10000})
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, price.QuotaToPreConsume)
+			assert.EqualValues(t, tc.want, price.QuotaToPreConsume)
 			if tc.model == "image-input-policy" {
 				reservation := &priceTestReservation{held: price.QuotaToPreConsume}
 				info.Billing = reservation
 				operation_setting.GetQuotaSetting().PreConsumeMultiplier = 10
 				require.Nil(t, service.PrepareImageBillingForRequest(ctx, info, 2))
-				assert.Equal(t, 750, reservation.held, "retry must reuse the original fractional multiplier")
+				assert.EqualValues(t, 750, reservation.held, "retry must reuse the original fractional multiplier")
 			}
 		})
 	}
 }
 
 // priceTestReservation observes the reservation requested before image submission.
-type priceTestReservation struct{ held int }
+type priceTestReservation struct{ held int64 }
 
-func (s *priceTestReservation) Settle(int) error         { return nil }
-func (s *priceTestReservation) Refund(*gin.Context)      {}
-func (s *priceTestReservation) NeedsRefund() bool        { return false }
-func (s *priceTestReservation) GetPreConsumedQuota() int { return s.held }
-func (s *priceTestReservation) Reserve(quota int) error  { s.held = max(s.held, quota); return nil }
+func (s *priceTestReservation) Settle(int64) error         { return nil }
+func (s *priceTestReservation) Refund(*gin.Context)        {}
+func (s *priceTestReservation) NeedsRefund() bool          { return false }
+func (s *priceTestReservation) GetPreConsumedQuota() int64 { return s.held }
+func (s *priceTestReservation) Reserve(quota int64) error  { s.held = max(s.held, quota); return nil }
 
-func (s *priceTestReservation) ReserveBeforeSubmit(quota int) error { return s.Reserve(quota) }
+func (s *priceTestReservation) ReserveBeforeSubmit(quota int64) error { return s.Reserve(quota) }

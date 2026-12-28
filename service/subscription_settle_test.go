@@ -91,8 +91,8 @@ func TestSettleUserSubscriptionDelta(t *testing.T) {
 		for _, tc := range steps {
 			applied, err := model.SettleUserSubscriptionDelta(sub.Id, tc.delta)
 			require.NoError(t, err, tc.name)
-			assert.Equal(t, tc.wantApplied, applied, tc.name)
-			assert.Equal(t, tc.wantUsed, getSubscriptionUsed(t, sub.Id), tc.name)
+			assert.EqualValues(t, tc.wantApplied, applied, tc.name)
+			assert.EqualValues(t, tc.wantUsed, getSubscriptionUsed(t, sub.Id), tc.name)
 		}
 	})
 
@@ -101,13 +101,13 @@ func TestSettleUserSubscriptionDelta(t *testing.T) {
 
 		applied, err := model.SettleUserSubscriptionDelta(sub.Id, 100)
 		require.NoError(t, err)
-		assert.Equal(t, int64(10), applied)
-		assert.Equal(t, int64(math.MaxInt64), getSubscriptionUsed(t, sub.Id))
+		assert.EqualValues(t, int64(10), applied)
+		assert.EqualValues(t, int64(math.MaxInt64), getSubscriptionUsed(t, sub.Id))
 
 		applied, err = model.SettleUserSubscriptionDelta(sub.Id, 1)
 		require.NoError(t, err)
 		assert.Zero(t, applied)
-		assert.Equal(t, int64(math.MaxInt64), getSubscriptionUsed(t, sub.Id))
+		assert.EqualValues(t, int64(math.MaxInt64), getSubscriptionUsed(t, sub.Id))
 	})
 
 	t.Run("invalid subscription id returns error", func(t *testing.T) {
@@ -163,44 +163,44 @@ func TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects(t *testin
 	for i := range requestsPerPlan {
 		info, apiErr := runRequest(i + 1)
 		require.Nil(t, apiErr, "request %d should succeed on sub A", i+1)
-		assert.Equal(t, subA.Id, info.SubscriptionId)
+		assert.EqualValues(t, subA.Id, info.SubscriptionId)
 		if i < requestsPerPlan-1 {
-			assert.Equal(t, fullDelta, info.SubscriptionPostDelta)
+			assert.EqualValues(t, fullDelta, info.SubscriptionPostDelta)
 		} else {
-			assert.Equal(t, lastAppliedDelta, info.SubscriptionPostDelta)
+			assert.EqualValues(t, lastAppliedDelta, info.SubscriptionPostDelta)
 			require.NoError(t, info.Billing.Settle(actualQuota), "repeated settle must be idempotent")
-			assert.Equal(t, lastAppliedDelta, info.SubscriptionPostDelta)
+			assert.EqualValues(t, lastAppliedDelta, info.SubscriptionPostDelta)
 
 			other := model.NewLogOther()
 			appendBillingInfo(info, other)
 			snap := other.Snapshot()
-			assert.Equal(t, int64(preConsume)+lastAppliedDelta, snap["subscription_consumed"])
-			assert.Equal(t, int64(0), snap["subscription_remain"])
-			assert.Equal(t, planTotal, snap["subscription_used"])
+			assert.EqualValues(t, int64(preConsume)+lastAppliedDelta, snap["subscription_consumed"])
+			assert.EqualValues(t, int64(0), snap["subscription_remain"])
+			assert.EqualValues(t, planTotal, snap["subscription_used"])
 		}
 	}
-	assert.Equal(t, planTotal, getSubscriptionUsed(t, subA.Id))
+	assert.EqualValues(t, planTotal, getSubscriptionUsed(t, subA.Id))
 	assert.Zero(t, getSubscriptionUsed(t, subB.Id))
 
 	// Requests 8..14 automatically switch to subscription B and exhaust it.
 	for i := range requestsPerPlan {
 		info, apiErr := runRequest(requestsPerPlan + i + 1)
 		require.Nil(t, apiErr, "request %d should succeed on sub B", requestsPerPlan+i+1)
-		assert.Equal(t, subB.Id, info.SubscriptionId)
+		assert.EqualValues(t, subB.Id, info.SubscriptionId)
 		if i == requestsPerPlan-1 {
-			assert.Equal(t, lastAppliedDelta, info.SubscriptionPostDelta)
+			assert.EqualValues(t, lastAppliedDelta, info.SubscriptionPostDelta)
 		}
 	}
-	assert.Equal(t, planTotal, getSubscriptionUsed(t, subB.Id))
+	assert.EqualValues(t, planTotal, getSubscriptionUsed(t, subB.Id))
 
 	// Request 15 is rejected at pre-consume because both plans are full and wallet overflow is disabled.
 	_, apiErr := runRequest(2*requestsPerPlan + 1)
 	require.NotNil(t, apiErr)
-	assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
-	assert.Equal(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
+	assert.EqualValues(t, http.StatusForbidden, apiErr.StatusCode)
+	assert.EqualValues(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
 
 	// Token quota still accounts for the full actual cost of all 14 completed requests.
-	assert.Equal(t, tokenInitialQuota-2*requestsPerPlan*actualQuota, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, tokenInitialQuota-2*requestsPerPlan*actualQuota, getTokenRemainQuota(t, tokenID))
 }
 
 func TestPostConsumeQuotaRejectsSubscriptionOverrun(t *testing.T) {
@@ -227,9 +227,9 @@ func TestPostConsumeQuotaRejectsSubscriptionOverrun(t *testing.T) {
 	err := PostConsumeQuota(info, 25, 0, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "subscription used exceeds total")
-	assert.Equal(t, int64(90), getSubscriptionUsed(t, sub.Id))
+	assert.EqualValues(t, int64(90), getSubscriptionUsed(t, sub.Id))
 	assert.Zero(t, info.SubscriptionPostDelta)
-	assert.Equal(t, tokenRemain, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, tokenRemain, getTokenRemainQuota(t, tokenID))
 }
 
 func TestRecalculateTaskQuota_SubscriptionOverrunCapsPlan(t *testing.T) {
@@ -256,17 +256,17 @@ func TestRecalculateTaskQuota_SubscriptionOverrunCapsPlan(t *testing.T) {
 
 	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("subscription overrun settle"))
 
-	assert.Equal(t, int64(1000), getSubscriptionUsed(t, sub.Id))
-	assert.Equal(t, actualQuota, task.Quota)
-	assert.Equal(t, actualQuota, getTaskQuota(t, task.ID))
-	assert.Equal(t, tokenRemain-(actualQuota-preConsumed), getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, int64(1000), getSubscriptionUsed(t, sub.Id))
+	assert.EqualValues(t, actualQuota, task.Quota)
+	assert.EqualValues(t, actualQuota, getTaskQuota(t, task.ID))
+	assert.EqualValues(t, tokenRemain-(actualQuota-preConsumed), getTokenRemainQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
-	assert.Equal(t, actualQuota, usedQuota)
-	assert.Equal(t, 1, requestCount)
-	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
+	assert.EqualValues(t, actualQuota, usedQuota)
+	assert.EqualValues(t, 1, requestCount)
+	assert.EqualValues(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeConsume, log.Type)
-	assert.Equal(t, actualQuota-preConsumed, log.Quota)
+	assert.EqualValues(t, model.LogTypeConsume, log.Type)
+	assert.EqualValues(t, actualQuota-preConsumed, log.Quota)
 }

@@ -304,9 +304,9 @@ func taskUsageSmokeVectors(schema map[string]jsplugin.UsageFieldSchema) []map[st
 			dimensions = append(dimensions, usageSmokeDimension{name: name, values: []any{false, true}})
 			continue
 		}
-		limit := relaycommon.MaxTaskDurationSeconds
+		limit := int64(relaycommon.MaxTaskDurationSeconds)
 		if field.Unit == "count" {
-			limit = dto.MaxImageN
+			limit = int64(dto.MaxImageN)
 		}
 		if field.Unit == "token" || field.Unit == "credit" {
 			limit = common.MaxQuota

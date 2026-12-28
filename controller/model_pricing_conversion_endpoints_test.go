@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,10 +14,6 @@ import (
 // with array-form metadata look like a broken routing configuration.
 func TestModelPricingConversionAcceptsDeclaredEndpointArray(t *testing.T) {
 	db := modelManagementDB(t, "sqlite", "")
-	previousQuota := common.QuotaPerUnit
-	common.QuotaPerUnit = 500000
-	t.Cleanup(func() { common.QuotaPerUnit = previousQuota })
-
 	for _, tc := range []struct {
 		name        string
 		endpoints   string

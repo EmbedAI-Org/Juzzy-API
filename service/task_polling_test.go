@@ -120,7 +120,7 @@ func (a *taskPollingFetchAdaptor) ParseTaskResult(*model.Task, *http.Response, [
 	return &relaycommon.TaskInfo{Status: model.TaskStatusInProgress}, nil
 }
 
-func (a *taskPollingFetchAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int {
+func (a *taskPollingFetchAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int64 {
 	return 0
 }
 
@@ -157,20 +157,20 @@ func TestRedactVideoResponseBodyPreservesPollingPayloadShape(t *testing.T) {
 
 	var stored map[string]any
 	require.NoError(t, common.Unmarshal(redactVideoResponseBody(body), &stored))
-	assert.Equal(t, true, stored["done"])
-	assert.Equal(t, "operations/provider-task", stored["name"])
+	assert.EqualValues(t, true, stored["done"])
+	assert.EqualValues(t, "operations/provider-task", stored["name"])
 	response, ok := stored["response"].(map[string]any)
 	require.True(t, ok)
 	assert.NotContains(t, response, "bytesBase64Encoded")
-	assert.Equal(t, strings.Repeat("a", 256)+"...", response["video"])
+	assert.EqualValues(t, strings.Repeat("a", 256)+"...", response["video"])
 	videos, ok := response["videos"].([]any)
 	require.True(t, ok)
 	require.Len(t, videos, 1)
 	video, ok := videos[0].(map[string]any)
 	require.True(t, ok)
 	assert.NotContains(t, video, "bytesBase64Encoded")
-	assert.Equal(t, "video/mp4", video["mimeType"])
-	assert.Equal(t, "https://media.example/video.mp4", video["uri"])
+	assert.EqualValues(t, "video/mp4", video["mimeType"])
+	assert.EqualValues(t, "https://media.example/video.mp4", video["uri"])
 }
 
 func TestRedactVideoResponseBodyDropsInteractionInlineVideo(t *testing.T) {
@@ -179,14 +179,14 @@ func TestRedactVideoResponseBodyDropsInteractionInlineVideo(t *testing.T) {
 	var stored map[string]any
 	require.NoError(t, common.Unmarshal(redactVideoResponseBody(body), &stored))
 	content := stored["steps"].([]any)[0].(map[string]any)["content"].([]any)
-	assert.Equal(t, map[string]any{"type": "video", "mime_type": "video/mp4"}, content[0])
-	assert.Equal(t, "done", content[1].(map[string]any)["text"])
+	assert.EqualValues(t, map[string]any{"type": "video", "mime_type": "video/mp4"}, content[0])
+	assert.EqualValues(t, "done", content[1].(map[string]any)["text"])
 }
 
 func TestRedactVideoResponseBodyKeepsUntouchedBytes(t *testing.T) {
 	body := []byte(`{"name":"op","response":{"videos":[{"uri":"u","bytesBase64Encoded":"x"}],"durationSeconds":8.0,"bytesBase64Encoded":"y"},"done":true}`)
 
-	assert.Equal(t, `{"name":"op","response":{"videos":[{"uri":"u"}],"durationSeconds":8.0},"done":true}`, string(redactVideoResponseBody(body)))
+	assert.EqualValues(t, `{"name":"op","response":{"videos":[{"uri":"u"}],"durationSeconds":8.0},"done":true}`, string(redactVideoResponseBody(body)))
 }
 
 func seedTaskPollingChannel(t *testing.T, id int, disableSleep bool) {
@@ -251,7 +251,7 @@ func TestUpdateVideoTasksDefaultSleepWaitsBetweenTasks(t *testing.T) {
 	})
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Equal(t, 1, adaptor.fetchCount())
+	assert.EqualValues(t, 1, adaptor.fetchCount())
 }
 
 func TestPollingPassesExecutingChannelTypeToAdaptor(t *testing.T) {
@@ -273,19 +273,19 @@ func TestPollingPassesExecutingChannelTypeToAdaptor(t *testing.T) {
 	require.NoError(t, UpdateVideoTasks(context.Background(), constant.TaskPlatform("kling"), taskChannels, tasks))
 	meta := perTask.initChannelMeta()
 	require.NotNil(t, meta, "per-task polling initializes the adaptor with channel metadata")
-	assert.Equal(t, constant.ChannelTypeNewAPI, meta.ChannelType, "the adaptor derives the upstream kind from the channel type")
-	assert.Equal(t, channelID, meta.ChannelId)
-	assert.Equal(t, baseURL, meta.ChannelBaseUrl)
-	assert.Equal(t, map[string]any{"X-API-Key": "{api_key}"}, meta.HeadersOverride)
+	assert.EqualValues(t, constant.ChannelTypeNewAPI, meta.ChannelType, "the adaptor derives the upstream kind from the channel type")
+	assert.EqualValues(t, channelID, meta.ChannelId)
+	assert.EqualValues(t, baseURL, meta.ChannelBaseUrl)
+	assert.EqualValues(t, map[string]any{"X-API-Key": "{api_key}"}, meta.HeadersOverride)
 
 	batch := &batchPollingAdaptor{}
 	require.NoError(t, UpdateBatchTasks(context.Background(), batch, taskChannels, tasks))
 	meta = batch.initChannelMeta()
 	require.NotNil(t, meta, "batch polling initializes the adaptor with channel metadata")
-	assert.Equal(t, constant.ChannelTypeNewAPI, meta.ChannelType)
-	assert.Equal(t, channelID, meta.ChannelId)
-	assert.Equal(t, baseURL, meta.ChannelBaseUrl)
-	assert.Equal(t, map[string]any{"X-API-Key": "{api_key}"}, meta.HeadersOverride)
+	assert.EqualValues(t, constant.ChannelTypeNewAPI, meta.ChannelType)
+	assert.EqualValues(t, channelID, meta.ChannelId)
+	assert.EqualValues(t, baseURL, meta.ChannelBaseUrl)
+	assert.EqualValues(t, map[string]any{"X-API-Key": "{api_key}"}, meta.HeadersOverride)
 }
 
 func TestDispatchPlatformUpdateUsesFetchMode(t *testing.T) {
@@ -300,16 +300,16 @@ func TestDispatchPlatformUpdateUsesFetchMode(t *testing.T) {
 	previousFactory := GetTaskAdaptorFunc
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return batch }
 	DispatchPlatformUpdate(context.Background(), "batch-plugin", taskChannels, tasks)
-	assert.Equal(t, 1, batch.batchCalls)
-	assert.Equal(t, 0, batch.fetchCount())
+	assert.EqualValues(t, 1, batch.batchCalls)
+	assert.EqualValues(t, 0, batch.fetchCount())
 	var persisted model.Task
 	require.NoError(t, model.DB.First(&persisted, task.ID).Error)
-	assert.Equal(t, "https://example.com/result", persisted.GetResultURL())
+	assert.EqualValues(t, "https://example.com/result", persisted.GetResultURL())
 
 	perTask := &taskPollingFetchAdaptor{}
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return perTask }
 	DispatchPlatformUpdate(context.Background(), "per-task-plugin", taskChannels, tasks)
-	assert.Equal(t, 1, perTask.fetchCount())
+	assert.EqualValues(t, 1, perTask.fetchCount())
 
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return nil }
 	assert.NotPanics(t, func() { DispatchPlatformUpdate(context.Background(), "missing-plugin", taskChannels, tasks) })
@@ -374,24 +374,24 @@ func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {
 
 			var persisted model.Task
 			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
-			assert.Equal(t, testCase.status, persisted.Status)
-			assert.Equal(t, testCase.actualQuota, persisted.Quota)
+			assert.EqualValues(t, testCase.status, persisted.Status)
+			assert.EqualValues(t, testCase.actualQuota, persisted.Quota)
 			var persistedData map[string]any
 			require.NoError(t, common.Unmarshal(persisted.Data, &persistedData))
-			assert.Equal(t, "must-be-preserved", persistedData["provider_payload"])
-			assert.Equal(t, initialQuota+(preConsumedQuota-testCase.actualQuota), getUserQuota(t, userID))
-			assert.Equal(t, tokenRemain+(preConsumedQuota-testCase.actualQuota), getTokenRemainQuota(t, tokenID))
-			assert.Equal(t, int64(1), countLogs(t))
+			assert.EqualValues(t, "must-be-preserved", persistedData["provider_payload"])
+			assert.EqualValues(t, initialQuota+(preConsumedQuota-testCase.actualQuota), getUserQuota(t, userID))
+			assert.EqualValues(t, tokenRemain+(preConsumedQuota-testCase.actualQuota), getTokenRemainQuota(t, tokenID))
+			assert.EqualValues(t, int64(1), countLogs(t))
 			if testCase.status == model.TaskStatusFailure {
 				log := getLastLog(t)
 				require.NotNil(t, log)
-				assert.Equal(t, model.LogTypeRefund, log.Type)
+				assert.EqualValues(t, model.LogTypeRefund, log.Type)
 			}
 
 			// A duplicate terminal response must not settle the same task twice.
 			require.NoError(t, UpdateBatchTasks(context.Background(), adaptor, map[int][]string{channelID: taskIDs}, taskMap))
-			assert.Equal(t, initialQuota+(preConsumedQuota-testCase.actualQuota), getUserQuota(t, userID))
-			assert.Equal(t, int64(1), countLogs(t))
+			assert.EqualValues(t, initialQuota+(preConsumedQuota-testCase.actualQuota), getUserQuota(t, userID))
+			assert.EqualValues(t, int64(1), countLogs(t))
 		})
 	}
 }
@@ -437,20 +437,20 @@ func TestUpdateBatchTasksRefundsFailedTieredTask(t *testing.T) {
 	require.NoError(t, model.DB.First(&persisted, task.ID).Error)
 	assert.EqualValues(t, model.TaskStatusFailure, persisted.Status)
 	assert.Zero(t, persisted.Quota)
-	assert.Equal(t, initialQuota+preConsumedQuota, getUserQuota(t, userID))
-	assert.Equal(t, tokenRemain+preConsumedQuota, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, initialQuota+preConsumedQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, tokenRemain+preConsumedQuota, getTokenRemainQuota(t, tokenID))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, preConsumedQuota, log.Quota)
+	assert.EqualValues(t, model.LogTypeRefund, log.Type)
+	assert.EqualValues(t, preConsumedQuota, log.Quota)
 	var other map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-	assert.Equal(t, "tiered_expr", other["billing_mode"])
-	assert.Equal(t, "actual", other["matched_tier"])
+	assert.EqualValues(t, "tiered_expr", other["billing_mode"])
+	assert.EqualValues(t, "actual", other["matched_tier"])
 	facts, ok := other["usage_facts"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, map[string]any{"units": float64(5)}, facts)
+	assert.EqualValues(t, map[string]any{"units": float64(5)}, facts)
 }
 
 func TestUpdateBatchTasksRefundsFailedTaskWithoutUsageSettlement(t *testing.T) {
@@ -476,11 +476,11 @@ func TestUpdateBatchTasksRefundsFailedTaskWithoutUsageSettlement(t *testing.T) {
 	}}
 	require.NoError(t, UpdateBatchTasks(context.Background(), adaptor, map[int][]string{channelID: {upstreamID}}, map[string]*model.Task{upstreamID: task}))
 
-	assert.Equal(t, initialQuota+preConsumedQuota, getUserQuota(t, userID))
-	assert.Equal(t, tokenRemain+preConsumedQuota, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, initialQuota+preConsumedQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, tokenRemain+preConsumedQuota, getTokenRemainQuota(t, tokenID))
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.EqualValues(t, model.LogTypeRefund, log.Type)
 }
 
 func TestUpdateVideoTasksCanSkipPollingSleepPerChannel(t *testing.T) {
@@ -510,7 +510,7 @@ func TestUpdateVideoTasksCanSkipPollingSleepPerChannel(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, 2, adaptor.fetchCount())
+	assert.EqualValues(t, 2, adaptor.fetchCount())
 }
 
 func TestUpdateVideoTasksDefaultSleepDoesNotBlockOtherChannels(t *testing.T) {
@@ -715,9 +715,9 @@ func TestUpdateSunoTasksStalePollsRefundExactlyOnce(t *testing.T) {
 	require.NoError(t, model.DB.First(&reloaded, task.ID).Error)
 	assert.EqualValues(t, model.TaskStatusFailure, reloaded.Status)
 	assert.Zero(t, reloaded.Quota)
-	assert.Equal(t, initialUserQuota+taskQuota, getUserQuota(t, userID))
-	assert.Equal(t, initialTokenQuota+taskQuota, getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, int64(1), countLogs(t))
+	assert.EqualValues(t, initialUserQuota+taskQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, initialTokenQuota+taskQuota, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, int64(1), countLogs(t))
 }
 
 func TestRunTaskPollingOnceDoesNotRefundHistoricalFailedTask(t *testing.T) {
@@ -743,9 +743,9 @@ func TestRunTaskPollingOnceDoesNotRefundHistoricalFailedTask(t *testing.T) {
 	summary := RunTaskPollingOnce(context.Background(), nil)
 
 	assert.Zero(t, summary.UnfinishedTasks)
-	assert.Equal(t, initialQuota, getUserQuota(t, userID))
-	assert.Equal(t, taskQuota, getTaskQuota(t, task.ID))
-	assert.Equal(t, int64(0), countLogs(t))
+	assert.EqualValues(t, initialQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, taskQuota, getTaskQuota(t, task.ID))
+	assert.EqualValues(t, int64(0), countLogs(t))
 }
 
 func TestRunTaskPollingOnceContinuesAtFullProgress(t *testing.T) {
@@ -773,13 +773,13 @@ func TestRunTaskPollingOnceContinuesAtFullProgress(t *testing.T) {
 					GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
 					t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
 
-					assert.Equal(t, 1, RunTaskPollingOnce(context.Background(), nil).UnfinishedTasks)
+					assert.EqualValues(t, 1, RunTaskPollingOnce(context.Background(), nil).UnfinishedTasks)
 					var persisted model.Task
 					require.NoError(t, model.DB.First(&persisted, task.ID).Error)
 					assert.EqualValues(t, model.TaskStatusInProgress, persisted.Status)
-					assert.Equal(t, progress, persisted.Progress)
+					assert.EqualValues(t, progress, persisted.Progress)
 					assert.Zero(t, persisted.FinishTime)
-					assert.Equal(t, initialQuota, getUserQuota(t, userID))
+					assert.EqualValues(t, initialQuota, getUserQuota(t, userID))
 					assert.Zero(t, countLogs(t))
 					require.True(t, model.HasUnfinishedSyncTasks(), "the scheduler must run again even at 100%")
 
@@ -787,24 +787,24 @@ func TestRunTaskPollingOnceContinuesAtFullProgress(t *testing.T) {
 					if terminal == model.TaskStatusFailure {
 						adaptor.parse.Reason = "upstream finalization failed"
 					}
-					assert.Equal(t, 1, RunTaskPollingOnce(context.Background(), nil).UnfinishedTasks)
+					assert.EqualValues(t, 1, RunTaskPollingOnce(context.Background(), nil).UnfinishedTasks)
 					require.NoError(t, model.DB.First(&persisted, task.ID).Error)
 					assert.EqualValues(t, terminal, persisted.Status)
 					assert.NotZero(t, persisted.FinishTime)
 					if terminal == model.TaskStatusFailure {
 						assert.Zero(t, persisted.Quota)
-						assert.Equal(t, initialQuota+taskQuota, getUserQuota(t, userID))
+						assert.EqualValues(t, initialQuota+taskQuota, getUserQuota(t, userID))
 						assert.EqualValues(t, 1, countLogs(t))
 					} else {
-						assert.Equal(t, taskQuota, persisted.Quota)
-						assert.Equal(t, initialQuota, getUserQuota(t, userID))
+						assert.EqualValues(t, taskQuota, persisted.Quota)
+						assert.EqualValues(t, initialQuota, getUserQuota(t, userID))
 						assert.Zero(t, countLogs(t))
 					}
 					quota, logs := getUserQuota(t, userID), countLogs(t)
 					assert.False(t, model.HasUnfinishedSyncTasks())
 					assert.Zero(t, RunTaskPollingOnce(context.Background(), nil).UnfinishedTasks)
-					assert.Equal(t, quota, getUserQuota(t, userID))
-					assert.Equal(t, logs, countLogs(t), "terminal tasks must not be settled or refunded again")
+					assert.EqualValues(t, quota, getUserQuota(t, userID))
+					assert.EqualValues(t, logs, countLogs(t), "terminal tasks must not be settled or refunded again")
 				})
 			}
 		}
@@ -849,9 +849,9 @@ func TestSweepTimedOutTasksHonorsRefundRolloutBoundary(t *testing.T) {
 	assert.Zero(t, reloadedLegacy.Quota)
 	assert.Zero(t, reloadedModern.Quota)
 	assert.Contains(t, reloadedLegacy.FailReason, "old system")
-	assert.Equal(t, "Task timed out", reloadedModern.FailReason)
-	assert.Equal(t, initialQuota+modernTaskQuota, getUserQuota(t, userID))
-	assert.Equal(t, int64(1), countLogs(t))
+	assert.EqualValues(t, "Task timed out", reloadedModern.FailReason)
+	assert.EqualValues(t, initialQuota+modernTaskQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, int64(1), countLogs(t))
 }
 
 // TASK_TIMEOUT_MINUTES defaults to 72 hours, the longest a vendor keeps a
@@ -882,13 +882,13 @@ func TestSweepTimedOutTasksAtTheDefaultDeadline(t *testing.T) {
 	require.NoError(t, model.DB.First(&reloadedRunning, running.ID).Error)
 	require.NoError(t, model.DB.First(&reloadedStuck, stuck.ID).Error)
 	assert.NotEqualValues(t, model.TaskStatusFailure, reloadedRunning.Status)
-	assert.Equal(t, taskQuota, reloadedRunning.Quota)
+	assert.EqualValues(t, taskQuota, reloadedRunning.Quota)
 	assert.EqualValues(t, model.TaskStatusFailure, reloadedStuck.Status)
-	assert.Equal(t, "Task timed out", reloadedStuck.FailReason)
-	assert.Equal(t, initialQuota+taskQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, "Task timed out", reloadedStuck.FailReason)
+	assert.EqualValues(t, initialQuota+taskQuota, getUserQuota(t, userID))
 	assert.Zero(t, reloadedStuck.Quota)
 	sweepTimedOutTasks(context.Background())
-	assert.Equal(t, initialQuota+taskQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, initialQuota+taskQuota, getUserQuota(t, userID))
 	assert.EqualValues(t, 1, countLogs(t), "a timed out task is refunded only once")
 }
 
@@ -924,7 +924,7 @@ func (a *scriptedPollingAdaptor) ParseTaskResult(*model.Task, *http.Response, []
 	}
 	return &relaycommon.TaskInfo{Status: model.TaskStatusInProgress}, nil
 }
-func (a *scriptedPollingAdaptor) AdjustBillingOnComplete(*model.Task, *relaycommon.TaskInfo) int {
+func (a *scriptedPollingAdaptor) AdjustBillingOnComplete(*model.Task, *relaycommon.TaskInfo) int64 {
 	return 0
 }
 
@@ -1063,26 +1063,26 @@ func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 			var persisted model.Task
 			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
 			assert.EqualValues(t, testCase.wantStatus, persisted.Status)
-			assert.Equal(t, testCase.wantFailures, persisted.PrivateData.PollFailures)
+			assert.EqualValues(t, testCase.wantFailures, persisted.PrivateData.PollFailures)
 			if testCase.wantUnchanged {
 				assert.Empty(t, persisted.FailReason)
 			}
 			if testCase.wantReason != "" {
-				assert.Equal(t, testCase.wantReason, persisted.FailReason)
+				assert.EqualValues(t, testCase.wantReason, persisted.FailReason)
 			}
 			if testCase.wantState != "" {
 				assert.JSONEq(t, testCase.wantState, string(persisted.PrivateData.PluginState))
 			}
 			if testCase.wantRefund {
-				assert.Equal(t, initialQuota+preConsumed, getUserQuota(t, userID))
-				assert.Equal(t, tokenRemain+preConsumed, getTokenRemainQuota(t, tokenID))
+				assert.EqualValues(t, initialQuota+preConsumed, getUserQuota(t, userID))
+				assert.EqualValues(t, tokenRemain+preConsumed, getTokenRemainQuota(t, tokenID))
 				assert.Zero(t, persisted.Quota)
 				log := getLastLog(t)
 				require.NotNil(t, log)
-				assert.Equal(t, model.LogTypeRefund, log.Type)
+				assert.EqualValues(t, model.LogTypeRefund, log.Type)
 			} else {
-				assert.Equal(t, initialQuota, getUserQuota(t, userID))
-				assert.Equal(t, tokenRemain, getTokenRemainQuota(t, tokenID))
+				assert.EqualValues(t, initialQuota, getUserQuota(t, userID))
+				assert.EqualValues(t, tokenRemain, getTokenRemainQuota(t, tokenID))
 			}
 		})
 	}
@@ -1148,15 +1148,15 @@ func TestUpdateBatchTasksPollClassification(t *testing.T) {
 			var persisted model.Task
 			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
 			assert.EqualValues(t, testCase.wantStatus, persisted.Status)
-			assert.Equal(t, testCase.wantFailures, persisted.PrivateData.PollFailures)
+			assert.EqualValues(t, testCase.wantFailures, persisted.PrivateData.PollFailures)
 			if testCase.wantReason != "" {
-				assert.Equal(t, testCase.wantReason, persisted.FailReason)
+				assert.EqualValues(t, testCase.wantReason, persisted.FailReason)
 			}
 			if testCase.wantRefund {
-				assert.Equal(t, initialQuota+preConsumed, getUserQuota(t, userID))
+				assert.EqualValues(t, initialQuota+preConsumed, getUserQuota(t, userID))
 				assert.Zero(t, persisted.Quota)
 			} else {
-				assert.Equal(t, initialQuota, getUserQuota(t, userID))
+				assert.EqualValues(t, initialQuota, getUserQuota(t, userID))
 			}
 		})
 	}
@@ -1205,7 +1205,7 @@ func TestTaskReportsOnceAtTheFinalState(t *testing.T) {
 	assert.Empty(t, reported)
 
 	poll(reload(task), model.TaskStatusSuccess)
-	assert.Equal(t, []string{"report_once:SUCCESS"}, reported)
+	assert.EqualValues(t, []string{"report_once:SUCCESS"}, reported)
 	// Another poller that read the row before it finished loses the update.
 	poll(stale, model.TaskStatusSuccess)
 	assert.Len(t, reported, 1)
@@ -1216,7 +1216,7 @@ func TestTaskReportsOnceAtTheFinalState(t *testing.T) {
 
 	failed := newTask("fails", true)
 	poll(failed, model.TaskStatusFailure)
-	assert.Equal(t, "fails:FAILURE", reported[1])
+	assert.EqualValues(t, "fails:FAILURE", reported[1])
 
 	previousTimeout := constant.TaskTimeoutMinutes
 	constant.TaskTimeoutMinutes = 1
@@ -1225,5 +1225,5 @@ func TestTaskReportsOnceAtTheFinalState(t *testing.T) {
 	require.NoError(t, model.DB.Model(&model.Task{}).Where("id = ?", timedOut.ID).Update("submit_time", time.Now().Add(-time.Hour).Unix()).Error)
 	sweepTimedOutTasks(context.Background())
 	sweepTimedOutTasks(context.Background())
-	assert.Equal(t, []string{"report_once:SUCCESS", "fails:FAILURE", "times_out:FAILURE"}, reported)
+	assert.EqualValues(t, []string{"report_once:SUCCESS", "fails:FAILURE", "times_out:FAILURE"}, reported)
 }

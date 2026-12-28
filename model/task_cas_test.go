@@ -41,6 +41,18 @@ func TestMain(m *testing.M) {
 
 	if err := db.AutoMigrate(
 		&Task{},
+		&Tenant{},
+		&TenantDomain{},
+		&TenantMember{},
+		&TenantOwnerInvitation{},
+		&TenantSetting{},
+		&EnterpriseProfile{},
+		&UserVerification{},
+		&TenantSettlementScope{},
+		&TenantSettlementRule{},
+		&TenantSettlementBeneficiary{},
+		&TenantSettlementRuleItem{},
+		&RootBootstrapToken{},
 		&User{},
 		&UserSession{},
 		&AuthFlow{},
@@ -66,6 +78,12 @@ func TestMain(m *testing.M) {
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
+
+	platform := Tenant{Code: "platform", Type: TenantTypePlatform, Name: "Test platform", Status: TenantStatusEnabled}
+	if err := db.Create(&platform).Error; err != nil {
+		panic("failed to create test platform tenant: " + err.Error())
+	}
+	platformTenantId.Store(platform.Id)
 
 	os.Exit(m.Run())
 }

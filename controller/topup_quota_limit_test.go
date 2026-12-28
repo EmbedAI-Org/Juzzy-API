@@ -19,11 +19,8 @@ import (
 )
 
 func TestTopUpQuotaValidation(t *testing.T) {
-	oldQuotaPerUnit := common.QuotaPerUnit
 	oldDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
-	common.QuotaPerUnit = 500000
 	t.Cleanup(func() {
-		common.QuotaPerUnit = oldQuotaPerUnit
 		operation_setting.GetGeneralSetting().QuotaDisplayType = oldDisplayType
 	})
 
@@ -31,7 +28,7 @@ func TestTopUpQuotaValidation(t *testing.T) {
 		name        string
 		displayType string
 		amount      int64
-		wantQuota   int
+		wantQuota   int64
 		wantErr     bool
 	}{
 		{
@@ -75,17 +72,14 @@ func TestTopUpQuotaValidation(t *testing.T) {
 }
 
 func TestValidateTopUpQuotaReturnsMaximumAmount(t *testing.T) {
-	oldQuotaPerUnit := common.QuotaPerUnit
 	oldDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
-	common.QuotaPerUnit = 500000
 	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
 	t.Cleanup(func() {
-		common.QuotaPerUnit = oldQuotaPerUnit
 		operation_setting.GetGeneralSetting().QuotaDisplayType = oldDisplayType
 	})
 
 	maxAmount := decimal.NewFromInt(common.MaxWalletQuota).
-		Div(decimal.NewFromFloat(common.QuotaPerUnit)).
+		Div(decimal.NewFromInt(common.QuotaPerUnit)).
 		Floor().IntPart()
 
 	_, err := validateTopUpQuota(maxAmount)
@@ -95,12 +89,9 @@ func TestValidateTopUpQuotaReturnsMaximumAmount(t *testing.T) {
 }
 
 func TestRequestAmountRejectsTopUpThatCannotBeSettled(t *testing.T) {
-	oldQuotaPerUnit := common.QuotaPerUnit
 	oldDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
-	common.QuotaPerUnit = 500000
 	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
 	t.Cleanup(func() {
-		common.QuotaPerUnit = oldQuotaPerUnit
 		operation_setting.GetGeneralSetting().QuotaDisplayType = oldDisplayType
 	})
 
@@ -108,7 +99,7 @@ func TestRequestAmountRejectsTopUpThatCannotBeSettled(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
 	maxAmount := decimal.NewFromInt(common.MaxWalletQuota).
-		Div(decimal.NewFromFloat(common.QuotaPerUnit)).
+		Div(decimal.NewFromInt(common.QuotaPerUnit)).
 		Floor().IntPart()
 	ctx.Request = httptest.NewRequest(
 		http.MethodPost,
@@ -124,18 +115,17 @@ func TestRequestAmountRejectsTopUpThatCannotBeSettled(t *testing.T) {
 }
 
 func TestRequestAmountRejectsTopUpThatWouldOverflowWallet(t *testing.T) {
-	oldQuotaPerUnit := common.QuotaPerUnit
 	oldDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
 	oldDB := model.DB
-	common.QuotaPerUnit = 500000
 	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}))
+	require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}))
+	platform := model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}
+	require.NoError(t, db.Create(&platform).Error)
 	model.DB = db
 	t.Cleanup(func() {
-		common.QuotaPerUnit = oldQuotaPerUnit
 		operation_setting.GetGeneralSetting().QuotaDisplayType = oldDisplayType
 		model.DB = oldDB
 		sqlDB, dbErr := db.DB()
@@ -182,12 +172,9 @@ func TestValidateCreditedQuotaRejectsOverflow(t *testing.T) {
 }
 
 func TestStripeCreditedQuotaIncludesGroupRatio(t *testing.T) {
-	oldQuotaPerUnit := common.QuotaPerUnit
 	oldTopupGroupRatio := common.TopupGroupRatio2JSONString()
-	common.QuotaPerUnit = 500000
 	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"vip":2}`))
 	t.Cleanup(func() {
-		common.QuotaPerUnit = oldQuotaPerUnit
 		require.NoError(t, common.UpdateTopupGroupRatioByJSONString(oldTopupGroupRatio))
 	})
 

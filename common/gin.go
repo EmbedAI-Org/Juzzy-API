@@ -257,6 +257,13 @@ func GetContextKeyInt(c *gin.Context, key constant.ContextKey) int {
 	return c.GetInt(string(key))
 }
 
+func GetContextKeyInt64(c *gin.Context, key constant.ContextKey) int64 {
+	if value, ok := GetContextKeyType[int64](c, key); ok {
+		return value
+	}
+	return int64(GetContextKeyInt(c, key))
+}
+
 func GetContextKeyBool(c *gin.Context, key constant.ContextKey) bool {
 	return c.GetBool(string(key))
 }

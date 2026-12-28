@@ -2,7 +2,6 @@ package model
 
 import (
 	"errors"
-	"math"
 	"sync"
 	"time"
 
@@ -21,12 +20,12 @@ const (
 	BatchUpdateTypeCount // if you add a new type, you need to add a new map and a new lock
 )
 
-var batchUpdateStores []map[int]int
+var batchUpdateStores []map[int]int64
 var batchUpdateLocks []sync.Mutex
 
 func init() {
 	for range BatchUpdateTypeCount {
-		batchUpdateStores = append(batchUpdateStores, make(map[int]int))
+		batchUpdateStores = append(batchUpdateStores, make(map[int]int64))
 		batchUpdateLocks = append(batchUpdateLocks, sync.Mutex{})
 	}
 }
@@ -40,7 +39,7 @@ func InitBatchUpdater() {
 	})
 }
 
-func addNewRecord(type_ int, id int, value int) {
+func addNewRecord(type_ int, id int, value int64) {
 	batchUpdateLocks[type_].Lock()
 	defer batchUpdateLocks[type_].Unlock()
 	old, ok := batchUpdateStores[type_][id]
@@ -49,14 +48,14 @@ func addNewRecord(type_ int, id int, value int) {
 		return
 	}
 
-	sum := old + value
-	if (value > 0 && sum < old) || (value < 0 && sum > old) {
+	sum := common.MaxQuota
+	if value > 0 && value > common.MaxQuota-old {
 		common.SysError(common.LogText("batch update overflow: type=%d id=%d old=%d value=%d", type_, id, old, value))
-		if value > 0 {
-			sum = math.MaxInt
-		} else {
-			sum = math.MinInt
-		}
+	} else if value < 0 && value < common.MinQuota-old {
+		common.SysError(common.LogText("batch update underflow: type=%d id=%d old=%d value=%d", type_, id, old, value))
+		sum = common.MinQuota
+	} else {
+		sum = old + value
 	}
 	batchUpdateStores[type_][id] = sum
 }
@@ -79,11 +78,11 @@ func batchUpdate() {
 	}
 
 	common.SysLog(common.LogText("batch update started"))
-	stores := make([]map[int]int, BatchUpdateTypeCount)
+	stores := make([]map[int]int64, BatchUpdateTypeCount)
 	for i := range BatchUpdateTypeCount {
 		batchUpdateLocks[i].Lock()
 		stores[i] = batchUpdateStores[i]
-		batchUpdateStores[i] = make(map[int]int)
+		batchUpdateStores[i] = make(map[int]int64)
 		batchUpdateLocks[i].Unlock()
 	}
 

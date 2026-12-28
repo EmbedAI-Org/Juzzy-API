@@ -80,14 +80,16 @@ func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 
 	require.Len(t, requests, 1)
 	request := <-requests
-	assert.Equal(t, "/v1beta/operations/task-1", request.URL.Path)
-	assert.Equal(t, "saved-key", request.Header.Get("X-API-Key"))
-	assert.Equal(t, "saved-key", request.Header.Get("X-Goog-Api-Key"))
+	assert.EqualValues(t, "/v1beta/operations/task-1", request.URL.Path)
+	assert.EqualValues(t, "saved-key", request.Header.Get("X-API-Key"))
+	assert.EqualValues(t, "saved-key", request.Header.Get("X-Goog-Api-Key"))
 }
 
 func TestRealtimeFetchRefundsTaskItFindsFailed(t *testing.T) {
 	database := setupRelayChannelDB(t)
-	require.NoError(t, database.AutoMigrate(&model.Task{}, &model.User{}, &model.Log{}))
+	require.NoError(t, database.AutoMigrate(&model.Tenant{}, &model.Task{}, &model.User{}, &model.Log{}))
+	platform := model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}
+	require.NoError(t, database.Create(&platform).Error)
 	previousLogDB := model.LOG_DB
 	previousFactory := service.GetTaskAdaptorFunc
 	previousRedis := common.RedisEnabled
@@ -126,12 +128,12 @@ func TestRealtimeFetchRefundsTaskItFindsFailed(t *testing.T) {
 
 	var stored model.Task
 	require.NoError(t, database.First(&stored, task.ID).Error)
-	assert.Equal(t, model.TaskStatus(model.TaskStatusFailure), stored.Status)
-	assert.Equal(t, "blocked by safety", stored.FailReason)
+	assert.EqualValues(t, model.TaskStatus(model.TaskStatusFailure), stored.Status)
+	assert.EqualValues(t, "blocked by safety", stored.FailReason)
 	assert.Zero(t, stored.Quota, "the failed task is refunded")
 	var user model.User
 	require.NoError(t, database.First(&user, 7).Error)
-	assert.Equal(t, 1100, user.Quota)
+	assert.EqualValues(t, 1100, user.Quota)
 }
 
 func TestApplyChannelPinPreservesOriginTasksAndRetryMode(t *testing.T) {
@@ -169,14 +171,14 @@ func TestApplyChannelPinPreservesOriginTasksAndRetryMode(t *testing.T) {
 				locked, ok := info.LockedChannel.(*model.Channel)
 				require.True(t, ok)
 				require.NotNil(t, locked)
-				assert.Equal(t, channel.Id, locked.Id)
+				assert.EqualValues(t, channel.Id, locked.Id)
 			}
 			require.Len(t, info.OriginTasks, 1)
-			assert.Equal(t, "task-lock", info.OriginTasks[0].TaskID)
-			assert.Equal(t, "upstream-task-lock", info.OriginTasks[0].UpstreamTaskID)
-			assert.Equal(t, "text_to_video", info.OriginTasks[0].Action)
-			assert.Equal(t, string(model.TaskStatusSuccess), info.OriginTasks[0].Status)
-			assert.Equal(t, []byte(originTask.Data), info.OriginTasks[0].Data)
+			assert.EqualValues(t, "task-lock", info.OriginTasks[0].TaskID)
+			assert.EqualValues(t, "upstream-task-lock", info.OriginTasks[0].UpstreamTaskID)
+			assert.EqualValues(t, "text_to_video", info.OriginTasks[0].Action)
+			assert.EqualValues(t, string(model.TaskStatusSuccess), info.OriginTasks[0].Status)
+			assert.EqualValues(t, []byte(originTask.Data), info.OriginTasks[0].Data)
 		})
 	}
 }
@@ -186,8 +188,8 @@ func TestTaskModel2DtoNormalizesLegacyAction(t *testing.T) {
 
 	dtoTask := TaskModel2Dto(task)
 
-	assert.Equal(t, constant.TaskActionFirstTailToVideo, dtoTask.Action)
-	assert.Equal(t, "firstTailGenerate", task.Action)
+	assert.EqualValues(t, constant.TaskActionFirstTailToVideo, dtoTask.Action)
+	assert.EqualValues(t, "firstTailGenerate", task.Action)
 }
 
 const mappingOrderSubmitPlugin = `
@@ -242,9 +244,9 @@ func TestRelayTaskSubmitMapsBeforeValidateWhenOriginSet(t *testing.T) {
 
 	_, taskErr := RelayTaskSubmit(c, info)
 	require.NotNil(t, taskErr)
-	assert.Equal(t, "model_price_error", taskErr.Code)
-	assert.Equal(t, "alias-model", info.OriginModelName)
-	assert.Equal(t, "declared-model", info.UpstreamModelName)
+	assert.EqualValues(t, "model_price_error", taskErr.Code)
+	assert.EqualValues(t, "alias-model", info.OriginModelName)
+	assert.EqualValues(t, "declared-model", info.UpstreamModelName)
 	assert.True(t, info.IsModelMapped)
 }
 
@@ -255,9 +257,9 @@ func TestRelayTaskSubmitDeclaredNameWithoutMappingIsUnchanged(t *testing.T) {
 
 	_, taskErr := RelayTaskSubmit(c, info)
 	require.NotNil(t, taskErr)
-	assert.Equal(t, "model_price_error", taskErr.Code)
-	assert.Equal(t, "declared-model", info.OriginModelName)
-	assert.Equal(t, "declared-model", info.UpstreamModelName)
+	assert.EqualValues(t, "model_price_error", taskErr.Code)
+	assert.EqualValues(t, "declared-model", info.OriginModelName)
+	assert.EqualValues(t, "declared-model", info.UpstreamModelName)
 	assert.False(t, info.IsModelMapped)
 }
 
@@ -268,9 +270,9 @@ func TestRelayTaskSubmitDoesNotApplyMappingTwice(t *testing.T) {
 
 	_, taskErr := RelayTaskSubmit(c, info)
 	require.NotNil(t, taskErr)
-	assert.Equal(t, "model_price_error", taskErr.Code)
-	assert.Equal(t, "rewritten", info.UpstreamModelName, "late mapping would overwrite rewriteModel with the chain tail")
-	assert.Equal(t, "alias-model", info.OriginModelName)
+	assert.EqualValues(t, "model_price_error", taskErr.Code)
+	assert.EqualValues(t, "rewritten", info.UpstreamModelName, "late mapping would overwrite rewriteModel with the chain tail")
+	assert.EqualValues(t, "alias-model", info.OriginModelName)
 }
 
 func TestRelayTaskSubmitEmptyOriginKeepsLateMapping(t *testing.T) {
@@ -284,9 +286,9 @@ func TestRelayTaskSubmitEmptyOriginKeepsLateMapping(t *testing.T) {
 
 	_, taskErr := RelayTaskSubmit(c, info)
 	require.NotNil(t, taskErr)
-	assert.Equal(t, "model_price_error", taskErr.Code)
-	assert.Equal(t, synthesized, info.OriginModelName)
-	assert.Equal(t, "legacy-tail", info.UpstreamModelName)
+	assert.EqualValues(t, "model_price_error", taskErr.Code)
+	assert.EqualValues(t, synthesized, info.OriginModelName)
+	assert.EqualValues(t, "legacy-tail", info.UpstreamModelName)
 	assert.True(t, info.IsModelMapped)
 }
 
@@ -388,26 +390,26 @@ export function extractUsage(){return {old_units:2};}
 
 			_, taskErr := RelayTaskSubmit(c, info)
 			require.NotNil(t, taskErr)
-			assert.Equal(t, "alias-model", info.OriginModelName)
-			assert.Equal(t, "declared-model", info.UpstreamModelName)
+			assert.EqualValues(t, "alias-model", info.OriginModelName)
+			assert.EqualValues(t, "declared-model", info.UpstreamModelName)
 			assert.True(t, info.IsModelMapped)
 
 			task := model.InitTask(constant.TaskPlatform("bill-fallback"), info)
-			assert.Equal(t, "alias-model", task.Properties.OriginModelName)
-			assert.Equal(t, "declared-model", task.Properties.UpstreamModelName)
+			assert.EqualValues(t, "alias-model", task.Properties.OriginModelName)
+			assert.EqualValues(t, "declared-model", task.Properties.UpstreamModelName)
 
 			if testCase.wantTiered {
 				require.NotNil(t, info.TieredBillingSnapshot, "submission error: %+v", taskErr)
-				assert.Equal(t, "alias-model", info.TieredBillingSnapshot.ModelName)
-				assert.Equal(t, testCase.wantExpr, info.TieredBillingSnapshot.ExprString)
-				assert.Equal(t, billingexpr.ExprHashString(testCase.wantExpr), info.TieredBillingSnapshot.ExprHash)
+				assert.EqualValues(t, "alias-model", info.TieredBillingSnapshot.ModelName)
+				assert.EqualValues(t, testCase.wantExpr, info.TieredBillingSnapshot.ExprString)
+				assert.EqualValues(t, billingexpr.ExprHashString(testCase.wantExpr), info.TieredBillingSnapshot.ExprHash)
 				assert.NotEqual(t, "model_price_error", taskErr.Code)
 				if testCase.wantExpr == legacyExpr {
-					assert.Equal(t, 4*common.QuotaPerUnit, info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup)
+					assert.EqualValues(t, 4*common.QuotaPerUnit, info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup)
 				}
 			} else {
 				assert.Nil(t, info.TieredBillingSnapshot)
-				assert.Equal(t, "model_price_error", taskErr.Code)
+				assert.EqualValues(t, "model_price_error", taskErr.Code)
 			}
 		})
 	}
@@ -473,12 +475,12 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 			_, taskErr := RelayTaskSubmit(c, info)
 			require.NotNil(t, taskErr) // This fixture stops at reservation, before upstream submission.
 			if tc.wantPriceError {
-				assert.Equal(t, "model_price_error", taskErr.Code)
+				assert.EqualValues(t, "model_price_error", taskErr.Code)
 				assert.Nil(t, info.TieredBillingSnapshot)
 				return
 			}
 			require.NotNil(t, info.TieredBillingSnapshot, "submission error: %+v", taskErr)
-			assert.Equal(t, tc.wantExpr, info.TieredBillingSnapshot.ExprString)
+			assert.EqualValues(t, tc.wantExpr, info.TieredBillingSnapshot.ExprString)
 			assert.NotEqual(t, "model_price_error", taskErr.Code)
 			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{billing_setting.PluginBillingExprOption: `{}`, "billing_setting.billing_expr": `{}`}))
 			field := "seconds"
@@ -487,10 +489,10 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 			}
 			result, usage, err := service.EvaluateTaskCompletionUsage(info.TieredBillingSnapshot, map[string]any{field: float64(4)})
 			require.NoError(t, err)
-			assert.Equal(t, float64(4), usage[field])
-			assert.Equal(t, float64(2), info.TieredBillingSnapshot.UsageFacts[field])
-			assert.Equal(t, 2*info.TieredBillingSnapshot.EstimatedQuotaAfterGroup, result.ActualQuotaAfterGroup)
-			assert.Equal(t, tc.wantExpr, info.TieredBillingSnapshot.ExprString)
+			assert.EqualValues(t, float64(4), usage[field])
+			assert.EqualValues(t, float64(2), info.TieredBillingSnapshot.UsageFacts[field])
+			assert.EqualValues(t, 2*info.TieredBillingSnapshot.EstimatedQuotaAfterGroup, result.ActualQuotaAfterGroup)
+			assert.EqualValues(t, tc.wantExpr, info.TieredBillingSnapshot.ExprString)
 		})
 	}
 }
@@ -573,7 +575,7 @@ func TestSharedEndpointBillingKeepsOrdinaryAndPluginPricesSeparate(t *testing.T)
 				assert.Nil(t, ordinary.Billing, "pricing must fail before reservation")
 			} else {
 				require.NoError(t, err)
-				assert.Equal(t, tc.ordinaryQuota, ordinaryPrice.QuotaToPreConsume)
+				assert.EqualValues(t, tc.ordinaryQuota, ordinaryPrice.QuotaToPreConsume)
 			}
 
 			pluginContext, task := newTaskSubmitContext(t, name, mapping)
@@ -583,7 +585,7 @@ func TestSharedEndpointBillingKeepsOrdinaryAndPluginPricesSeparate(t *testing.T)
 			_, taskErr := RelayTaskSubmit(pluginContext, task)
 			require.NotNil(t, taskErr) // This fixture stops at reservation, before upstream submission.
 			assert.NotEqual(t, "model_price_error", taskErr.Code)
-			assert.Equal(t, tc.taskQuota, task.PriceData.Quota)
+			assert.EqualValues(t, tc.taskQuota, task.PriceData.Quota)
 			if tc.legacy {
 				assert.Nil(t, task.TieredBillingSnapshot)
 				assert.Nil(t, ordinary.TieredBillingSnapshot)
@@ -597,7 +599,7 @@ func TestSharedEndpointBillingKeepsOrdinaryAndPluginPricesSeparate(t *testing.T)
 			}))
 			settlement, _, err := service.EvaluateTaskCompletionUsage(task.TieredBillingSnapshot, map[string]any{"image_count": float64(3)})
 			require.NoError(t, err)
-			assert.Equal(t, tc.taskFinal, settlement.ActualQuotaAfterGroup)
+			assert.EqualValues(t, tc.taskFinal, settlement.ActualQuotaAfterGroup)
 			if tc.wantError != "" {
 				return
 			}
@@ -605,7 +607,7 @@ func TestSharedEndpointBillingKeepsOrdinaryAndPluginPricesSeparate(t *testing.T)
 			assert.False(t, ordinary.TieredBillingSnapshot.TaskUsageBilling)
 			settlement, err = billingexpr.ComputeTieredQuotaWithRequest(ordinary.TieredBillingSnapshot, billingexpr.TokenParams{P: 1000, Len: 1000}, *ordinary.BillingRequestInput)
 			require.NoError(t, err)
-			assert.Equal(t, tc.ordinaryQuota, settlement.ActualQuotaAfterGroup)
+			assert.EqualValues(t, tc.ordinaryQuota, settlement.ActualQuotaAfterGroup)
 		})
 	}
 }
@@ -697,7 +699,7 @@ func TestRelayTaskSubmitPricesModelsAPluginAlsoRelays(t *testing.T) {
 					require.ErrorContains(t, err, tc.chatErr)
 				} else {
 					require.NoError(t, err)
-					assert.Equal(t, tc.chatQuota, chatPrice.QuotaToPreConsume)
+					assert.EqualValues(t, tc.chatQuota, chatPrice.QuotaToPreConsume)
 				}
 			}
 
@@ -709,20 +711,20 @@ func TestRelayTaskSubmitPricesModelsAPluginAlsoRelays(t *testing.T) {
 			_, taskErr := RelayTaskSubmit(c, info)
 			require.NotNil(t, taskErr) // This fixture stops at reservation, before upstream submission.
 			if tc.taskErr != "" {
-				assert.Equal(t, "model_price_error", taskErr.Code)
-				assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+				assert.EqualValues(t, "model_price_error", taskErr.Code)
+				assert.EqualValues(t, http.StatusBadRequest, taskErr.StatusCode)
 				assert.Contains(t, taskErr.Message, tc.taskErr)
 				assert.Nil(t, info.TieredBillingSnapshot)
 				return
 			}
 			assert.NotEqual(t, "model_price_error", taskErr.Code, "submission error: %+v", taskErr)
-			assert.Equal(t, tc.taskQuota, info.PriceData.Quota)
+			assert.EqualValues(t, tc.taskQuota, info.PriceData.Quota)
 			if tc.taskExpr == "" {
 				assert.Nil(t, info.TieredBillingSnapshot)
 				return
 			}
 			require.NotNil(t, info.TieredBillingSnapshot)
-			assert.Equal(t, tc.taskExpr, info.TieredBillingSnapshot.ExprString)
+			assert.EqualValues(t, tc.taskExpr, info.TieredBillingSnapshot.ExprString)
 		})
 	}
 }
@@ -774,15 +776,15 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 			result, taskErr := RelayTaskSubmit(c, info)
 			if tc.wantCode != "" {
 				require.NotNil(t, taskErr)
-				assert.Equal(t, tc.wantCode, taskErr.Code)
-				assert.Equal(t, tc.status, taskErr.StatusCode)
+				assert.EqualValues(t, tc.wantCode, taskErr.Code)
+				assert.EqualValues(t, tc.status, taskErr.StatusCode)
 				assert.Contains(t, taskErr.Message, "upstream body")
 				assert.Nil(t, result)
 				return
 			}
 			require.Nil(t, taskErr, "submission error: %+v", taskErr)
 			require.NotNil(t, result)
-			assert.Equal(t, "job-42", result.UpstreamTaskID)
+			assert.EqualValues(t, "job-42", result.UpstreamTaskID)
 			assert.JSONEq(t, `{"status":`+strconv.Itoa(tc.status)+`}`, string(result.TaskData))
 		})
 	}
@@ -806,7 +808,7 @@ export function extractUsage() { return {seconds:2}; }
 	for _, tc := range []struct {
 		name, perCallPrice, wantCode string
 		expressions                  map[string]string
-		wallet, wantQuota            int
+		wallet, wantQuota            int64
 		wantSubmitted                []string
 	}{
 		{name: "per-call plugin drops the previous expression", expressions: map[string]string{"retry-a::declared-model": `tier("a", u("seconds") * 0.02)`}, perCallPrice: `{"declared-model":0.04}`, wallet: 1 << 30, wantQuota: 40000, wantSubmitted: []string{"a", "b"}},
@@ -835,7 +837,7 @@ export function extractUsage() { return {seconds:2}; }
 			// limit is the most the wallet can hold.
 			billing := &imageReservation{limit: tc.wallet}
 			var submitted []string
-			var heldAtSubmit []int
+			var heldAtSubmit []int64
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				attempt, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 				submitted = append(submitted, attempt)
@@ -870,19 +872,19 @@ export function extractUsage() { return {seconds:2}; }
 			require.Equal(t, tc.wantSubmitted, submitted)
 			if tc.wantCode != "" {
 				require.NotNil(t, taskErr)
-				assert.Equal(t, tc.wantCode, taskErr.Code)
-				assert.Equal(t, http.StatusForbidden, taskErr.StatusCode)
+				assert.EqualValues(t, tc.wantCode, taskErr.Code)
+				assert.EqualValues(t, http.StatusForbidden, taskErr.StatusCode)
 				return
 			}
 			require.Nil(t, taskErr, "submission error: %+v", taskErr)
-			assert.Equal(t, tc.wantQuota, result.Quota)
-			assert.Equal(t, tc.wantQuota, heldAtSubmit[1], "plugin B must not see the request before its price is held")
+			assert.EqualValues(t, tc.wantQuota, result.Quota)
+			assert.EqualValues(t, tc.wantQuota, heldAtSubmit[1], "plugin B must not see the request before its price is held")
 			if tc.perCallPrice != `{}` {
 				assert.Nil(t, info.TieredBillingSnapshot, "a per-call plugin must not settle with the previous plugin's expression")
 				return
 			}
 			require.NotNil(t, info.TieredBillingSnapshot)
-			assert.Equal(t, tc.expressions["retry-b::declared-model"], info.TieredBillingSnapshot.ExprString)
+			assert.EqualValues(t, tc.expressions["retry-b::declared-model"], info.TieredBillingSnapshot.ExprString)
 		})
 	}
 }

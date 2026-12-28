@@ -27,6 +27,9 @@ var accessTokenExemptRoutes = []string{
 	// Anonymous pages and setup.
 	"GET /api/setup",
 	"POST /api/setup",
+	"POST /api/setup/root/claim",
+	"POST /api/setup/root/enroll",
+	"POST /api/setup/root/activate",
 	"GET /api/status",
 	"GET /api/uptime/status",
 	"GET /api/notice",

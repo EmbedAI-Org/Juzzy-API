@@ -101,7 +101,7 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 	}
 	chargedMoney := GetChargedAmount(float64(req.Amount), *user)
 	if rejectInvalidCreditedQuota(c, id,
-		decimal.NewFromFloat(chargedMoney).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
+		decimal.NewFromFloat(chargedMoney).Mul(decimal.NewFromInt(common.QuotaPerUnit)),
 	) {
 		return
 	}
@@ -418,13 +418,13 @@ func getStripeCreditedQuota(amount int64, group string) decimal.Decimal {
 	}
 	return decimal.NewFromInt(amount).
 		Mul(decimal.NewFromFloat(topUpGroupRatio)).
-		Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+		Mul(decimal.NewFromInt(common.QuotaPerUnit))
 }
 
 func getStripePayMoney(amount float64, group string) float64 {
 	originalAmount := amount
 	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		amount = amount / common.QuotaPerUnit
+		amount = amount / float64(common.QuotaPerUnit)
 	}
 	// Using float64 for monetary calculations is acceptable here due to the small amounts involved
 	topupGroupRatio := common.GetTopupGroupRatio(group)
@@ -443,9 +443,13 @@ func getStripePayMoney(amount float64, group string) float64 {
 }
 
 func getStripeMinTopup() int64 {
-	minTopup := setting.StripeMinTopUp
+	minTopup := int64(setting.StripeMinTopUp)
 	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		minTopup = minTopup * int(common.QuotaPerUnit)
+		quota, err := common.WalletQuotaFromDecimalStrict(decimal.NewFromInt(minTopup).Mul(decimal.NewFromInt(common.QuotaPerUnit)))
+		if err != nil {
+			return common.MaxWalletQuota
+		}
+		return quota
 	}
-	return int64(minTopup)
+	return minTopup
 }

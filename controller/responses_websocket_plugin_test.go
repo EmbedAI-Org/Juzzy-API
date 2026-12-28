@@ -112,47 +112,47 @@ func TestResponsesWebSocketRunsRequestPlugins(t *testing.T) {
 	// A rejected create never reaches the upstream.
 	create("a forbidden question")
 	rejected := readResponsesWSTestEvent(t, client)
-	assert.Equal(t, "error", rejected["type"])
-	assert.Equal(t, float64(http.StatusBadRequest), rejected["status"])
-	assert.Equal(t, "request_rejected", rejected["error"].(map[string]any)["code"])
+	assert.EqualValues(t, "error", rejected["type"])
+	assert.EqualValues(t, float64(http.StatusBadRequest), rejected["status"])
+	assert.EqualValues(t, "request_rejected", rejected["error"].(map[string]any)["code"])
 	assert.Empty(t, received)
 
 	// The ingress patch reaches the upstream and the reply is masked.
 	create("my secret plan")
-	assert.Equal(t, "my [redacted] plan", gjson.Get(upstream(), "input").Str)
-	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, client)["type"])
+	assert.EqualValues(t, "my [redacted] plan", gjson.Get(upstream(), "input").Str)
+	assert.EqualValues(t, "response.created", readResponsesWSTestEvent(t, client)["type"])
 	var deltas []any
 	for range 2 {
 		event := readResponsesWSTestEvent(t, client)
-		assert.Equal(t, "response.output_text.delta", event["type"])
+		assert.EqualValues(t, "response.output_text.delta", event["type"])
 		deltas = append(deltas, event["delta"])
 	}
-	assert.Equal(t, []any{"a *** ", "word"}, deltas)
+	assert.EqualValues(t, []any{"a *** ", "word"}, deltas)
 	completed := readResponsesWSTestEvent(t, client)
-	assert.Equal(t, "response.completed", completed["type"])
+	assert.EqualValues(t, "response.completed", completed["type"])
 	encoded, err := common.Marshal(completed)
 	require.NoError(t, err)
-	assert.Equal(t, "a *** word", gjson.GetBytes(encoded, "response.output.0.content.0.text").Str)
+	assert.EqualValues(t, "a *** word", gjson.GetBytes(encoded, "response.output.0.content.0.text").Str)
 
 	// A stop cancels the upstream response; the client gets the error. The
 	// rejected create never reached the upstream, so this is its second.
 	create("please stop")
 	upstream()
-	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, client)["type"])
+	assert.EqualValues(t, "response.created", readResponsesWSTestEvent(t, client)["type"])
 	cancel := upstream()
-	assert.Equal(t, "response.cancel", gjson.Get(cancel, "type").Str)
-	assert.Equal(t, "resp_2", gjson.Get(cancel, "response_id").Str)
+	assert.EqualValues(t, "response.cancel", gjson.Get(cancel, "type").Str)
+	assert.EqualValues(t, "resp_2", gjson.Get(cancel, "response_id").Str)
 	stopped := readResponsesWSTestEvent(t, client)
-	assert.Equal(t, "error", stopped["type"])
-	assert.Equal(t, float64(http.StatusBadRequest), stopped["status"])
-	assert.Equal(t, "resp_2", stopped["response_id"])
-	assert.Equal(t, "response_rejected", stopped["error"].(map[string]any)["code"])
+	assert.EqualValues(t, "error", stopped["type"])
+	assert.EqualValues(t, float64(http.StatusBadRequest), stopped["status"])
+	assert.EqualValues(t, "resp_2", stopped["response_id"])
+	assert.EqualValues(t, "response_rejected", stopped["error"].(map[string]any)["code"])
 
 	// The connection still serves the next create.
 	create("hello")
 	upstream()
-	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, client)["type"])
-	assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, client)["type"])
+	assert.EqualValues(t, "response.created", readResponsesWSTestEvent(t, client)["type"])
+	assert.EqualValues(t, "response.completed", readResponsesWSTestEvent(t, client)["type"])
 
 	fixture.closeAndWait(t)
 	assertResponsesWSAccounting(t, fixture, []int{1000, 1000, 1000})

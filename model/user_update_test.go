@@ -85,14 +85,14 @@ func TestUserUpdateDoesNotOverwriteConcurrentAccountingOrTokenChanges(t *testing
 
 	var got User
 	require.NoError(t, DB.First(&got, user.Id).Error)
-	assert.Equal(t, "after", got.DisplayName)
-	assert.Equal(t, 600, got.Quota)
-	assert.Equal(t, 420, got.UsedQuota)
-	assert.Equal(t, 4, got.RequestCount)
-	assert.Equal(t, 3, got.AffCount)
-	assert.Equal(t, 300, got.AffQuota)
-	assert.Equal(t, 1700, got.AffHistoryQuota)
-	assert.Equal(t, "rotated-token", got.GetAccessToken())
+	assert.EqualValues(t, "after", got.DisplayName)
+	assert.EqualValues(t, 600, got.Quota)
+	assert.EqualValues(t, 420, got.UsedQuota)
+	assert.EqualValues(t, 4, got.RequestCount)
+	assert.EqualValues(t, 3, got.AffCount)
+	assert.EqualValues(t, 300, got.AffQuota)
+	assert.EqualValues(t, 1700, got.AffHistoryQuota)
+	assert.EqualValues(t, "rotated-token", got.GetAccessToken())
 }
 
 func TestUsageAccountingSupportsSignedDirectAndBatchDeltas(t *testing.T) {
@@ -124,11 +124,11 @@ func TestUsageAccountingSupportsSignedDirectAndBatchDeltas(t *testing.T) {
 
 	var got User
 	require.NoError(t, DB.Select("used_quota", "request_count").First(&got, user.Id).Error)
-	assert.Equal(t, 850, got.UsedQuota)
-	assert.Equal(t, 3, got.RequestCount)
+	assert.EqualValues(t, 850, got.UsedQuota)
+	assert.EqualValues(t, 3, got.RequestCount)
 	var gotChannel Channel
 	require.NoError(t, DB.Select("used_quota").First(&gotChannel, channel.Id).Error)
-	assert.Equal(t, int64(850), gotChannel.UsedQuota)
+	assert.EqualValues(t, int64(850), gotChannel.UsedQuota)
 
 	common.BatchUpdateEnabled = true
 	UpdateUserUsedQuota(user.Id, 400)
@@ -137,17 +137,17 @@ func TestUsageAccountingSupportsSignedDirectAndBatchDeltas(t *testing.T) {
 	UpdateChannelUsedQuota(channel.Id, -100)
 
 	require.NoError(t, DB.Select("used_quota", "request_count").First(&got, user.Id).Error)
-	assert.Equal(t, 850, got.UsedQuota, "batch deltas must remain queued until flush")
-	assert.Equal(t, 3, got.RequestCount)
+	assert.EqualValues(t, 850, got.UsedQuota, "batch deltas must remain queued until flush")
+	assert.EqualValues(t, 3, got.RequestCount)
 	require.NoError(t, DB.Select("used_quota").First(&gotChannel, channel.Id).Error)
-	assert.Equal(t, int64(850), gotChannel.UsedQuota, "batch deltas must remain queued until flush")
+	assert.EqualValues(t, int64(850), gotChannel.UsedQuota, "batch deltas must remain queued until flush")
 
 	batchUpdate()
 	require.NoError(t, DB.Select("used_quota", "request_count").First(&got, user.Id).Error)
-	assert.Equal(t, 1150, got.UsedQuota)
-	assert.Equal(t, 3, got.RequestCount)
+	assert.EqualValues(t, 1150, got.UsedQuota)
+	assert.EqualValues(t, 3, got.RequestCount)
 	require.NoError(t, DB.Select("used_quota").First(&gotChannel, channel.Id).Error)
-	assert.Equal(t, int64(1150), gotChannel.UsedQuota)
+	assert.EqualValues(t, int64(1150), gotChannel.UsedQuota)
 }
 
 func TestRevokeUserAccessTokenOnlyClearsLegacyToken(t *testing.T) {
@@ -176,16 +176,16 @@ func TestRevokeUserAccessTokenOnlyClearsLegacyToken(t *testing.T) {
 
 	tokenRef, err := RevokeUserAccessToken(user.Id)
 	require.NoError(t, err)
-	assert.Equal(t, AccessTokenFingerprint("legacy-token"), tokenRef)
+	assert.EqualValues(t, AccessTokenFingerprint("legacy-token"), tokenRef)
 
 	var got User
 	require.NoError(t, DB.First(&got, user.Id).Error)
 	assert.Empty(t, got.GetAccessToken())
 	assert.Nil(t, got.AccessTokenCreatedAt)
-	assert.Equal(t, "concurrent-update", got.DisplayName)
-	assert.Equal(t, 1500, got.Quota)
-	assert.Equal(t, 300, got.AffQuota)
-	assert.Equal(t, 1200, got.AffHistoryQuota)
+	assert.EqualValues(t, "concurrent-update", got.DisplayName)
+	assert.EqualValues(t, 1500, got.Quota)
+	assert.EqualValues(t, 300, got.AffQuota)
+	assert.EqualValues(t, 1200, got.AffHistoryQuota)
 }
 
 func TestRevokeUserAccessTokenRejectsSoftDeletedUser(t *testing.T) {
@@ -206,7 +206,7 @@ func TestRevokeUserAccessTokenRejectsSoftDeletedUser(t *testing.T) {
 
 	var got User
 	require.NoError(t, DB.Unscoped().First(&got, user.Id).Error)
-	assert.Equal(t, "old-token", got.GetAccessToken())
+	assert.EqualValues(t, "old-token", got.GetAccessToken())
 }
 
 func TestUpdateUserSettingOnlyUpdatesSetting(t *testing.T) {
@@ -233,10 +233,10 @@ func TestUpdateUserSettingOnlyUpdatesSetting(t *testing.T) {
 
 	var got User
 	require.NoError(t, DB.First(&got, user.Id).Error)
-	assert.Equal(t, 750, got.Quota)
-	assert.Equal(t, 270, got.UsedQuota)
-	assert.Equal(t, 4, got.RequestCount)
-	assert.Equal(t, "zh", got.GetSetting().Language)
+	assert.EqualValues(t, 750, got.Quota)
+	assert.EqualValues(t, 270, got.UsedQuota)
+	assert.EqualValues(t, 4, got.RequestCount)
+	assert.EqualValues(t, "zh", got.GetSetting().Language)
 }
 
 func TestEnsureEmailAvailableRejectsExistingEmailCaseInsensitive(t *testing.T) {
@@ -254,7 +254,7 @@ func TestEnsureEmailAvailableRejectsExistingEmailCaseInsensitive(t *testing.T) {
 
 	user, err := GetUniqueUserByEmail("TAKEN@example.com")
 	require.NoError(t, err)
-	assert.Equal(t, "existing", user.Username)
+	assert.EqualValues(t, "existing", user.Username)
 
 	require.NoError(t, EnsureEmailAvailable("taken@example.com", user.Id))
 }
@@ -314,10 +314,10 @@ func TestUpdateUserBindColumnOnlyTouchesTheBindingColumn(t *testing.T) {
 
 	reloaded, err := GetUserById(user.Id, true)
 	require.NoError(t, err)
-	assert.Equal(t, "gh-12345", reloaded.GitHubId)
-	assert.Equal(t, common.RoleAdminUser, reloaded.Role)
-	assert.Equal(t, common.UserStatusEnabled, reloaded.Status)
-	assert.Equal(t, "vip", reloaded.Group)
+	assert.EqualValues(t, "gh-12345", reloaded.GitHubId)
+	assert.EqualValues(t, common.RoleAdminUser, reloaded.Role)
+	assert.EqualValues(t, common.UserStatusEnabled, reloaded.Status)
+	assert.EqualValues(t, "vip", reloaded.Group)
 }
 
 func TestUpdateUserBindColumnPreservesRestrictiveChange(t *testing.T) {
@@ -330,8 +330,8 @@ func TestUpdateUserBindColumnPreservesRestrictiveChange(t *testing.T) {
 
 	reloaded, err := GetUserById(user.Id, true)
 	require.NoError(t, err)
-	assert.Equal(t, "wx-open-id", reloaded.WeChatId)
-	assert.Equal(t, common.UserStatusDisabled, reloaded.Status)
+	assert.EqualValues(t, "wx-open-id", reloaded.WeChatId)
+	assert.EqualValues(t, common.UserStatusDisabled, reloaded.Status)
 }
 
 func TestUpdateUserBindColumnRejectsNonWhitelistedColumns(t *testing.T) {
@@ -394,26 +394,26 @@ func TestExactAccountEmailLookup(t *testing.T) {
 			previous := DB
 			DB = db
 			t.Cleanup(func() { DB = previous; assert.NoError(t, sqlDB.Close()) })
-			require.NoError(t, db.Exec("CREATE TEMPORARY TABLE users (id integer primary key, username varchar(20), email "+emailType+", password varchar(256), status integer, deleted_at timestamp null)").Error)
+			require.NoError(t, db.Exec("CREATE TEMPORARY TABLE users (id integer primary key, tenant_id integer, username varchar(20), email "+emailType+", normalized_email "+emailType+", password varchar(256), status integer, deleted_at timestamp null)").Error)
 			password := "test-lookup-password"
 			hash, err := common.HashAccountPassword(password)
 			require.NoError(t, err)
 			const domain = "@" + "example.test"
 			address := "cafe" + domain
 			for i, local := range []string{"café", "cafè"} {
-				require.NoError(t, db.Exec("INSERT INTO users (id, email) VALUES (?, ?)", i+1, local+domain).Error)
+				require.NoError(t, db.Exec("INSERT INTO users (id, email, normalized_email, tenant_id) VALUES (?, ?, ?, ?)", i+1, local+domain, local+domain, 1).Error)
 			}
 			lookup := User{Email: address}
 			require.ErrorIs(t, lookup.FillUserByEmail(), ErrEmailNotFound)
-			require.NoError(t, db.Exec("INSERT INTO users (id, username, email, password, status) VALUES (3, ?, ?, ?, ?)", "member", address, hash, common.UserStatusEnabled).Error)
+			require.NoError(t, db.Exec("INSERT INTO users (id, username, email, normalized_email, tenant_id, password, status) VALUES (3, ?, ?, ?, ?, ?, ?)", "member", address, address, 1, hash, common.UserStatusEnabled).Error)
 			require.NoError(t, lookup.FillUserByEmail())
-			assert.Equal(t, 3, lookup.Id)
+			assert.EqualValues(t, 3, lookup.Id)
 			for _, identifier := range []string{"member", "CAFE" + domain} {
 				login := User{Username: identifier, Password: password}
 				require.NoError(t, login.ValidateAndFill())
-				assert.Equal(t, 3, login.Id)
+				assert.EqualValues(t, 3, login.Id)
 			}
-			require.NoError(t, db.Exec("INSERT INTO users (id, email) VALUES (4, ?)", address).Error)
+			require.NoError(t, db.Exec("INSERT INTO users (id, email, normalized_email, tenant_id) VALUES (4, ?, ?, ?)", address, address, 1).Error)
 			require.ErrorIs(t, lookup.FillUserByEmail(), ErrEmailAmbiguous)
 			login := User{Username: address, Password: password}
 			require.ErrorIs(t, login.ValidateAndFill(), ErrInvalidCredentials)
@@ -421,48 +421,32 @@ func TestExactAccountEmailLookup(t *testing.T) {
 	}
 }
 
-func TestResetUserPasswordByEmailRequiresSingleActiveMatch(t *testing.T) {
+func TestResetUserPasswordByEmailScopesToPlatformTenant(t *testing.T) {
 	setupUserUpdateTestState(t)
 
-	require.NoError(t, DB.Create(&User{
-		Username: "duplicate-1",
-		Password: "old-1",
-		Email:    "legacy@example.com",
-		AffCode:  "dupe1",
-		Status:   common.UserStatusEnabled,
-	}).Error)
-	require.NoError(t, DB.Create(&User{
-		Username: "duplicate-2",
-		Password: "old-2",
-		Email:    "LEGACY@example.com",
-		AffCode:  "dupe2",
-		Status:   common.UserStatusEnabled,
-	}).Error)
+	platformUser := User{Username: "platform-user", Password: "old-1", Email: "legacy@example.com", AffCode: "platform-user", Status: common.UserStatusEnabled}
+	require.NoError(t, DB.Create(&platformUser).Error)
+	otherTenant := Tenant{Code: "other", Type: TenantTypeDistributor, Name: "Other", Status: TenantStatusEnabled}
+	require.NoError(t, DB.Create(&otherTenant).Error)
+	otherUser := User{TenantId: otherTenant.Id, Username: "other-user", Password: "old-2", Email: "LEGACY@example.com", AffCode: "other-user", Status: common.UserStatusEnabled}
+	require.NoError(t, DB.Create(&otherUser).Error)
+	duplicate := User{Username: "duplicate", Password: "old", Email: "LEGACY@example.com", AffCode: "duplicate"}
+	require.Error(t, DB.Create(&duplicate).Error)
 
-	err := ResetUserPasswordByEmail("legacy@example.com", "NewPassword123")
-	require.ErrorIs(t, err, ErrEmailAmbiguous)
+	require.NoError(t, ResetUserPasswordByEmail("LEGACY@example.com", "NewPassword123"))
+	var storedOther User
+	require.NoError(t, DB.First(&platformUser, platformUser.Id).Error)
+	require.NoError(t, DB.First(&storedOther, otherUser.Id).Error)
+	assert.True(t, common.ValidatePasswordAndHash("NewPassword123", platformUser.Password))
+	assert.EqualValues(t, "old-2", storedOther.Password)
 
-	var duplicates []User
-	require.NoError(t, DB.Where("LOWER(email) = ?", "legacy@example.com").Order("username asc").Find(&duplicates).Error)
-	require.Len(t, duplicates, 2)
-	assert.Equal(t, "old-1", duplicates[0].Password)
-	assert.Equal(t, "old-2", duplicates[1].Password)
-
-	require.NoError(t, DB.Create(&User{
-		Username: "unique",
-		Password: "old",
-		Email:    "unique@example.com",
-		AffCode:  "unique",
-		Status:   common.UserStatusEnabled,
-	}).Error)
-
+	unique := User{Username: "unique", Password: "old", Email: "unique@example.com", AffCode: "unique", Status: common.UserStatusEnabled}
+	require.NoError(t, DB.Create(&unique).Error)
 	require.NoError(t, ResetUserPasswordByEmail("UNIQUE@example.com", "NewPassword123"))
-
-	var unique User
-	require.NoError(t, DB.Where("username = ?", "unique").First(&unique).Error)
+	require.NoError(t, DB.First(&unique, unique.Id).Error)
 	assert.True(t, common.ValidatePasswordAndHash("NewPassword123", unique.Password))
 
-	err = ResetUserPasswordByEmail("missing@example.com", "NewPassword123")
+	err := ResetUserPasswordByEmail("missing@example.com", "NewPassword123")
 	require.True(t, errors.Is(err, ErrEmailNotFound))
 }
 
@@ -504,18 +488,18 @@ func TestLegacyAccessTokenRetireAtIsWrittenOnceAndReadOnly(t *testing.T) {
 	const firstStart = int64(1_800_000_000)
 	want := firstStart + 30*24*60*60
 	require.NoError(t, EnsureLegacyAccessTokenRetireAt(firstStart))
-	assert.Equal(t, want, LegacyAccessTokenRetireAt())
+	assert.EqualValues(t, want, LegacyAccessTokenRetireAt())
 
 	require.NoError(t, EnsureLegacyAccessTokenRetireAt(firstStart+24*60*60))
-	assert.Equal(t, want, LegacyAccessTokenRetireAt())
+	assert.EqualValues(t, want, LegacyAccessTokenRetireAt())
 	var stored Option
 	require.NoError(t, DB.Where(&Option{Key: legacyAccessTokenRetireAtKey}).First(&stored).Error)
-	assert.Equal(t, strconv.FormatInt(want, 10), stored.Value)
+	assert.EqualValues(t, strconv.FormatInt(want, 10), stored.Value)
 
 	require.ErrorIs(t, UpdateOption(legacyAccessTokenRetireAtKey, "1"), errLegacyRetireAtReadOnly)
 	require.ErrorIs(t, UpdateOptionsBulk(map[string]string{legacyAccessTokenRetireAtKey: "1"}), errLegacyRetireAtReadOnly)
 	require.NoError(t, DB.Where(&Option{Key: legacyAccessTokenRetireAtKey}).First(&stored).Error)
-	assert.Equal(t, strconv.FormatInt(want, 10), stored.Value)
+	assert.EqualValues(t, strconv.FormatInt(want, 10), stored.Value)
 
 	require.NoError(t, updateOptionMap(legacyAccessTokenRetireAtKey, stored.Value))
 	assert.NotContains(t, common.OptionMap, legacyAccessTokenRetireAtKey)
@@ -533,7 +517,7 @@ func TestValidateAccessTokenStopsAtLegacyDeadline(t *testing.T) {
 	found, err := ValidateAccessToken("legacy-deadline-token")
 	require.NoError(t, err)
 	require.NotNil(t, found)
-	assert.Equal(t, user.Id, found.Id)
+	assert.EqualValues(t, user.Id, found.Id)
 
 	var userQueries int
 	const callbackName = "test:count_legacy_token_queries"
@@ -577,21 +561,21 @@ func TestUserAccessTokenLimitAndOwnership(t *testing.T) {
 	require.ErrorIs(t, err, ErrAccessTokenNotFound)
 	stored, err := GetUserAccessToken(owner.Id, first.Id)
 	require.NoError(t, err)
-	assert.Equal(t, first.Name, stored.Name)
+	assert.EqualValues(t, first.Name, stored.Name)
 
-	assert.Equal(t, first.Scopes, stored.Scopes)
+	assert.EqualValues(t, first.Scopes, stored.Scopes)
 
 	renamed, err := UpdateUserAccessToken(owner.Id, first.Id, "renamed", nil)
 	require.NoError(t, err)
-	assert.Equal(t, "renamed", renamed.Name)
-	assert.Equal(t, first.Scopes, renamed.Scopes, "a rename keeps the grant")
+	assert.EqualValues(t, "renamed", renamed.Name)
+	assert.EqualValues(t, first.Scopes, renamed.Scopes, "a rename keeps the grant")
 	regranted, err := UpdateUserAccessToken(owner.Id, first.Id, "regranted", []string{"usage:read"})
 	require.NoError(t, err)
-	assert.Equal(t, "regranted", regranted.Name)
-	assert.Equal(t, []string{"usage:read"}, regranted.GetScopes())
+	assert.EqualValues(t, "regranted", regranted.Name)
+	assert.EqualValues(t, []string{"usage:read"}, regranted.GetScopes())
 	deleted, err := DeleteUserAccessToken(owner.Id, first.Id)
 	require.NoError(t, err)
-	assert.Equal(t, first.TokenHash, deleted.TokenHash)
+	assert.EqualValues(t, first.TokenHash, deleted.TokenHash)
 	found, err := FindUserAccessTokenByHash(first.TokenHash)
 	require.NoError(t, err)
 	assert.Nil(t, found)

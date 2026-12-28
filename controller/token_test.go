@@ -57,6 +57,7 @@ type sqliteColumnInfo struct {
 
 type legacyToken struct {
 	Id                 int    `gorm:"primaryKey"`
+	TenantId           int64  `gorm:"not null;default:1"`
 	UserId             int    `gorm:"index"`
 	Key                string `gorm:"column:key;type:char(48);uniqueIndex"`
 	Status             int    `gorm:"default:1"`
@@ -322,6 +323,7 @@ func runTokenMigrationCompatibilityTest(t *testing.T, db *gorm.DB, dialect strin
 		*managedTokensTable = true
 	}
 	if err := db.Create(&legacyToken{
+		TenantId:           1,
 		UserId:             7,
 		Key:                legacyKey,
 		Status:             common.TokenStatusEnabled,
@@ -374,6 +376,7 @@ func runTokenMigrationCompatibilityTest(t *testing.T, db *gorm.DB, dialect strin
 	assert.False(t, migratedToken.AllowUserQuotaQuery, "tokens created before the upgrade keep user quota queries off")
 
 	inserted := model.Token{
+		TenantId:           1,
 		UserId:             8,
 		Name:               "long-token",
 		Key:                longKey,

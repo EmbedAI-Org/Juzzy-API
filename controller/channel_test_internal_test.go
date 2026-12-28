@@ -36,15 +36,15 @@ func TestGetChannelDefaultBaseURLsUsesBuiltInDefaults(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/channel/default_base_urls", nil)
 	GetChannelDefaultBaseURLs(c)
 
-	require.Equal(t, http.StatusOK, recorder.Code)
+	require.EqualValues(t, http.StatusOK, recorder.Code)
 	var response struct {
 		Success bool           `json:"success"`
 		Data    map[int]string `json:"data"`
 	}
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 	require.True(t, response.Success)
-	assert.Equal(t, "https://deepseek.server.example", response.Data[constant.ChannelTypeDeepSeek])
-	assert.Equal(t, "https://api.openai.com", response.Data[constant.ChannelTypeOpenAI])
+	assert.EqualValues(t, "https://deepseek.server.example", response.Data[constant.ChannelTypeDeepSeek])
+	assert.EqualValues(t, "https://api.openai.com", response.Data[constant.ChannelTypeOpenAI])
 	assert.NotContains(t, response.Data, constant.ChannelTypeAzure)
 	assert.NotContains(t, response.Data, constant.ChannelTypeNewAPI)
 	assert.NotContains(t, response.Data, constant.ChannelTypeTaskPlugin)
@@ -118,8 +118,8 @@ func TestNewAPIChannelRegistration(t *testing.T) {
 	apiType, ok := common.ChannelType2APIType(constant.ChannelTypeNewAPI)
 
 	require.True(t, ok)
-	assert.Equal(t, constant.APITypeNewAPI, apiType)
-	assert.Equal(t, "New API", constant.GetChannelTypeName(constant.ChannelTypeNewAPI))
+	assert.EqualValues(t, constant.APITypeNewAPI, apiType)
+	assert.EqualValues(t, "New API", constant.GetChannelTypeName(constant.ChannelTypeNewAPI))
 	require.Greater(t, len(constant.ChannelBaseURLs), constant.ChannelTypeNewAPI)
 	assert.Empty(t, constant.ChannelBaseURLs[constant.ChannelTypeNewAPI])
 }
@@ -142,7 +142,7 @@ func TestResponsesCompactChannelSupport(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			assert.Equal(t, test.want, common.SupportsResponsesCompact(test.channelType, test.apiType))
+			assert.EqualValues(t, test.want, common.SupportsResponsesCompact(test.channelType, test.apiType))
 		})
 	}
 }
@@ -157,8 +157,8 @@ func TestMultiprotocolGatewayEndpointTypes(t *testing.T) {
 		constant.EndpointTypeOpenAIAlphaSearch,
 	}
 
-	assert.Equal(t, want, common.GetEndpointTypesByChannelType(constant.ChannelTypeNewAPI, "gpt-5"))
-	assert.Equal(t, want, common.GetEndpointTypesByChannelType(constant.ChannelTypeSub2API, "gpt-5"))
+	assert.EqualValues(t, want, common.GetEndpointTypesByChannelType(constant.ChannelTypeNewAPI, "gpt-5"))
+	assert.EqualValues(t, want, common.GetEndpointTypesByChannelType(constant.ChannelTypeSub2API, "gpt-5"))
 }
 
 func TestCopyChannelRejectsInvalidLegacyProxySettings(t *testing.T) {
@@ -188,7 +188,7 @@ func TestCopyChannelRejectsInvalidLegacyProxySettings(t *testing.T) {
 	assert.Contains(t, recorder.Body.String(), "invalid channel settings")
 	var channelCount int64
 	require.NoError(t, db.Model(&model.Channel{}).Count(&channelCount).Error)
-	assert.Equal(t, int64(1), channelCount)
+	assert.EqualValues(t, int64(1), channelCount)
 }
 
 func TestDeleteChannelResetsProxyCacheWhenPreReadFails(t *testing.T) {
@@ -235,7 +235,7 @@ func TestDeleteChannelBatchReportsAndAuditsActualDeletedCount(t *testing.T) {
 	}
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 	assert.True(t, response.Success)
-	assert.Equal(t, int64(1), response.Data)
+	assert.EqualValues(t, int64(1), response.Data)
 
 	var auditLog model.AuditLog
 	require.NoError(t, db.Order("id desc").First(&auditLog).Error)
@@ -247,7 +247,7 @@ func TestDeleteChannelBatchReportsAndAuditsActualDeletedCount(t *testing.T) {
 	encodedAudit, err := common.Marshal(auditLog.Other)
 	require.NoError(t, err)
 	require.NoError(t, common.Unmarshal(encodedAudit, &auditData))
-	assert.Equal(t, float64(1), auditData.Operation.Params["count"])
+	assert.EqualValues(t, float64(1), auditData.Operation.Params["count"])
 }
 
 func TestSettleTestQuotaUsesTieredBilling(t *testing.T) {
@@ -273,9 +273,9 @@ func TestSettleTestQuotaUsesTieredBilling(t *testing.T) {
 		PromptTokens: 1000,
 	})
 
-	require.Equal(t, 1500, quota)
+	require.EqualValues(t, 1500, quota)
 	require.NotNil(t, result)
-	require.Equal(t, "stream", result.MatchedTier)
+	require.EqualValues(t, "stream", result.MatchedTier)
 }
 
 func TestBuildTestLogOtherInjectsTieredInfo(t *testing.T) {
@@ -309,9 +309,9 @@ func TestBuildTestLogOtherInjectsTieredInfo(t *testing.T) {
 	})
 
 	fields := other.Snapshot()
-	require.Equal(t, "tiered_expr", fields["billing_mode"])
-	require.Equal(t, "base", fields["matched_tier"])
-	require.Equal(t, requestRules, fields["request_rules"])
+	require.EqualValues(t, "tiered_expr", fields["billing_mode"])
+	require.EqualValues(t, "base", fields["matched_tier"])
+	require.EqualValues(t, requestRules, fields["request_rules"])
 	require.NotEmpty(t, fields["expr_b64"])
 }
 
@@ -323,7 +323,7 @@ func TestResolveChannelTestUserIDUsesRequestUser(t *testing.T) {
 	userID, err := resolveChannelTestUserID(ctx)
 
 	require.NoError(t, err)
-	require.Equal(t, 2, userID)
+	require.EqualValues(t, 2, userID)
 }
 
 func TestSelectChannelsForAutomaticTestPassiveRecoveryOnlyUsesAutoDisabled(t *testing.T) {
@@ -336,7 +336,7 @@ func TestSelectChannelsForAutomaticTestPassiveRecoveryOnlyUsesAutoDisabled(t *te
 	selected := selectChannelsForAutomaticTest(channels, operation_setting.ChannelTestModePassiveRecovery)
 
 	require.Len(t, selected, 1)
-	require.Equal(t, 2, selected[0].Id)
+	require.EqualValues(t, 2, selected[0].Id)
 }
 
 func TestSelectChannelsForAutomaticTestScheduledSkipsManualDisabled(t *testing.T) {
@@ -349,8 +349,8 @@ func TestSelectChannelsForAutomaticTestScheduledSkipsManualDisabled(t *testing.T
 	selected := selectChannelsForAutomaticTest(channels, operation_setting.ChannelTestModeScheduledAll)
 
 	require.Len(t, selected, 2)
-	require.Equal(t, 1, selected[0].Id)
-	require.Equal(t, 2, selected[1].Id)
+	require.EqualValues(t, 1, selected[0].Id)
+	require.EqualValues(t, 2, selected[1].Id)
 }
 
 func TestSelectChannelsForAutomaticTestAutoBanOnlyUsesEligibleChannels(t *testing.T) {
@@ -367,8 +367,8 @@ func TestSelectChannelsForAutomaticTestAutoBanOnlyUsesEligibleChannels(t *testin
 	selected := selectChannelsForAutomaticTest(channels, operation_setting.ChannelTestModeAutoBanOnly)
 
 	require.Len(t, selected, 2)
-	require.Equal(t, 1, selected[0].Id)
-	require.Equal(t, 3, selected[1].Id)
+	require.EqualValues(t, 1, selected[0].Id)
+	require.EqualValues(t, 3, selected[1].Id)
 }
 
 func TestRunChannelTestWorkersHonorsConfiguredConcurrency(t *testing.T) {
@@ -424,9 +424,9 @@ func TestRunChannelTestWorkersHonorsConfiguredConcurrency(t *testing.T) {
 
 	summary := <-summaryResult
 
-	assert.Equal(t, int32(2), maxActive.Load())
-	assert.Equal(t, channelTestSummary{Tested: 4, Succeeded: 4}, summary)
-	assert.Equal(t, []int{0, 1, 2, 3, 4}, progress)
+	assert.EqualValues(t, int32(2), maxActive.Load())
+	assert.EqualValues(t, channelTestSummary{Tested: 4, Succeeded: 4}, summary)
+	assert.EqualValues(t, []int{0, 1, 2, 3, 4}, progress)
 }
 
 func TestRunChannelTestWorkersStopsAfterCancellation(t *testing.T) {
@@ -472,8 +472,8 @@ func TestRunChannelTestWorkersStopsAfterCancellation(t *testing.T) {
 		t.Fatal("started another channel test after cancellation")
 	default:
 	}
-	assert.Equal(t, channelTestSummary{Tested: 2, Succeeded: 2}, summary)
-	assert.Equal(t, []int{0}, progress)
+	assert.EqualValues(t, channelTestSummary{Tested: 2, Succeeded: 2}, summary)
+	assert.EqualValues(t, []int{0}, progress)
 }
 
 func TestTestAllChannelsRejectsExistingActiveTask(t *testing.T) {
@@ -489,7 +489,7 @@ func TestTestAllChannelsRejectsExistingActiveTask(t *testing.T) {
 
 	TestAllChannels(ctx)
 
-	require.Equal(t, http.StatusConflict, recorder.Code)
+	require.EqualValues(t, http.StatusConflict, recorder.Code)
 	require.Contains(t, recorder.Body.String(), existing.TaskID)
 	require.Contains(t, recorder.Body.String(), "A channel test task is already running or queued")
 }

@@ -1,8 +1,11 @@
 # New-API Docker Compose Configuration
 # 
 # Quick Start:
-#   1. docker-compose up -d
-#   2. Access at http://localhost:3000
+#   1. Generate a 32-byte token in a 0600 file named root-bootstrap-token (for example: openssl rand -hex 32).
+#   2. Set PLATFORM_SITE_HOST/PLATFORM_API_HOST, their HTTPS origins, ROOT_EMAIL,
+#      and ROOT_BOOTSTRAP_TOKEN_DIR (the host directory containing root-bootstrap-token).
+#   3. docker-compose up -d
+#   4. Open the platform HTTPS activation page and complete Root password + TOTP enrollment.
 #
 # Using MySQL instead of PostgreSQL:
 #   1. Comment out the postgres service and SQL_DSN line 15
@@ -11,8 +14,6 @@
 #   4. Uncomment mysql_data in volumes section (line 64)
 #
 # ⚠️  IMPORTANT: Change all default passwords before deploying to production!
-
-version: '3.4' # For compatibility with older Docker versions
 
 services:
   new-api:
@@ -28,8 +29,16 @@ services:
     volumes:
       - ./data:/data
       - ./logs:/app/logs
+      - ${ROOT_BOOTSTRAP_TOKEN_DIR:?set ROOT_BOOTSTRAP_TOKEN_DIR to the token parent directory}:/run/secrets:ro
     environment:
       - SQL_DSN=postgresql://root:123456@postgres:5432/new-api # ⚠️ IMPORTANT: Change the password in production!
+      - PLATFORM_SITE_HOST=${PLATFORM_SITE_HOST:?set PLATFORM_SITE_HOST}
+      - PLATFORM_API_HOST=${PLATFORM_API_HOST:?set PLATFORM_API_HOST}
+      - PLATFORM_SITE_ORIGIN=${PLATFORM_SITE_ORIGIN:?set PLATFORM_SITE_ORIGIN}
+      - PLATFORM_API_ORIGIN=${PLATFORM_API_ORIGIN:?set PLATFORM_API_ORIGIN}
+      - ROOT_EMAIL=${ROOT_EMAIL:?set ROOT_EMAIL}
+      - ROOT_BOOTSTRAP_TOKEN_FILE=/run/secrets/root-bootstrap-token
+      - SESSION_COOKIE_SECURE=true
 #      - SQL_DSN=root:123456@tcp(mysql:3306)/new-api  # Point to the mysql service, uncomment if using MySQL
 #      - LOG_SQL_DSN=postgresql://root:123456@postgres:5432/new-api-log # OPTIONAL: If you want a separate database for logging, uncomment and set this
 #      - LOG_SQL_DSN=clickhouse://default:123456@clickhouse:9000/new_api_logs # OPTIONAL: Use ClickHouse for logs only; also uncomment clickhouse in depends_on and the clickhouse service below
@@ -81,7 +90,7 @@ services:
       - juzzy-api-network
 
   postgres:
-    image: postgres:15
+    image: postgres:16
     container_name: Juzzy-API-postgres
     restart: always
     environment:
@@ -89,14 +98,14 @@ services:
       POSTGRES_PASSWORD: 123456  # ⚠️ IMPORTANT: Change this password in production!
       POSTGRES_DB: new-api
     volumes:
-      - pg_data:/var/lib/postgresql/data
+      - pg_data_16:/var/lib/postgresql/data
     networks:
       - juzzy-api-network
     ports:
       - "54321:5432"  # Allow access to PostgreSQL from outside Docker
 
 #  mysql:
-#    image: mysql:8.2
+#    image: mysql:8.4
 #    container_name: mysql
 #    restart: always
 #    environment:
@@ -127,7 +136,7 @@ services:
 #      - "9000:9000"  # Native interface used by the LOG_SQL_DSN example above
 
 volumes:
-  pg_data:
+  pg_data_16:
 #  mysql_data:
 #  clickhouse_data:
 

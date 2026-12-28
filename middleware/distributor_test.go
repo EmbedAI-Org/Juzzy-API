@@ -380,10 +380,9 @@ func TestDistributeModelAvailability(t *testing.T) {
 						if tc.lookupFailure {
 							failNext := true
 							queries := db.Callback().Query()
-							abilityTable := db.NamingStrategy.TableName("Ability")
 							const callback = "test:fail_first_route_lookup"
 							require.NoError(t, queries.Before("gorm:query").Register(callback, func(tx *gorm.DB) {
-								if failNext && tx.Statement.Table == abilityTable {
+								if failNext && strings.HasSuffix(tx.Statement.Table, "abilities") {
 									failNext = false
 									tx.AddError(errors.New("channel lookup failed"))
 								}

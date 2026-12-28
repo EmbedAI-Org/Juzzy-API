@@ -65,8 +65,10 @@ func useProviderPluginDatabase(t *testing.T) *gorm.DB {
 		sqlDB.SetMaxOpenConns(1)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	tables := []any{&model.Channel{}, &model.Ability{}, &model.AuthFlow{}, &model.User{}}
+	tables := []any{&model.Tenant{}, &model.Channel{}, &model.Ability{}, &model.AuthFlow{}, &model.User{}}
 	require.NoError(t, database.AutoMigrate(tables...))
+	platform := model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}
+	require.NoError(t, database.Create(&platform).Error)
 	t.Cleanup(func() { require.NoError(t, database.Migrator().DropTable(tables...)) })
 	var version string
 	if dialect == common.DatabaseTypeSQLite {

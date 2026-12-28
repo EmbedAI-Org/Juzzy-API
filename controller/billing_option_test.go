@@ -75,7 +75,7 @@ export function parseTaskResult() { return {}; }
 
 			UpdateOption(context)
 
-			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.EqualValues(t, http.StatusOK, recorder.Code)
 			assert.Contains(t, recorder.Body.String(), `"success":false`)
 			assert.Contains(t, recorder.Body.String(), modelName)
 			assert.Contains(t, recorder.Body.String(), testCase.errorText)
@@ -104,7 +104,7 @@ func TestUpdateOptionRejectsUsageExpressionWithoutTaskPlugin(t *testing.T) {
 
 	UpdateOption(context)
 
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	assert.Contains(t, recorder.Body.String(), `"success":false`)
 	assert.Contains(t, recorder.Body.String(), modelName)
 	assert.Contains(t, recorder.Body.String(), "mode")
@@ -170,11 +170,11 @@ export function parseTaskResult() { return {}; }
 	}
 
 	accepted := putExpr("alias-model", `u("seconds")`)
-	assert.Equal(t, http.StatusOK, accepted.Code)
+	assert.EqualValues(t, http.StatusOK, accepted.Code)
 	assert.Contains(t, accepted.Body.String(), `"success":true`)
 
 	rejectedKey := putExpr("alias-model", `u("image_count")`)
-	assert.Equal(t, http.StatusOK, rejectedKey.Code)
+	assert.EqualValues(t, http.StatusOK, rejectedKey.Code)
 	assert.Contains(t, rejectedKey.Body.String(), `"success":false`)
 	assert.Contains(t, rejectedKey.Body.String(), `usage key \"image_count\" is not declared`)
 
@@ -183,7 +183,7 @@ export function parseTaskResult() { return {}; }
 	assert.Contains(t, rejectedDeclared.Body.String(), `usage key \"image_count\" is not declared`)
 
 	unresolvable := putExpr("unknown-alias-model", `u("seconds")`)
-	assert.Equal(t, http.StatusOK, unresolvable.Code)
+	assert.EqualValues(t, http.StatusOK, unresolvable.Code)
 	assert.Contains(t, unresolvable.Body.String(), `"success":false`)
 	assert.Contains(t, unresolvable.Body.String(), "no task plugin usage schema")
 }
@@ -192,11 +192,11 @@ export function parseTaskResult() { return {}; }
 // through the same public entry points used by the relay.
 func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 	previousConfig := config.GlobalConfig.ExportAllConfigs()
-	previousUnit, previousBatch := common.QuotaPerUnit, common.BatchUpdateEnabled
-	common.QuotaPerUnit, common.BatchUpdateEnabled = 500000, false
+	previousBatch := common.BatchUpdateEnabled
+	common.BatchUpdateEnabled = false
 	t.Cleanup(func() {
 		require.NoError(t, config.GlobalConfig.LoadFromDB(previousConfig))
-		common.QuotaPerUnit, common.BatchUpdateEnabled = previousUnit, previousBatch
+		common.BatchUpdateEnabled = previousBatch
 	})
 	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.kind, func(t *testing.T) {
@@ -214,7 +214,7 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 				require.True(t, response.Success)
 				var saved model.Option
 				require.NoError(t, db.Where(&model.Option{Key: key}).First(&saved).Error)
-				assert.Equal(t, value, saved.Value)
+				assert.EqualValues(t, value, saved.Value)
 			}
 			var savedOptions []model.Option
 			require.NoError(t, db.Find(&savedOptions).Error)
@@ -226,8 +226,8 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 				operation_setting.GetQuotaSetting().TrustQuotaUSD = 10
 				operation_setting.GetQuotaSetting().PreConsumeMultiplier = 1
 				require.NoError(t, config.GlobalConfig.LoadFromDB(stored))
-				assert.Equal(t, 10.5, operation_setting.GetQuotaSetting().TrustQuotaUSD)
-				assert.Equal(t, 1.5, operation_setting.GetQuotaSetting().PreConsumeMultiplier)
+				assert.EqualValues(t, 10.5, operation_setting.GetQuotaSetting().TrustQuotaUSD)
+				assert.EqualValues(t, 1.5, operation_setting.GetQuotaSetting().PreConsumeMultiplier)
 			}
 			for _, tc := range []struct{ key, value string }{
 				{"trust_quota_usd", "-1"}, {"trust_quota_usd", "NaN"}, {"trust_quota_usd", "+Inf"},
@@ -241,7 +241,7 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 				assert.False(t, response.Success, "%s=%q", key, tc.value)
 				var saved model.Option
 				require.NoError(t, db.Where(&model.Option{Key: key}).First(&saved).Error)
-				assert.Equal(t, stored[key], saved.Value, "invalid saves must preserve the previous value")
+				assert.EqualValues(t, stored[key], saved.Value, "invalid saves must preserve the previous value")
 			}
 			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
 				"billing_setting.billing_mode":    `{"policy-model":"tiered_expr"}`,
@@ -251,9 +251,9 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 			cases := []struct {
 				name                  string
 				threshold, multiplier float64
-				wallet, token         int
+				wallet, token         int64
 				force, unlimited      bool
-				wantHeld              int
+				wantHeld              int64
 			}{
 				{"above threshold", 10, 1, 5500000, 5500000, false, false, 0},
 				{"custom threshold", 20, 1, 5500000, 5500000, false, false, 1500},
@@ -282,22 +282,22 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 					price, err := helper.ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{MaxTokens: 10000})
 					require.NoError(t, err)
 					require.Nil(t, service.PreConsumeBilling(ctx, price.QuotaToPreConsume, info))
-					assert.Equal(t, tc.wantHeld, info.FinalPreConsumedQuota)
+					assert.EqualValues(t, tc.wantHeld, info.FinalPreConsumedQuota)
 					require.NoError(t, db.First(&user, user.Id).Error)
-					assert.Equal(t, tc.wallet-tc.wantHeld, user.Quota)
+					assert.EqualValues(t, tc.wallet-tc.wantHeld, user.Quota)
 					if !tc.unlimited {
 						require.NoError(t, db.First(&token, token.Id).Error)
-						assert.Equal(t, tc.token-tc.wantHeld, token.RemainQuota)
+						assert.EqualValues(t, tc.token-tc.wantHeld, token.RemainQuota)
 					}
 					_, actual, _ := service.TryTieredSettle(info, billingexpr.TokenParams{P: 1000, C: 100, Len: 1000})
-					assert.Equal(t, 2250, actual)
+					assert.EqualValues(t, 2250, actual)
 					require.NoError(t, info.Billing.Settle(actual))
 					require.NoError(t, info.Billing.Settle(actual))
 					require.NoError(t, db.First(&user, user.Id).Error)
-					assert.Equal(t, tc.wallet-actual, user.Quota)
+					assert.EqualValues(t, tc.wallet-actual, user.Quota)
 					if !tc.unlimited {
 						require.NoError(t, db.First(&token, token.Id).Error)
-						assert.Equal(t, tc.token-actual, token.RemainQuota)
+						assert.EqualValues(t, tc.token-actual, token.RemainQuota)
 					}
 				})
 			}

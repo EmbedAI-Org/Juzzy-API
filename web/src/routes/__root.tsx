@@ -140,7 +140,7 @@ export const Route = createRootRouteWithContext<{
 
       if (status?.success && status.data) {
         if (!status.data.status) {
-          throw redirect({ to: '/setup' })
+          throw redirect({ to: '/setup/root/activate' })
         }
         setupStatusChecked = true
       }

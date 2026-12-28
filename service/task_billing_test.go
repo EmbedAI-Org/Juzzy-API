@@ -51,6 +51,7 @@ func TestMain(m *testing.M) {
 
 	if err := db.AutoMigrate(
 		&model.Task{},
+		&model.Tenant{},
 		&model.User{},
 		&model.Token{},
 		&model.Log{},
@@ -62,6 +63,11 @@ func TestMain(m *testing.M) {
 		&model.SystemTaskLock{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
+	}
+
+	platform := model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}
+	if err := db.Create(&platform).Error; err != nil {
+		panic("failed to create test platform tenant: " + err.Error())
 	}
 
 	os.Exit(m.Run())
@@ -87,13 +93,13 @@ func truncate(t *testing.T) {
 	})
 }
 
-func seedUser(t *testing.T, id int, quota int) {
+func seedUser(t *testing.T, id int, quota int64) {
 	t.Helper()
 	user := &model.User{Id: id, Username: "test_user", Quota: quota, Status: common.UserStatusEnabled}
 	require.NoError(t, model.DB.Create(user).Error)
 }
 
-func seedToken(t *testing.T, id int, userId int, key string, remainQuota int) {
+func seedToken(t *testing.T, id int, userId int, key string, remainQuota int64) {
 	t.Helper()
 	token := &model.Token{
 		Id:          id,
@@ -127,7 +133,7 @@ func seedChannel(t *testing.T, id int) {
 	require.NoError(t, model.DB.Create(ch).Error)
 }
 
-func seedChargedAccounting(t *testing.T, userID, channelID, tokenID, quota, requestCount int) {
+func seedChargedAccounting(t *testing.T, userID, channelID, tokenID int, quota int64, requestCount int) {
 	t.Helper()
 	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
 		"used_quota":    quota,
@@ -141,7 +147,7 @@ func seedChargedAccounting(t *testing.T, userID, channelID, tokenID, quota, requ
 	}
 }
 
-func makeTask(userId, channelId, quota, tokenId int, billingSource string, subscriptionId int) *model.Task {
+func makeTask(userId, channelId int, quota int64, tokenId int, billingSource string, subscriptionId int) *model.Task {
 	return &model.Task{
 		TaskID:    "task_" + time.Now().Format("150405.000"),
 		UserId:    userId,
@@ -180,15 +186,15 @@ func TestPriceDataOtherRatiosFilterAndSnapshot(t *testing.T) {
 
 	ratios := priceData.OtherRatios()
 	require.Len(t, ratios, 2)
-	assert.Equal(t, 1.0, ratios["one"])
-	assert.Equal(t, 2.5, ratios["positive"])
+	assert.EqualValues(t, 1.0, ratios["one"])
+	assert.EqualValues(t, 2.5, ratios["positive"])
 	assert.True(t, priceData.HasOtherRatio("one"))
 	assert.False(t, priceData.HasOtherRatio("zero"))
 
 	ratios["positive"] = 99
 	ratios["new"] = 3
 	nextSnapshot := priceData.OtherRatios()
-	assert.Equal(t, 2.5, nextSnapshot["positive"])
+	assert.EqualValues(t, 2.5, nextSnapshot["positive"])
 	assert.NotContains(t, nextSnapshot, "new")
 }
 
@@ -206,9 +212,9 @@ func TestPriceDataReplaceAndApplyOtherRatios(t *testing.T) {
 	})
 
 	require.True(t, replaced)
-	assert.Equal(t, 3.0, priceData.OtherRatioMultiplier())
-	assert.Equal(t, 30.0, priceData.ApplyOtherRatiosToFloat(10))
-	assert.Equal(t, 10.0, priceData.RemoveOtherRatiosFromFloat(30))
+	assert.EqualValues(t, 3.0, priceData.OtherRatioMultiplier())
+	assert.EqualValues(t, 30.0, priceData.ApplyOtherRatiosToFloat(10))
+	assert.EqualValues(t, 10.0, priceData.RemoveOtherRatiosFromFloat(30))
 	assert.True(t, decimal.NewFromInt(30).Equal(priceData.ApplyOtherRatiosToDecimal(decimal.NewFromInt(10))))
 
 	replaced = priceData.ReplaceOtherRatios(map[string]float64{
@@ -218,7 +224,7 @@ func TestPriceDataReplaceAndApplyOtherRatios(t *testing.T) {
 
 	require.False(t, replaced)
 	assert.Nil(t, priceData.OtherRatios())
-	assert.Equal(t, 1.0, priceData.OtherRatioMultiplier())
+	assert.EqualValues(t, 1.0, priceData.OtherRatioMultiplier())
 }
 
 func TestTaskBillingOtherFiltersHistoricalOtherRatios(t *testing.T) {
@@ -234,8 +240,8 @@ func TestTaskBillingOtherFiltersHistoricalOtherRatios(t *testing.T) {
 
 	other := taskBillingOther(task).Snapshot()
 
-	assert.Equal(t, 2.0, other["seconds"])
-	assert.Equal(t, 1.0, other["identity"])
+	assert.EqualValues(t, 2.0, other["seconds"])
+	assert.EqualValues(t, 1.0, other["identity"])
 	assert.NotContains(t, other, "zero")
 	assert.NotContains(t, other, "negative")
 	assert.NotContains(t, other, "nan")
@@ -260,12 +266,12 @@ func TestTaskBillingOtherIncludesTieredSnapshotAndKeepsUsageFactsNested(t *testi
 
 	other := taskBillingOther(task).Snapshot()
 
-	assert.Equal(t, "tiered_expr", other["billing_mode"])
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte(expression)), other["expr_b64"])
-	assert.Equal(t, "720P", other["matched_tier"])
+	assert.EqualValues(t, "tiered_expr", other["billing_mode"])
+	assert.EqualValues(t, base64.StdEncoding.EncodeToString([]byte(expression)), other["expr_b64"])
+	assert.EqualValues(t, "720P", other["matched_tier"])
 	facts, ok := other["usage_facts"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, map[string]any{
+	assert.EqualValues(t, map[string]any{
 		"resolution": "720P",
 		"seconds":    5,
 	}, facts)
@@ -284,9 +290,9 @@ func TestTaskBillingOtherOmitsEmptyUsageFacts(t *testing.T) {
 
 	other := taskBillingOther(task).Snapshot()
 
-	assert.Equal(t, "tiered_expr", other["billing_mode"])
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte(expression)), other["expr_b64"])
-	assert.Equal(t, "base", other["matched_tier"])
+	assert.EqualValues(t, "tiered_expr", other["billing_mode"])
+	assert.EqualValues(t, base64.StdEncoding.EncodeToString([]byte(expression)), other["expr_b64"])
+	assert.EqualValues(t, "base", other["matched_tier"])
 	assert.NotContains(t, other, "usage_facts")
 }
 
@@ -336,13 +342,13 @@ func TestLogTaskConsumptionIncludesTieredSnapshotUsageFacts(t *testing.T) {
 
 	var other map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-	assert.Equal(t, "tiered_expr", other["billing_mode"])
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte(expression)), other["expr_b64"])
-	assert.Equal(t, "720P", other["matched_tier"])
+	assert.EqualValues(t, "tiered_expr", other["billing_mode"])
+	assert.EqualValues(t, base64.StdEncoding.EncodeToString([]byte(expression)), other["expr_b64"])
+	assert.EqualValues(t, "720P", other["matched_tier"])
 	facts, ok := other["usage_facts"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "720P", facts["resolution"])
-	assert.Equal(t, float64(5), facts["seconds"])
+	assert.EqualValues(t, "720P", facts["resolution"])
+	assert.EqualValues(t, float64(5), facts["seconds"])
 	assert.NotContains(t, other, "resolution")
 	assert.NotContains(t, other, "seconds")
 	assert.Contains(t, log.Content, "Billing parameters: ")
@@ -377,16 +383,16 @@ func TestLogTaskConsumptionWithoutSnapshotKeepsRatioMode(t *testing.T) {
 
 	var other map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-	assert.Equal(t, true, other["is_task"])
-	assert.Equal(t, "/v1/videos", other["request_path"])
+	assert.EqualValues(t, true, other["is_task"])
+	assert.EqualValues(t, "/v1/videos", other["request_path"])
 	assert.NotContains(t, other, "billing_mode")
 	assert.NotContains(t, other, "expr_b64")
 	assert.NotContains(t, other, "matched_tier")
 	assert.NotContains(t, other, "usage_facts")
-	assert.Equal(t, "Action GENERATE, Billing parameters: size: 2.00", log.Content)
+	assert.EqualValues(t, "Action GENERATE, Billing parameters: size: 2.00", log.Content)
 	// The web console renders content_parts in the viewer's language; content
 	// keeps the English text.
-	assert.Equal(t, []any{
+	assert.EqualValues(t, []any{
 		map[string]any{"key": "Action {{action}}", "params": map[string]any{"action": "GENERATE"}},
 		map[string]any{"key": "Billing parameters: {{params}}", "params": map[string]any{"params": "size: 2.00"}},
 	}, other["content_parts"])
@@ -433,16 +439,16 @@ func TestLogTaskConsumptionMarksInlineResultsAndDiscardedArtifacts(t *testing.T)
 			require.NotNil(t, log)
 			var other map[string]any
 			require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-			assert.Equal(t, true, other["is_task"])
+			assert.EqualValues(t, true, other["is_task"])
 			if tc.wantSync {
-				assert.Equal(t, true, other["task_sync"])
+				assert.EqualValues(t, true, other["task_sync"])
 			} else {
 				assert.NotContains(t, other, "task_sync")
 			}
 			if tc.wantKept {
 				assert.NotContains(t, other, "result_discarded")
 			} else {
-				assert.Equal(t, true, other["result_discarded"])
+				assert.EqualValues(t, true, other["result_discarded"])
 			}
 		})
 	}
@@ -469,25 +475,25 @@ func TestTaskBillingOtherSeparatesPluginAndRootDiagnostics(t *testing.T) {
 
 	other := taskBillingOther(task).Snapshot()
 
-	assert.Equal(t, "task_public", other["task_id"])
+	assert.EqualValues(t, "task_public", other["task_id"])
 	adminInfo, ok := other["admin_info"].(map[string]any)
 	require.True(t, ok)
 	pluginInfo, ok := adminInfo["task_plugin"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "document-parser", pluginInfo["key"])
-	assert.Equal(t, "1.2.3", pluginInfo["version"])
-	assert.Equal(t, map[string]any{
+	assert.EqualValues(t, "document-parser", pluginInfo["key"])
+	assert.EqualValues(t, "1.2.3", pluginInfo["version"])
+	assert.EqualValues(t, map[string]any{
 		"name": "Community Author",
 		"url":  "https://plugins.example/author",
 	}, pluginInfo["author"])
 
 	rootInfo, ok := other["root_info"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "upstream-private", rootInfo["upstream_task_id"])
-	assert.Equal(t, "node-a", rootInfo["node_name"])
+	assert.EqualValues(t, "upstream-private", rootInfo["upstream_task_id"])
+	assert.EqualValues(t, "node-a", rootInfo["node_name"])
 	runtimeInfo, ok := rootInfo["task_plugin"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, uint64(42), runtimeInfo["generation"])
+	assert.EqualValues(t, uint64(42), runtimeInfo["generation"])
 	assert.NotContains(t, runtimeInfo, "author")
 }
 
@@ -505,8 +511,8 @@ func TestTaskBillingContextPriceDataFiltersMultiplier(t *testing.T) {
 	})
 
 	require.NotNil(t, priceData)
-	assert.Equal(t, 6.0, priceData.OtherRatioMultiplier())
-	assert.Equal(t, map[string]float64{
+	assert.EqualValues(t, 6.0, priceData.OtherRatioMultiplier())
+	assert.EqualValues(t, map[string]float64{
 		"seconds":  2,
 		"size":     3,
 		"identity": 1,
@@ -517,14 +523,14 @@ func TestTaskBillingContextPriceDataFiltersMultiplier(t *testing.T) {
 // Read-back helpers
 // ---------------------------------------------------------------------------
 
-func getUserQuota(t *testing.T, id int) int {
+func getUserQuota(t *testing.T, id int) int64 {
 	t.Helper()
 	var user model.User
 	require.NoError(t, model.DB.Select("quota").Where("id = ?", id).First(&user).Error)
 	return user.Quota
 }
 
-func getUserUsageAccounting(t *testing.T, id int) (int, int) {
+func getUserUsageAccounting(t *testing.T, id int) (int64, int) {
 	t.Helper()
 	var user model.User
 	require.NoError(t, model.DB.Select("used_quota", "request_count").Where("id = ?", id).First(&user).Error)
@@ -538,14 +544,14 @@ func getChannelUsedQuota(t *testing.T, id int) int64 {
 	return channel.UsedQuota
 }
 
-func getTokenRemainQuota(t *testing.T, id int) int {
+func getTokenRemainQuota(t *testing.T, id int) int64 {
 	t.Helper()
 	var token model.Token
 	require.NoError(t, model.DB.Select("remain_quota").Where("id = ?", id).First(&token).Error)
 	return token.RemainQuota
 }
 
-func getTokenUsedQuota(t *testing.T, id int) int {
+func getTokenUsedQuota(t *testing.T, id int) int64 {
 	t.Helper()
 	var token model.Token
 	require.NoError(t, model.DB.Select("used_quota").Where("id = ?", id).First(&token).Error)
@@ -559,7 +565,7 @@ func getSubscriptionUsed(t *testing.T, id int) int64 {
 	return sub.AmountUsed
 }
 
-func getTaskQuota(t *testing.T, id int64) int {
+func getTaskQuota(t *testing.T, id int64) int64 {
 	t.Helper()
 	var task model.Task
 	require.NoError(t, model.DB.Select("quota").Where("id = ?", id).First(&task).Error)
@@ -633,8 +639,8 @@ func TestSettleMidjourneyTaskBillingRequiresPersistedTask(t *testing.T) {
 
 	require.Error(t, err)
 	assert.False(t, billed)
-	assert.Equal(t, initialUserQuota, getUserQuota(t, userID))
-	assert.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, initialUserQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
 }
 
 func TestMidjourneyRefundRestoresEveryAccountingElementOnBillingChannel(t *testing.T) {
@@ -669,46 +675,46 @@ func TestMidjourneyRefundRestoresEveryAccountingElementOnBillingChannel(t *testi
 	prepared, err := PrepareMidjourneyTaskBilling(relayInfo, task, chargedQuota, true)
 	require.NoError(t, err)
 	require.True(t, prepared)
-	assert.Equal(t, chargedQuota, task.Quota)
+	assert.EqualValues(t, chargedQuota, task.Quota)
 	assert.Zero(t, task.TokenId)
-	assert.Equal(t, billingChannelID, task.BillingChannelId)
+	assert.EqualValues(t, billingChannelID, task.BillingChannelId)
 	require.NoError(t, task.Insert())
 
 	billed, err := SettleMidjourneyTaskBilling(relayInfo, task, prepared)
 	require.NoError(t, err)
 	require.True(t, billed)
-	assert.Equal(t, initialUserQuota-chargedQuota, getUserQuota(t, userID))
-	assert.Equal(t, initialTokenQuota-chargedQuota, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, initialUserQuota-chargedQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, initialTokenQuota-chargedQuota, getTokenRemainQuota(t, tokenID))
 	persisted := getMidjourneyTask(t, task.Id)
-	assert.Equal(t, chargedQuota, persisted.Quota)
-	assert.Equal(t, tokenID, persisted.TokenId)
-	assert.Equal(t, billingChannelID, persisted.BillingChannelId)
+	assert.EqualValues(t, chargedQuota, persisted.Quota)
+	assert.EqualValues(t, tokenID, persisted.TokenId)
+	assert.EqualValues(t, billingChannelID, persisted.BillingChannelId)
 
 	seedChargedAccounting(t, userID, billingChannelID, tokenID, chargedQuota, 1)
 
 	assert.True(t, RefundMidjourneyQuota(ctx, task, "Composition failed"))
-	assert.Equal(t, initialUserQuota, getUserQuota(t, userID))
-	assert.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, initialUserQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
 	assert.Zero(t, getTokenUsedQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
 	assert.Zero(t, usedQuota)
-	assert.Equal(t, 1, requestCount)
+	assert.EqualValues(t, 1, requestCount)
 	assert.Zero(t, getChannelUsedQuota(t, billingChannelID))
 	assert.Zero(t, getChannelUsedQuota(t, executionChannelID))
 
 	persisted = getMidjourneyTask(t, task.Id)
 	assert.Zero(t, persisted.Quota)
-	assert.Equal(t, tokenID, persisted.TokenId)
-	assert.Equal(t, billingChannelID, persisted.BillingChannelId)
+	assert.EqualValues(t, tokenID, persisted.TokenId)
+	assert.EqualValues(t, billingChannelID, persisted.BillingChannelId)
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, chargedQuota, log.Quota)
-	assert.Equal(t, tokenID, log.TokenId)
-	assert.Equal(t, billingChannelID, log.ChannelId)
+	assert.EqualValues(t, model.LogTypeRefund, log.Type)
+	assert.EqualValues(t, chargedQuota, log.Quota)
+	assert.EqualValues(t, tokenID, log.TokenId)
+	assert.EqualValues(t, billingChannelID, log.ChannelId)
 
 	assert.True(t, RefundMidjourneyQuota(ctx, task, "duplicate poll"))
-	assert.Equal(t, int64(1), countLogs(t))
+	assert.EqualValues(t, int64(1), countLogs(t))
 }
 
 func TestSettleMidjourneyTaskBillingFundingFailureClearsMarkers(t *testing.T) {
@@ -751,8 +757,8 @@ func TestSettleMidjourneyTaskBillingFundingFailureClearsMarkers(t *testing.T) {
 
 	require.Error(t, err)
 	assert.False(t, billed)
-	assert.Equal(t, initialUserQuota, getUserQuota(t, userID))
-	assert.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, initialUserQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
 	persisted := getMidjourneyTask(t, task.Id)
 	assert.Zero(t, persisted.Quota)
 	assert.Zero(t, persisted.TokenId)
@@ -805,21 +811,21 @@ func TestSettleMidjourneyTaskBillingTokenFailureKeepsFundingRefundable(t *testin
 
 	require.Error(t, err)
 	require.True(t, billed)
-	assert.Equal(t, initialUserQuota-chargedQuota, getUserQuota(t, userID))
-	assert.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, initialUserQuota-chargedQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
 	assert.Zero(t, getTokenUsedQuota(t, tokenID))
 	persisted := getMidjourneyTask(t, task.Id)
-	assert.Equal(t, chargedQuota, persisted.Quota)
+	assert.EqualValues(t, chargedQuota, persisted.Quota)
 	assert.Zero(t, persisted.TokenId)
-	assert.Equal(t, channelID, persisted.BillingChannelId)
+	assert.EqualValues(t, channelID, persisted.BillingChannelId)
 
 	seedChargedAccounting(t, userID, channelID, 0, chargedQuota, 1)
 	assert.True(t, RefundMidjourneyQuota(ctx, task, "token settlement failed"))
-	assert.Equal(t, initialUserQuota, getUserQuota(t, userID))
-	assert.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, initialUserQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
 	assert.Zero(t, usedQuota)
-	assert.Equal(t, 1, requestCount)
+	assert.EqualValues(t, 1, requestCount)
 	assert.Zero(t, getChannelUsedQuota(t, channelID))
 	log := getLastLog(t)
 	require.NotNil(t, log)
@@ -862,16 +868,16 @@ func TestRefundMidjourneyQuotaUsesLegacyChannelFallbackWithoutTokenAdjustment(t 
 
 	assert.True(t, RefundMidjourneyQuota(ctx, task, "legacy failure"))
 
-	assert.Equal(t, walletAfterCharge+chargedQuota, getUserQuota(t, userID))
-	assert.Equal(t, tokenQuota, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, walletAfterCharge+chargedQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, tokenQuota, getTokenRemainQuota(t, tokenID))
 	assert.Zero(t, getTokenUsedQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
 	assert.Zero(t, usedQuota)
-	assert.Equal(t, 1, requestCount)
+	assert.EqualValues(t, 1, requestCount)
 	assert.Zero(t, getChannelUsedQuota(t, channelID))
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, channelID, log.ChannelId)
+	assert.EqualValues(t, channelID, log.ChannelId)
 	assert.Zero(t, log.TokenId)
 }
 
@@ -898,22 +904,22 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 	assert.True(t, RefundTaskQuota(ctx, task, "task failed: upstream error"))
 
 	// User quota should increase by preConsumed
-	assert.Equal(t, initQuota+preConsumed, getUserQuota(t, userID))
+	assert.EqualValues(t, initQuota+preConsumed, getUserQuota(t, userID))
 
 	// Token remain_quota should increase, used_quota should decrease
-	assert.Equal(t, tokenRemain+preConsumed, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, tokenRemain+preConsumed, getTokenRemainQuota(t, tokenID))
 	assert.Zero(t, getTokenUsedQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
 	assert.Zero(t, usedQuota)
-	assert.Equal(t, 1, requestCount)
+	assert.EqualValues(t, 1, requestCount)
 	assert.Zero(t, getChannelUsedQuota(t, channelID))
 
 	// A refund log should be created
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, preConsumed, log.Quota)
-	assert.Equal(t, "test-model", log.ModelName)
+	assert.EqualValues(t, model.LogTypeRefund, log.Type)
+	assert.EqualValues(t, preConsumed, log.Quota)
+	assert.EqualValues(t, "test-model", log.ModelName)
 	assert.Zero(t, task.Quota)
 	assert.Zero(t, getTaskQuota(t, task.ID))
 }
@@ -939,19 +945,19 @@ func TestRefundTaskQuota_Subscription(t *testing.T) {
 	assert.True(t, RefundTaskQuota(ctx, task, "subscription task failed"))
 
 	// Subscription used should decrease by preConsumed
-	assert.Equal(t, subUsed-int64(preConsumed), getSubscriptionUsed(t, subID))
+	assert.EqualValues(t, subUsed-int64(preConsumed), getSubscriptionUsed(t, subID))
 
 	// Token should also be refunded
-	assert.Equal(t, tokenRemain+preConsumed, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, tokenRemain+preConsumed, getTokenRemainQuota(t, tokenID))
 	assert.Zero(t, getTokenUsedQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
 	assert.Zero(t, usedQuota)
-	assert.Equal(t, 1, requestCount)
+	assert.EqualValues(t, 1, requestCount)
 	assert.Zero(t, getChannelUsedQuota(t, channelID))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.EqualValues(t, model.LogTypeRefund, log.Type)
 	assert.Zero(t, getTaskQuota(t, task.ID))
 }
 
@@ -967,10 +973,10 @@ func TestRefundTaskQuota_ZeroQuota(t *testing.T) {
 	assert.True(t, RefundTaskQuota(ctx, task, "zero quota task"))
 
 	// No change to user quota
-	assert.Equal(t, 5000, getUserQuota(t, userID))
+	assert.EqualValues(t, 5000, getUserQuota(t, userID))
 
 	// No log created
-	assert.Equal(t, int64(0), countLogs(t))
+	assert.EqualValues(t, int64(0), countLogs(t))
 }
 
 func TestRefundTaskQuota_NoToken(t *testing.T) {
@@ -990,16 +996,16 @@ func TestRefundTaskQuota_NoToken(t *testing.T) {
 	assert.True(t, RefundTaskQuota(ctx, task, "no token task failed"))
 
 	// User quota refunded
-	assert.Equal(t, initQuota+preConsumed, getUserQuota(t, userID))
+	assert.EqualValues(t, initQuota+preConsumed, getUserQuota(t, userID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
 	assert.Zero(t, usedQuota)
-	assert.Equal(t, 1, requestCount)
+	assert.EqualValues(t, 1, requestCount)
 	assert.Zero(t, getChannelUsedQuota(t, channelID))
 
 	// Log created
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.EqualValues(t, model.LogTypeRefund, log.Type)
 	assert.Zero(t, getTaskQuota(t, task.ID))
 }
 
@@ -1016,14 +1022,14 @@ func TestRefundTaskQuota_FundingFailureKeepsAccountingAndPendingMarker(t *testin
 	require.NoError(t, model.DB.Create(task).Error)
 
 	assert.False(t, RefundTaskQuota(ctx, task, "subscription missing"))
-	assert.Equal(t, 5000, getUserQuota(t, userID))
-	assert.Equal(t, preConsumed, task.Quota)
-	assert.Equal(t, preConsumed, getTaskQuota(t, task.ID))
+	assert.EqualValues(t, 5000, getUserQuota(t, userID))
+	assert.EqualValues(t, preConsumed, task.Quota)
+	assert.EqualValues(t, preConsumed, getTaskQuota(t, task.ID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
-	assert.Equal(t, preConsumed, usedQuota)
-	assert.Equal(t, 1, requestCount)
-	assert.Equal(t, int64(preConsumed), getChannelUsedQuota(t, channelID))
-	assert.Equal(t, int64(0), countLogs(t))
+	assert.EqualValues(t, preConsumed, usedQuota)
+	assert.EqualValues(t, 1, requestCount)
+	assert.EqualValues(t, int64(preConsumed), getChannelUsedQuota(t, channelID))
+	assert.EqualValues(t, int64(0), countLogs(t))
 }
 
 // ===========================================================================
@@ -1049,24 +1055,24 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("adaptor adjustment"))
 
 	// User quota should decrease by the delta (1000 additional charge)
-	assert.Equal(t, initQuota-(actualQuota-preConsumed), getUserQuota(t, userID))
+	assert.EqualValues(t, initQuota-(actualQuota-preConsumed), getUserQuota(t, userID))
 
 	// Token should also be charged the delta
-	assert.Equal(t, tokenRemain-(actualQuota-preConsumed), getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, actualQuota, getTokenUsedQuota(t, tokenID))
+	assert.EqualValues(t, tokenRemain-(actualQuota-preConsumed), getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, actualQuota, getTokenUsedQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
-	assert.Equal(t, actualQuota, usedQuota)
-	assert.Equal(t, 1, requestCount)
-	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
+	assert.EqualValues(t, actualQuota, usedQuota)
+	assert.EqualValues(t, 1, requestCount)
+	assert.EqualValues(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
 
 	// task.Quota should be updated to actualQuota
-	assert.Equal(t, actualQuota, task.Quota)
+	assert.EqualValues(t, actualQuota, task.Quota)
 
 	// Log type should be Consume (additional charge)
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeConsume, log.Type)
-	assert.Equal(t, actualQuota-preConsumed, log.Quota)
+	assert.EqualValues(t, model.LogTypeConsume, log.Type)
+	assert.EqualValues(t, actualQuota-preConsumed, log.Quota)
 }
 
 func TestRecalculate_NegativeDelta(t *testing.T) {
@@ -1088,24 +1094,24 @@ func TestRecalculate_NegativeDelta(t *testing.T) {
 	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("adaptor adjustment"))
 
 	// User quota should increase by abs(delta) = 2000 (refund overpayment)
-	assert.Equal(t, initQuota+(preConsumed-actualQuota), getUserQuota(t, userID))
+	assert.EqualValues(t, initQuota+(preConsumed-actualQuota), getUserQuota(t, userID))
 
 	// Token should be refunded the difference
-	assert.Equal(t, tokenRemain+(preConsumed-actualQuota), getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, actualQuota, getTokenUsedQuota(t, tokenID))
+	assert.EqualValues(t, tokenRemain+(preConsumed-actualQuota), getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, actualQuota, getTokenUsedQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
-	assert.Equal(t, actualQuota, usedQuota)
-	assert.Equal(t, 1, requestCount)
-	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
+	assert.EqualValues(t, actualQuota, usedQuota)
+	assert.EqualValues(t, 1, requestCount)
+	assert.EqualValues(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
 
 	// task.Quota updated
-	assert.Equal(t, actualQuota, task.Quota)
+	assert.EqualValues(t, actualQuota, task.Quota)
 
 	// Log type should be Refund
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, preConsumed-actualQuota, log.Quota)
+	assert.EqualValues(t, model.LogTypeRefund, log.Type)
+	assert.EqualValues(t, preConsumed-actualQuota, log.Quota)
 }
 
 func TestRecalculate_ZeroDelta(t *testing.T) {
@@ -1122,10 +1128,10 @@ func TestRecalculate_ZeroDelta(t *testing.T) {
 	RecalculateTaskQuota(ctx, task, preConsumed, common.NewMessage("exact match"))
 
 	// No change to user quota
-	assert.Equal(t, initQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, initQuota, getUserQuota(t, userID))
 
 	// No log created (delta is zero)
-	assert.Equal(t, int64(0), countLogs(t))
+	assert.EqualValues(t, int64(0), countLogs(t))
 }
 
 func TestRecalculate_ActualQuotaZero(t *testing.T) {
@@ -1142,12 +1148,12 @@ func TestRecalculate_ActualQuotaZero(t *testing.T) {
 
 	RecalculateTaskQuota(ctx, task, 0, common.NewMessage("zero actual"))
 
-	assert.Equal(t, initQuota+preConsumed, getUserQuota(t, userID))
+	assert.EqualValues(t, initQuota+preConsumed, getUserQuota(t, userID))
 	assert.Zero(t, task.Quota)
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, preConsumed, log.Quota)
+	assert.EqualValues(t, model.LogTypeRefund, log.Type)
+	assert.EqualValues(t, preConsumed, log.Quota)
 }
 
 func TestRecalculate_RejectsNegativeActualQuota(t *testing.T) {
@@ -1161,9 +1167,9 @@ func TestRecalculate_RejectsNegativeActualQuota(t *testing.T) {
 
 	RecalculateTaskQuota(ctx, task, -1, common.NewMessage("invalid negative actual"))
 
-	assert.Equal(t, initQuota, getUserQuota(t, userID))
-	assert.Equal(t, preConsumed, task.Quota)
-	assert.Equal(t, int64(0), countLogs(t))
+	assert.EqualValues(t, initQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, preConsumed, task.Quota)
+	assert.EqualValues(t, int64(0), countLogs(t))
 }
 
 func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
@@ -1187,21 +1193,21 @@ func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("subscription over-charge"))
 
 	// Subscription used should decrease by delta (refund 3000)
-	assert.Equal(t, subUsed-int64(preConsumed-actualQuota), getSubscriptionUsed(t, subID))
+	assert.EqualValues(t, subUsed-int64(preConsumed-actualQuota), getSubscriptionUsed(t, subID))
 
 	// Token refunded
-	assert.Equal(t, tokenRemain+(preConsumed-actualQuota), getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, actualQuota, getTokenUsedQuota(t, tokenID))
+	assert.EqualValues(t, tokenRemain+(preConsumed-actualQuota), getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, actualQuota, getTokenUsedQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
-	assert.Equal(t, actualQuota, usedQuota)
-	assert.Equal(t, 1, requestCount)
-	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
+	assert.EqualValues(t, actualQuota, usedQuota)
+	assert.EqualValues(t, 1, requestCount)
+	assert.EqualValues(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
 
-	assert.Equal(t, actualQuota, task.Quota)
+	assert.EqualValues(t, actualQuota, task.Quota)
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.EqualValues(t, model.LogTypeRefund, log.Type)
 }
 
 // ===========================================================================
@@ -1212,7 +1218,7 @@ func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 // simulatePollBilling reproduces the CAS + billing logic from updateVideoSingleTask.
 // It takes a persisted task (already in DB), applies the new status, and performs
 // the conditional update + billing exactly as the polling loop does.
-func simulatePollBilling(ctx context.Context, task *model.Task, newStatus model.TaskStatus, actualQuota int) {
+func simulatePollBilling(ctx context.Context, task *model.Task, newStatus model.TaskStatus, actualQuota int64) {
 	snap := task.Snapshot()
 
 	shouldRefund := false
@@ -1284,16 +1290,16 @@ func TestCASGuardedRefund_Win(t *testing.T) {
 	assert.Zero(t, reloaded.Quota)
 
 	// Refund should have happened
-	assert.Equal(t, initQuota+preConsumed, getUserQuota(t, userID))
-	assert.Equal(t, tokenRemain+preConsumed, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, initQuota+preConsumed, getUserQuota(t, userID))
+	assert.EqualValues(t, tokenRemain+preConsumed, getTokenRemainQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
 	assert.Zero(t, usedQuota)
-	assert.Equal(t, 1, requestCount)
+	assert.EqualValues(t, 1, requestCount)
 	assert.Zero(t, getChannelUsedQuota(t, channelID))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.EqualValues(t, model.LogTypeRefund, log.Type)
 }
 
 func TestCASGuardedRefund_Lose(t *testing.T) {
@@ -1322,15 +1328,15 @@ func TestCASGuardedRefund_Lose(t *testing.T) {
 	simulatePollBilling(ctx, task, model.TaskStatus(model.TaskStatusFailure), 0)
 
 	// CAS lost: user quota should NOT change (no double refund)
-	assert.Equal(t, initQuota, getUserQuota(t, userID))
-	assert.Equal(t, tokenRemain, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, initQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, tokenRemain, getTokenRemainQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
-	assert.Equal(t, preConsumed, usedQuota)
-	assert.Equal(t, 1, requestCount)
-	assert.Equal(t, int64(preConsumed), getChannelUsedQuota(t, channelID))
+	assert.EqualValues(t, preConsumed, usedQuota)
+	assert.EqualValues(t, 1, requestCount)
+	assert.EqualValues(t, int64(preConsumed), getChannelUsedQuota(t, channelID))
 
 	// No billing log should be created
-	assert.Equal(t, int64(0), countLogs(t))
+	assert.EqualValues(t, int64(0), countLogs(t))
 }
 
 func TestCASGuardedSettle_Win(t *testing.T) {
@@ -1359,15 +1365,15 @@ func TestCASGuardedSettle_Win(t *testing.T) {
 	assert.EqualValues(t, model.TaskStatusSuccess, reloaded.Status)
 
 	// Settlement should refund the over-charge (5000 - 3000 = 2000 back to user)
-	assert.Equal(t, initQuota+(preConsumed-actualQuota), getUserQuota(t, userID))
-	assert.Equal(t, tokenRemain+(preConsumed-actualQuota), getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, initQuota+(preConsumed-actualQuota), getUserQuota(t, userID))
+	assert.EqualValues(t, tokenRemain+(preConsumed-actualQuota), getTokenRemainQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
-	assert.Equal(t, actualQuota, usedQuota)
-	assert.Equal(t, 1, requestCount)
-	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
+	assert.EqualValues(t, actualQuota, usedQuota)
+	assert.EqualValues(t, 1, requestCount)
+	assert.EqualValues(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
 
 	// task.Quota should be updated to actualQuota
-	assert.Equal(t, actualQuota, task.Quota)
+	assert.EqualValues(t, actualQuota, task.Quota)
 }
 
 func TestNonTerminalUpdate_NoBilling(t *testing.T) {
@@ -1389,15 +1395,15 @@ func TestNonTerminalUpdate_NoBilling(t *testing.T) {
 	simulatePollBilling(ctx, task, model.TaskStatus(model.TaskStatusInProgress), 0)
 
 	// User quota should NOT change
-	assert.Equal(t, initQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, initQuota, getUserQuota(t, userID))
 
 	// No billing log
-	assert.Equal(t, int64(0), countLogs(t))
+	assert.EqualValues(t, int64(0), countLogs(t))
 
 	// Task progress should be updated in DB
 	var reloaded model.Task
 	require.NoError(t, model.DB.First(&reloaded, task.ID).Error)
-	assert.Equal(t, "50%", reloaded.Progress)
+	assert.EqualValues(t, "50%", reloaded.Progress)
 }
 
 // ===========================================================================
@@ -1405,7 +1411,7 @@ func TestNonTerminalUpdate_NoBilling(t *testing.T) {
 // ===========================================================================
 
 type mockAdaptor struct {
-	adjustReturn int
+	adjustReturn int64
 }
 
 func (m *mockAdaptor) Init(_ *relaycommon.RelayInfo) {}
@@ -1415,7 +1421,7 @@ func (m *mockAdaptor) FetchTask(string, string, *model.Task, string) (*http.Resp
 func (m *mockAdaptor) ParseTaskResult(*model.Task, *http.Response, []byte) (*relaycommon.TaskInfo, error) {
 	return nil, nil
 }
-func (m *mockAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int {
+func (m *mockAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int64 {
 	return m.adjustReturn
 }
 
@@ -1445,10 +1451,10 @@ func TestSettle_PerCallBilling_SkipsAdaptorAdjust(t *testing.T) {
 
 	// Per-call: no adjustment despite adaptor returning 2000
 	assert.False(t, settled)
-	assert.Equal(t, initQuota, getUserQuota(t, userID))
-	assert.Equal(t, tokenRemain, getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, preConsumed, task.Quota)
-	assert.Equal(t, int64(0), countLogs(t))
+	assert.EqualValues(t, initQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, tokenRemain, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, preConsumed, task.Quota)
+	assert.EqualValues(t, int64(0), countLogs(t))
 }
 
 func TestSettle_PerCallBilling_SkipsTotalTokens(t *testing.T) {
@@ -1473,10 +1479,10 @@ func TestSettle_PerCallBilling_SkipsTotalTokens(t *testing.T) {
 
 	// Per-call: no recalculation by tokens
 	assert.False(t, settled)
-	assert.Equal(t, initQuota, getUserQuota(t, userID))
-	assert.Equal(t, tokenRemain, getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, preConsumed, task.Quota)
-	assert.Equal(t, int64(0), countLogs(t))
+	assert.EqualValues(t, initQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, tokenRemain, getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, preConsumed, task.Quota)
+	assert.EqualValues(t, int64(0), countLogs(t))
 }
 
 func TestSettle_NonPerCallBilling_AppliesAdaptorAdjustment(t *testing.T) {
@@ -1502,13 +1508,13 @@ func TestSettle_NonPerCallBilling_AppliesAdaptorAdjustment(t *testing.T) {
 
 	// Non-per-call: adaptor adjustment applies (refund 2000)
 	assert.True(t, settled)
-	assert.Equal(t, initQuota+(preConsumed-adaptorQuota), getUserQuota(t, userID))
-	assert.Equal(t, tokenRemain+(preConsumed-adaptorQuota), getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, adaptorQuota, task.Quota)
+	assert.EqualValues(t, initQuota+(preConsumed-adaptorQuota), getUserQuota(t, userID))
+	assert.EqualValues(t, tokenRemain+(preConsumed-adaptorQuota), getTokenRemainQuota(t, tokenID))
+	assert.EqualValues(t, adaptorQuota, task.Quota)
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.EqualValues(t, model.LogTypeRefund, log.Type)
 }
 
 func TestSettle_TieredEvaluationFailureKeepsPreConsumedCharge(t *testing.T) {
@@ -1532,9 +1538,9 @@ func TestSettle_TieredEvaluationFailureKeepsPreConsumedCharge(t *testing.T) {
 	settled := settleTaskBillingOnComplete(ctx, &mockAdaptor{}, task, &relaycommon.TaskInfo{Status: model.TaskStatusFailure})
 
 	assert.True(t, settled)
-	assert.Equal(t, preConsumed, task.Quota)
-	assert.Equal(t, initialQuota, getUserQuota(t, userID))
-	assert.Equal(t, int64(0), countLogs(t))
+	assert.EqualValues(t, preConsumed, task.Quota)
+	assert.EqualValues(t, initialQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, int64(0), countLogs(t))
 }
 
 func TestSettle_TieredFailureReturnsFalseForCallerRefund(t *testing.T) {
@@ -1567,11 +1573,11 @@ func TestSettle_TieredFailureReturnsFalseForCallerRefund(t *testing.T) {
 	)
 
 	assert.False(t, settled)
-	assert.Equal(t, preConsumed, task.Quota)
-	assert.Equal(t, map[string]any{"seconds": float64(5), "clips": float64(2)}, task.PrivateData.BillingContext.TieredSnapshot.UsageFacts)
-	assert.Equal(t, "base", task.PrivateData.BillingContext.TieredSnapshot.EstimatedTier)
-	assert.Equal(t, initialQuota, getUserQuota(t, userID))
-	assert.Equal(t, int64(0), countLogs(t))
+	assert.EqualValues(t, preConsumed, task.Quota)
+	assert.EqualValues(t, map[string]any{"seconds": float64(5), "clips": float64(2)}, task.PrivateData.BillingContext.TieredSnapshot.UsageFacts)
+	assert.EqualValues(t, "base", task.PrivateData.BillingContext.TieredSnapshot.EstimatedTier)
+	assert.EqualValues(t, initialQuota, getUserQuota(t, userID))
+	assert.EqualValues(t, int64(0), countLogs(t))
 }
 
 func TestSettle_TieredSuccessStillRecomputes(t *testing.T) {
@@ -1604,21 +1610,21 @@ func TestSettle_TieredSuccessStillRecomputes(t *testing.T) {
 	)
 
 	assert.True(t, settled)
-	assert.Equal(t, 28, task.Quota)
-	assert.Equal(t, map[string]any{"seconds": float64(8), "clips": float64(2)}, task.PrivateData.BillingContext.TieredSnapshot.UsageFacts)
-	assert.Equal(t, "base", task.PrivateData.BillingContext.TieredSnapshot.EstimatedTier)
-	assert.Equal(t, initialQuota+(preConsumed-28), getUserQuota(t, userID))
+	assert.EqualValues(t, 28, task.Quota)
+	assert.EqualValues(t, map[string]any{"seconds": float64(8), "clips": float64(2)}, task.PrivateData.BillingContext.TieredSnapshot.UsageFacts)
+	assert.EqualValues(t, "base", task.PrivateData.BillingContext.TieredSnapshot.EstimatedTier)
+	assert.EqualValues(t, initialQuota+(preConsumed-28), getUserQuota(t, userID))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.EqualValues(t, model.LogTypeRefund, log.Type)
 	var other map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-	assert.Equal(t, "tiered_expr", other["billing_mode"])
-	assert.Equal(t, "base", other["matched_tier"])
+	assert.EqualValues(t, "tiered_expr", other["billing_mode"])
+	assert.EqualValues(t, "base", other["matched_tier"])
 	facts, ok := other["usage_facts"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, map[string]any{"seconds": float64(8), "clips": float64(2)}, facts)
+	assert.EqualValues(t, map[string]any{"seconds": float64(8), "clips": float64(2)}, facts)
 }
 
 func TestSettle_TieredUsageFactsMergeCompletionOverSubmission(t *testing.T) {
@@ -1677,21 +1683,21 @@ func TestSettle_TieredUsageFactsMergeCompletionOverSubmission(t *testing.T) {
 			)
 
 			assert.True(t, settled)
-			assert.Equal(t, testCase.expectedQuota, task.Quota)
-			assert.Equal(t, map[string]any{"seconds": float64(5), "clips": float64(2)}, submissionFacts)
+			assert.EqualValues(t, testCase.expectedQuota, task.Quota)
+			assert.EqualValues(t, map[string]any{"seconds": float64(5), "clips": float64(2)}, submissionFacts)
 			require.NotNil(t, task.PrivateData.BillingContext.TieredSnapshot)
-			assert.Equal(t, testCase.expectedFacts, task.PrivateData.BillingContext.TieredSnapshot.UsageFacts)
-			assert.Equal(t, "base", task.PrivateData.BillingContext.TieredSnapshot.EstimatedTier)
+			assert.EqualValues(t, testCase.expectedFacts, task.PrivateData.BillingContext.TieredSnapshot.UsageFacts)
+			assert.EqualValues(t, "base", task.PrivateData.BillingContext.TieredSnapshot.EstimatedTier)
 
 			log := getLastLog(t)
 			require.NotNil(t, log)
 			var other map[string]any
 			require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-			assert.Equal(t, "tiered_expr", other["billing_mode"])
-			assert.Equal(t, "base", other["matched_tier"])
+			assert.EqualValues(t, "tiered_expr", other["billing_mode"])
+			assert.EqualValues(t, "base", other["matched_tier"])
 			facts, ok := other["usage_facts"].(map[string]any)
 			require.True(t, ok)
-			assert.Equal(t, testCase.expectedFacts, facts)
+			assert.EqualValues(t, testCase.expectedFacts, facts)
 			assert.NotContains(t, other, "seconds")
 			assert.NotContains(t, other, "clips")
 		})
@@ -1731,20 +1737,20 @@ func TestSettle_TieredSnapshotWriteBackUsesSettledFactsAndMatchedTier(t *testing
 	require.True(t, settled)
 	snap := task.PrivateData.BillingContext.TieredSnapshot
 	require.NotNil(t, snap)
-	assert.Equal(t, map[string]any{"resolution": "1080P", "seconds": float64(5)}, snap.UsageFacts)
-	assert.Equal(t, "1080P", snap.EstimatedTier)
-	assert.Equal(t, 50, task.Quota)
+	assert.EqualValues(t, map[string]any{"resolution": "1080P", "seconds": float64(5)}, snap.UsageFacts)
+	assert.EqualValues(t, "1080P", snap.EstimatedTier)
+	assert.EqualValues(t, 50, task.Quota)
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	var other map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-	assert.Equal(t, "tiered_expr", other["billing_mode"])
-	assert.Equal(t, "1080P", other["matched_tier"])
+	assert.EqualValues(t, "tiered_expr", other["billing_mode"])
+	assert.EqualValues(t, "1080P", other["matched_tier"])
 	facts, ok := other["usage_facts"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "1080P", facts["resolution"])
-	assert.Equal(t, float64(5), facts["seconds"])
+	assert.EqualValues(t, "1080P", facts["resolution"])
+	assert.EqualValues(t, float64(5), facts["seconds"])
 	assert.NotContains(t, other, "resolution")
 	assert.NotContains(t, other, "seconds")
 }
@@ -1805,8 +1811,8 @@ func TestSettle_TokenRecalcFallsBackToCompletionTokens(t *testing.T) {
 				},
 			)
 
-			assert.Equal(t, testCase.wantSettled, settled)
-			assert.Equal(t, testCase.wantQuota, task.Quota)
+			assert.EqualValues(t, testCase.wantSettled, settled)
+			assert.EqualValues(t, testCase.wantQuota, task.Quota)
 		})
 	}
 }

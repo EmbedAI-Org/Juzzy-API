@@ -187,7 +187,7 @@ func (p *TelegramProvider) GetUserInfo(ctx context.Context, token *OAuthToken) (
 func (p *TelegramProvider) IsUserIDTaken(id string) bool { return model.IsTelegramIdAlreadyTaken(id) }
 
 func (p *TelegramProvider) FillUserByProviderID(user *model.User, id string) error {
-	stored, err := model.GetUserByTelegramID(id)
+	stored, err := model.GetUserByTelegramID(model.ResolvePlatformTenantId(), id)
 	if err != nil {
 		return err
 	}

@@ -51,7 +51,9 @@ func setupModelListControllerTestDB(t *testing.T) *gorm.DB {
 	model.DB = db
 	model.LOG_DB = db
 
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Channel{}, &model.Ability{}, &model.Model{}, &model.Vendor{}))
+	require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}, &model.Channel{}, &model.Ability{}, &model.Model{}, &model.Vendor{}))
+	platform := model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}
+	require.NoError(t, db.Create(&platform).Error)
 
 	t.Cleanup(func() {
 		sqlDB, err := db.DB()
@@ -82,10 +84,19 @@ func initModelListColumnNames(t *testing.T) {
 		}
 	}()
 
-	common.IsMasterNode = false
+	common.IsMasterNode = true
 	common.SQLitePath = fmt.Sprintf("file:%s_init?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	require.NoError(t, os.Setenv("SQL_DSN", "local"))
+	t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
+	t.Setenv("PLATFORM_SITE_HOST", "site.test")
+	t.Setenv("PLATFORM_API_HOST", "api.test")
+	t.Setenv("PLATFORM_SITE_ORIGIN", "https://site.test")
+	t.Setenv("PLATFORM_API_ORIGIN", "https://api.test")
+	t.Setenv("ROOT_EMAIL", "root@test.invalid")
+	bootstrapFile := t.TempDir() + "/root-bootstrap-token"
+	require.NoError(t, os.WriteFile(bootstrapFile, []byte(strings.Repeat("01", 32)), 0o600))
+	t.Setenv("ROOT_BOOTSTRAP_TOKEN_FILE", bootstrapFile)
 
 	require.NoError(t, model.InitDB())
 	if model.DB != nil {
