@@ -88,6 +88,21 @@ export function isAlipayCheckoutUrl(value: string): boolean {
 }
 
 /**
+ * 从支付页返回钱包：
+ * 如果支付标签页由钱包页打开，则聚焦原钱包页并关闭当前标签页，避免重复打开钱包页；
+ * 否则使用 replace 在当前标签页返回钱包，避免产生多余的历史记录。
+ */
+export function returnToWallet(): void {
+  const opener = window.opener
+  if (opener && !opener.closed) {
+    opener.focus()
+    window.close()
+    return
+  }
+  window.location.replace('/wallet')
+}
+
+/**
  * Check if browser is Safari
  */
 function isSafariBrowser(): boolean {

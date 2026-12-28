@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -24,6 +24,24 @@ import { api } from '@/lib/api'
 import { AlipayPaymentResult } from '../components/alipay-payment-result'
 
 const originalLocation = window.location
+const originalOpenerDescriptor = Object.getOwnPropertyDescriptor(
+  window,
+  'opener'
+)
+
+function mockOpener(closed = false) {
+  const opener = {
+    closed,
+    focus: vi.fn(),
+    postMessage: vi.fn(),
+  }
+  Object.defineProperty(window, 'opener', {
+    configurable: true,
+    writable: true,
+    value: opener,
+  })
+  return opener
+}
 
 beforeEach(() => {
   Object.defineProperty(window, 'location', {
@@ -36,16 +54,26 @@ beforeEach(() => {
       assign: vi.fn(),
     },
   })
+  Object.defineProperty(window, 'opener', {
+    configurable: true,
+    writable: true,
+    value: null,
+  })
 })
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
+  if (originalOpenerDescriptor) {
+    Object.defineProperty(window, 'opener', originalOpenerDescriptor)
+  } else {
+    Reflect.deleteProperty(window, 'opener')
+  }
   Object.defineProperty(window, 'location', {
     configurable: true,
     writable: true,
     value: originalLocation,
   })
-  vi.restoreAllMocks()
 })
 
 function statusResponse(status: 'pending' | 'success' | 'expired' | 'failed') {
@@ -58,7 +86,7 @@ function statusResponse(status: 'pending' | 'success' | 'expired' | 'failed') {
 }
 
 describe('AlipayPaymentResult', () => {
-  it('shows success, closes after ten seconds and falls back to the wallet', async () => {
+  it('shows success, closes after ten seconds and replaces the page with the wallet', async () => {
     vi.useFakeTimers()
     vi.spyOn(api, 'get').mockResolvedValue(statusResponse('success'))
     const close = vi.spyOn(window, 'close').mockImplementation(() => {})
@@ -80,24 +108,128 @@ describe('AlipayPaymentResult', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300)
     })
-    expect(window.location.assign).toHaveBeenCalledWith('/wallet')
+    expect(window.location.replace).toHaveBeenCalledWith('/wallet')
+    expect(window.location.assign).not.toHaveBeenCalled()
   })
 
-  it('shows the expired state with a return button', async () => {
+  it('closes the payment tab and focuses the opener after the countdown', async () => {
+    vi.useFakeTimers()
+    const opener = mockOpener()
+    vi.spyOn(api, 'get').mockResolvedValue(statusResponse('success'))
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    render(<AlipayPaymentResult tradeNo='order-1' />)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(opener.postMessage).toHaveBeenCalledWith(
+      { type: 'alipay-payment-success' },
+      'https://merchant.example.com'
+    )
+
+    for (let i = 0; i < 10; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000)
+      })
+    }
+    expect(close).toHaveBeenCalled()
+    expect(window.location.replace).not.toHaveBeenCalled()
+    expect(window.location.assign).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+    expect(opener.focus).toHaveBeenCalled()
+    expect(window.location.replace).not.toHaveBeenCalled()
+    expect(window.location.assign).not.toHaveBeenCalled()
+  })
+
+  it('returns to the opener from the success button without navigating', async () => {
+    const opener = mockOpener()
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    vi.spyOn(api, 'get').mockResolvedValue(statusResponse('success'))
+    render(<AlipayPaymentResult tradeNo='order-1' />)
+
+    expect(await screen.findByText('Payment successful')).toBeVisible()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Return to wallet now' })
+    )
+
+    expect(opener.focus).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(window.location.replace).not.toHaveBeenCalled()
+    expect(window.location.assign).not.toHaveBeenCalled()
+  })
+
+  it('replaces the page with the wallet from the success button without an opener', async () => {
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    vi.spyOn(api, 'get').mockResolvedValue(statusResponse('success'))
+    render(<AlipayPaymentResult tradeNo='order-1' />)
+
+    expect(await screen.findByText('Payment successful')).toBeVisible()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Return to wallet now' })
+    )
+
+    expect(window.location.replace).toHaveBeenCalledWith('/wallet')
+    expect(window.location.assign).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('shows the expired state and returns to the existing wallet tab', async () => {
+    const opener = mockOpener()
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
     vi.spyOn(api, 'get').mockResolvedValue(statusResponse('expired'))
     render(<AlipayPaymentResult tradeNo='order-1' />)
 
     expect(await screen.findByText('Order expired')).toBeVisible()
-    expect(
-      screen.getByRole('button', { name: 'Return to wallet' })
-    ).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Return to wallet' }))
+
+    expect(opener.focus).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(window.location.replace).not.toHaveBeenCalled()
+    expect(window.location.assign).not.toHaveBeenCalled()
   })
 
-  it('shows an invalid link message without a trade number', () => {
+  it('returns to the wallet from a failed order without an opener', async () => {
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    vi.spyOn(api, 'get').mockResolvedValue(statusResponse('failed'))
+    render(<AlipayPaymentResult tradeNo='order-1' />)
+
+    expect(await screen.findByText('Payment failed')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Return to wallet' }))
+
+    expect(window.location.replace).toHaveBeenCalledWith('/wallet')
+    expect(window.location.assign).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('shows an invalid link message and returns to the existing wallet tab', () => {
+    const opener = mockOpener()
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
     const request = vi.spyOn(api, 'get')
     render(<AlipayPaymentResult tradeNo='' />)
 
     expect(screen.getByText('Invalid payment link')).toBeVisible()
     expect(request).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Return to wallet' }))
+
+    expect(opener.focus).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(window.location.replace).not.toHaveBeenCalled()
+    expect(window.location.assign).not.toHaveBeenCalled()
+  })
+
+  it('treats a closed opener as no opener from an invalid link', () => {
+    const opener = mockOpener(true)
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    render(<AlipayPaymentResult tradeNo='' />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Return to wallet' }))
+
+    expect(opener.focus).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+    expect(window.location.replace).toHaveBeenCalledWith('/wallet')
+    expect(window.location.assign).not.toHaveBeenCalled()
   })
 })

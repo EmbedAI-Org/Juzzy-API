@@ -24,7 +24,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 
 import { useAlipayOrderStatus } from '../hooks/use-alipay-order-status'
-import { isAlipayCheckoutUrl } from '../lib'
+import { isAlipayCheckoutUrl, returnToWallet } from '../lib'
 
 interface AlipayPaymentPageProps {
   tradeNo: string
@@ -57,10 +57,7 @@ export function AlipayPaymentPage(props: AlipayPaymentPageProps) {
       <main className='flex min-h-dvh items-center justify-center p-4'>
         <div className='bg-card w-full max-w-sm rounded-xl border p-6 text-center shadow-sm'>
           <p className='font-medium'>{t('Invalid payment link')}</p>
-          <Button
-            className='mt-4'
-            onClick={() => window.location.assign('/wallet')}
-          >
+          <Button className='mt-4' onClick={returnToWallet}>
             {t('Return to wallet')}
           </Button>
         </div>

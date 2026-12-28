@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 
 import { useAlipayOrderStatus } from '../hooks/use-alipay-order-status'
+import { returnToWallet } from '../lib'
 
 const AUTO_CLOSE_SECONDS = 10
 
@@ -61,7 +62,7 @@ export function AlipayPaymentResult(props: AlipayPaymentResultProps) {
     window.close()
     const timer = setTimeout(() => {
       if (!window.closed) {
-        window.location.assign('/wallet')
+        returnToWallet()
       }
     }, 300)
     return () => clearTimeout(timer)
@@ -72,10 +73,7 @@ export function AlipayPaymentResult(props: AlipayPaymentResultProps) {
       <main className='flex min-h-dvh items-center justify-center p-4'>
         <div className='bg-card w-full max-w-sm rounded-xl border p-6 text-center shadow-sm'>
           <p className='font-medium'>{t('Invalid payment link')}</p>
-          <Button
-            className='mt-4'
-            onClick={() => window.location.assign('/wallet')}
-          >
+          <Button className='mt-4' onClick={returnToWallet}>
             {t('Return to wallet')}
           </Button>
         </div>
@@ -98,10 +96,7 @@ export function AlipayPaymentResult(props: AlipayPaymentResultProps) {
         <p className='text-muted-foreground text-sm'>
           {t('This window will close in {{seconds}} seconds.', { seconds })}
         </p>
-        <Button
-          className='mt-2'
-          onClick={() => window.location.assign('/wallet')}
-        >
+        <Button className='mt-2' onClick={returnToWallet}>
           {t('Return to wallet now')}
         </Button>
       </div>
@@ -114,10 +109,7 @@ export function AlipayPaymentResult(props: AlipayPaymentResultProps) {
     content = (
       <div className='flex flex-col items-center gap-3'>
         <p className='text-lg font-semibold'>{failureMessage}</p>
-        <Button
-          className='mt-2'
-          onClick={() => window.location.assign('/wallet')}
-        >
+        <Button className='mt-2' onClick={returnToWallet}>
           {t('Return to wallet')}
         </Button>
       </div>

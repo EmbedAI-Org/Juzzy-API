@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -24,8 +24,26 @@ import { api } from '@/lib/api'
 import { AlipayPaymentPage } from '../components/alipay-payment-page'
 
 const originalLocation = window.location
+const originalOpenerDescriptor = Object.getOwnPropertyDescriptor(
+  window,
+  'opener'
+)
 const PAY_URL =
   'https://openapi-sandbox.dl.alipaydev.com/gateway.do?method=alipay.trade.page.pay'
+
+function mockOpener(closed = false) {
+  const opener = {
+    closed,
+    focus: vi.fn(),
+    postMessage: vi.fn(),
+  }
+  Object.defineProperty(window, 'opener', {
+    configurable: true,
+    writable: true,
+    value: opener,
+  })
+  return opener
+}
 
 beforeEach(() => {
   Object.defineProperty(window, 'location', {
@@ -38,15 +56,25 @@ beforeEach(() => {
       assign: vi.fn(),
     },
   })
+  Object.defineProperty(window, 'opener', {
+    configurable: true,
+    writable: true,
+    value: null,
+  })
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
+  if (originalOpenerDescriptor) {
+    Object.defineProperty(window, 'opener', originalOpenerDescriptor)
+  } else {
+    Reflect.deleteProperty(window, 'opener')
+  }
   Object.defineProperty(window, 'location', {
     configurable: true,
     writable: true,
     value: originalLocation,
   })
-  vi.restoreAllMocks()
 })
 
 describe('AlipayPaymentPage', () => {
@@ -82,5 +110,39 @@ describe('AlipayPaymentPage', () => {
 
     expect(screen.getByText('Invalid payment link')).toBeVisible()
     expect(request).not.toHaveBeenCalled()
+  })
+
+  it('returns to the opener from an invalid link without navigating', () => {
+    const opener = mockOpener()
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    render(
+      <AlipayPaymentPage
+        tradeNo='order-1'
+        payUrl='https://evil.example.com/pay'
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Return to wallet' }))
+
+    expect(opener.focus).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(window.location.replace).not.toHaveBeenCalled()
+    expect(window.location.assign).not.toHaveBeenCalled()
+  })
+
+  it('replaces the page with the wallet from an invalid link without an opener', () => {
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    render(
+      <AlipayPaymentPage
+        tradeNo='order-1'
+        payUrl='https://evil.example.com/pay'
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Return to wallet' }))
+
+    expect(window.location.replace).toHaveBeenCalledWith('/wallet')
+    expect(window.location.assign).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
   })
 })
