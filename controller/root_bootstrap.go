@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -23,7 +24,13 @@ func RootBootstrapSiteGuard() gin.HandlerFunc {
 		expected := model.GetPlatformSiteOrigin()
 		site, err := url.Parse(expected)
 		originValues := c.Request.Header.Values("Origin")
-		if err != nil || site.Scheme != "https" || !strings.EqualFold(c.Request.Host, site.Host) || len(originValues) != 1 || originValues[0] != expected || c.GetHeader("Sec-Fetch-Site") == "cross-site" {
+		hostMatches := err == nil && strings.EqualFold(c.Request.Host, site.Host)
+		if !hostMatches && err == nil && site.Scheme == "https" && site.Port() == "" {
+			if host, port, splitErr := net.SplitHostPort(c.Request.Host); splitErr == nil && port == "443" && strings.EqualFold(host, site.Hostname()) {
+				hostMatches = true
+			}
+		}
+		if err != nil || site.Scheme != "https" || !hostMatches || len(originValues) != 1 || originValues[0] != expected || c.GetHeader("Sec-Fetch-Site") == "cross-site" {
 			rootBootstrapError(c, http.StatusForbidden, "Root activation is only available on the platform site over HTTPS.")
 			return
 		}

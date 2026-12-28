@@ -81,6 +81,15 @@ func main() {
 		}
 	}()
 
+	if len(os.Args) > 1 && os.Args[1] == "root-bootstrap-reissue" {
+		if err := model.ReissueRootBootstrapFromFile(); err != nil {
+			common.FatalLog(common.LogText("failed to reissue root bootstrap token: %s", err.Error()))
+			return
+		}
+		common.SysLog(common.LogText("unactivated root bootstrap token reissued; previous token and sessions are revoked"))
+		return
+	}
+
 	if common.RedisEnabled {
 		// for compatibility with old versions
 		common.MemoryCacheEnabled = true

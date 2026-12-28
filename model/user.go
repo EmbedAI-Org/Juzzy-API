@@ -1402,7 +1402,9 @@ func IncreaseUserQuota(id int, quota int64, db bool) (err error) {
 		return err
 	}
 	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, quota)
+		if err := enqueueUserQuotaDelta(id, quota); err != nil {
+			return err
+		}
 		gopool.Go(func() {
 			if err := cacheIncrUserQuota(id, int64(quota)); err != nil {
 				common.SysLog(common.LogText("failed to increase user quota: %s", err.Error()))
@@ -1449,7 +1451,9 @@ func DecreaseUserQuota(id int, quota int64, db bool) (err error) {
 		return err
 	}
 	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, -quota)
+		if err := enqueueUserQuotaDelta(id, -quota); err != nil {
+			return err
+		}
 		gopool.Go(func() {
 			if err := cacheDecrUserQuota(id, quota); err != nil {
 				common.SysLog(common.LogText("failed to decrease user quota: %s", err.Error()))
@@ -1512,56 +1516,61 @@ func UpdateUserLastLoginAt(id int) {
 
 func UpdateUserUsedQuotaAndRequestCount(id int, quota int64) {
 	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUsedQuota, id, quota)
-		addNewRecord(BatchUpdateTypeRequestCount, id, 1)
+		if err := enqueueUserCounterDelta(id, BatchUpdateTypeUsedQuota, "used_quota", quota); err != nil {
+			common.SysError(common.LogText("rejected user used quota batch delta: %s", err.Error()))
+			return
+		}
+		if err := enqueueUserCounterDelta(id, BatchUpdateTypeRequestCount, "request_count", 1); err != nil {
+			common.SysError(common.LogText("rejected user request count batch delta: %s", err.Error()))
+		}
 		return
 	}
-	updateUserUsedQuotaAndRequestCount(id, quota, 1)
+	updateUserQuotaUsedQuotaAndRequestCount(id, 0, quota, 1)
 }
 
 // UpdateUserUsedQuota adjusts accumulated usage without changing request count.
 func UpdateUserUsedQuota(id int, quota int64) {
 	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUsedQuota, id, quota)
+		if err := enqueueUserCounterDelta(id, BatchUpdateTypeUsedQuota, "used_quota", quota); err != nil {
+			common.SysError(common.LogText("rejected user used quota batch delta: %s", err.Error()))
+		}
 		return
 	}
-	if err := DB.Model(&User{}).Where("id = ?", id).Update("used_quota", gorm.Expr("used_quota + ?", quota)).Error; err != nil {
-		common.SysLog(common.LogText("failed to update user used quota: %s", err.Error()))
-	}
+	updateUserQuotaUsedQuotaAndRequestCount(id, 0, quota, 0)
 }
 
 func updateUserUsedQuotaAndRequestCount(id int, quota int64, count int64) {
-	err := DB.Model(&User{}).Where("id = ?", id).Updates(
-		map[string]any{
-			"used_quota":    gorm.Expr("used_quota + ?", quota),
-			"request_count": gorm.Expr("request_count + ?", count),
-		},
-	).Error
-	if err != nil {
-		common.SysLog(common.LogText("failed to update user used quota and request count: %s", err.Error()))
-		return
-	}
-
-	//// 更新缓存
-	//if err := invalidateUserCache(id); err != nil {
-	//	common.SysError("failed to invalidate user cache: " + err.Error())
-	//}
+	updateUserQuotaUsedQuotaAndRequestCount(id, 0, quota, count)
 }
 
 func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int64, usedQuota int64, requestCount int64) {
 	if quota == 0 && usedQuota == 0 && requestCount == 0 {
 		return
 	}
-
-	err := DB.Model(&User{}).Where("id = ?", id).Updates(
-		map[string]any{
-			"quota":         gorm.Expr("quota + ?", quota),
-			"used_quota":    gorm.Expr("used_quota + ?", usedQuota),
-			"request_count": gorm.Expr("request_count + ?", requestCount),
-		},
-	).Error
-	if err != nil {
-		common.SysLog(common.LogText("failed to batch update user quota, used quota and request count: %s", err.Error()))
+	query := DB.Model(&User{}).Where("id = ?", id)
+	updates := make(map[string]any)
+	for _, field := range []struct {
+		column string
+		delta  int64
+	}{{"quota", quota}, {"used_quota", usedQuota}, {"request_count", requestCount}} {
+		if field.delta == 0 {
+			continue
+		}
+		var err error
+		query, err = withQuotaDeltaBounds(query, field.column, field.delta)
+		if err != nil {
+			common.SysError(common.LogText("rejected user counter delta: %s", err.Error()))
+			return
+		}
+		updates[field.column] = gorm.Expr(field.column+" + ?", field.delta)
+	}
+	result := query.Updates(updates)
+	if result.Error != nil {
+		common.SysLog(common.LogText("failed to update user quota counters: %s", result.Error.Error()))
+		return
+	}
+	if result.RowsAffected != 1 {
+		common.SysError(common.LogText("rejected user quota counters outside safe bounds: user_id=%d", id))
 	}
 }
 

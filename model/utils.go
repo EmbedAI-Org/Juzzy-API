@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -39,25 +40,18 @@ func InitBatchUpdater() {
 	})
 }
 
-func addNewRecord(type_ int, id int, value int64) {
+func addNewRecord(type_ int, id int, value int64) error {
+	if err := common.ValidateWalletQuota(value); err != nil {
+		return err
+	}
 	batchUpdateLocks[type_].Lock()
 	defer batchUpdateLocks[type_].Unlock()
-	old, ok := batchUpdateStores[type_][id]
-	if !ok {
-		batchUpdateStores[type_][id] = value
-		return
+	old := batchUpdateStores[type_][id]
+	if (value > 0 && old > common.MaxQuota-value) || (value < 0 && old < common.MinQuota-value) {
+		return fmt.Errorf("%w: batch type=%d id=%d", ErrWalletQuotaLimitExceeded, type_, id)
 	}
-
-	sum := common.MaxQuota
-	if value > 0 && value > common.MaxQuota-old {
-		common.SysError(common.LogText("batch update overflow: type=%d id=%d old=%d value=%d", type_, id, old, value))
-	} else if value < 0 && value < common.MinQuota-old {
-		common.SysError(common.LogText("batch update underflow: type=%d id=%d old=%d value=%d", type_, id, old, value))
-		sum = common.MinQuota
-	} else {
-		sum = old + value
-	}
-	batchUpdateStores[type_][id] = sum
+	batchUpdateStores[type_][id] = old + value
+	return nil
 }
 
 func batchUpdate() {

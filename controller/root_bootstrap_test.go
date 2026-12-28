@@ -105,7 +105,7 @@ func TestRootBootstrapHTTPSecurityBoundaries(t *testing.T) {
 		})
 	}
 
-	response := rootBootstrapRequest(t, router, "/api/setup/root/claim", `{"token":"`+token+`"}`, "site.test", "https://site.test", nil)
+	response := rootBootstrapRequest(t, router, "/api/setup/root/claim", `{"token":"`+token+`"}`, "site.test:443", "https://site.test", nil)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	assert.NotContains(t, response.Body.String(), token)
 	var claimBody struct {

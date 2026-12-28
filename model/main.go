@@ -191,10 +191,12 @@ func InitDB() (err error) {
 			//_, _ = sqlDB.Exec("ALTER TABLE channels MODIFY model_mapping TEXT;") // TODO: delete this line when most users have upgraded
 		}
 		common.SysLog(common.LogText("database migration started"))
-		if err = migrateDB(); err != nil {
-			return err
-		}
-		return InitPlatformData()
+		return withSchemaMigrationLock(DB, dbType, func() error {
+			if err := migrateDB(); err != nil {
+				return err
+			}
+			return InitPlatformData()
+		})
 	} else {
 		common.FatalLog(err)
 	}
@@ -207,7 +209,7 @@ func InitLogDB() (err error) {
 		common.SetLogDatabaseType(common.MainDatabaseType())
 		initCol()
 		if common.IsMasterNode {
-			return MigrateAuditLogs()
+			return withSchemaMigrationLock(LOG_DB, common.LogDatabaseType(), MigrateAuditLogs)
 		}
 		return
 	}
@@ -237,8 +239,7 @@ func InitLogDB() (err error) {
 			return nil
 		}
 		common.SysLog(common.LogText("database migration started"))
-		err = migrateLOGDB()
-		return err
+		return withSchemaMigrationLock(LOG_DB, dbType, migrateLOGDB)
 	} else {
 		common.FatalLog(err)
 	}

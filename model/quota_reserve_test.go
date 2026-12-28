@@ -200,11 +200,100 @@ func TestRedisReservePreservesJavaScriptSafeBoundary(t *testing.T) {
 	assert.Zero(t, cachedToken.RemainQuota)
 }
 
-func TestBatchUpdateAccumulatorSaturatesOverflow(t *testing.T) {
+func TestQuotaBoundsRejectDirectBatchAndCachedMutations(t *testing.T) {
+	for _, mode := range []string{"direct", "batch", "cache"} {
+		t.Run(mode, func(t *testing.T) {
+			truncateTables(t)
+			resetBatchUpdateTestState(t)
+			common.BatchUpdateEnabled = mode == "batch"
+			if mode == "cache" {
+				useUserCacheMiniRedis(t)
+			}
+
+			token := createReserveTestToken(t, 1)
+			require.NoError(t, DB.Model(&Token{}).Where("id = ?", token.Id).Update("used_quota", common.MaxQuota).Error)
+			if mode == "cache" {
+				_, err := GetTokenByKey(token.Key, true)
+				require.NoError(t, err)
+			}
+			reserved, err := TryReserveTokenQuota(token.Id, token.Key, 1, false)
+			assert.False(t, reserved)
+			require.ErrorIs(t, err, ErrWalletQuotaLimitExceeded)
+			stored := getTokenFromDB(t, token.Id)
+			assert.EqualValues(t, 1, stored.RemainQuota)
+			assert.EqualValues(t, common.MaxQuota, stored.UsedQuota)
+			if mode == "cache" {
+				cached, cacheErr := cacheGetTokenByKey(token.Key)
+				require.NoError(t, cacheErr)
+				assert.EqualValues(t, 1, cached.RemainQuota)
+				assert.EqualValues(t, common.MaxQuota, cached.UsedQuota)
+			}
+
+			fullToken := createReserveTestToken(t, common.MaxQuota)
+			if mode == "cache" {
+				_, err = GetTokenByKey(fullToken.Key, true)
+				require.NoError(t, err)
+			}
+			require.Error(t, IncreaseTokenQuota(fullToken.Id, fullToken.Key, 1))
+			stored = getTokenFromDB(t, fullToken.Id)
+			assert.EqualValues(t, common.MaxQuota, stored.RemainQuota)
+			assert.Zero(t, stored.UsedQuota)
+			if mode == "batch" {
+				assert.Zero(t, pendingBatchDelta(BatchUpdateTypeTokenQuota, fullToken.Id))
+			}
+
+			user := createReserveTestUser(t, 10)
+			require.NoError(t, DB.Model(&User{}).Where("id = ?", user.Id).Update("used_quota", common.MaxQuota).Error)
+			UpdateUserUsedQuota(user.Id, 1)
+			var storedUser User
+			require.NoError(t, DB.First(&storedUser, user.Id).Error)
+			assert.EqualValues(t, common.MaxQuota, storedUser.UsedQuota)
+			if mode == "batch" {
+				assert.Zero(t, pendingBatchDelta(BatchUpdateTypeUsedQuota, user.Id))
+			}
+		})
+	}
+}
+
+func TestCacheDeltaRejectsWalletBoundaryWithoutChangingHash(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+	useUserCacheMiniRedis(t)
+	user := createReserveTestUser(t, common.MaxQuota)
+	require.NoError(t, populateUserCache(user))
+	result, err := cacheApplyUserQuotaDelta(user.Id, 1)
+	require.NoError(t, err)
+	assert.Equal(t, cacheQuotaLimit, result)
+	cached, err := cacheGetUserBase(user.Id)
+	require.NoError(t, err)
+	assert.EqualValues(t, common.MaxQuota, cached.Quota)
+
+	overrideUser := createReserveTestUser(t, common.MaxQuota-1)
+	require.NoError(t, populateUserCache(overrideUser))
+	result, err = cacheApplyUserQuotaDelta(overrideUser.Id, -2*common.MaxQuota+1)
+	require.NoError(t, err)
+	assert.Equal(t, cacheQuotaOK, result)
+	overridden, err := cacheGetUserBase(overrideUser.Id)
+	require.NoError(t, err)
+	assert.EqualValues(t, common.MinQuota, overridden.Quota)
+
+	token := createReserveTestToken(t, common.MaxQuota)
+	_, err = GetTokenByKey(token.Key, true)
+	require.NoError(t, err)
+	result, err = cacheApplyTokenQuotaDelta(token.Id, token.Key, 1)
+	require.NoError(t, err)
+	assert.Equal(t, cacheQuotaLimit, result)
+	cachedToken, err := cacheGetTokenByKey(token.Key)
+	require.NoError(t, err)
+	assert.EqualValues(t, common.MaxQuota, cachedToken.RemainQuota)
+	assert.Zero(t, cachedToken.UsedQuota)
+}
+
+func TestBatchUpdateAccumulatorRejectsOverflow(t *testing.T) {
 	resetBatchUpdateTestState(t)
 
-	addNewRecord(BatchUpdateTypeUserQuota, 1, common.MaxQuota)
-	addNewRecord(BatchUpdateTypeUserQuota, 1, 1)
+	require.NoError(t, addNewRecord(BatchUpdateTypeUserQuota, 1, common.MaxQuota))
+	require.ErrorIs(t, addNewRecord(BatchUpdateTypeUserQuota, 1, 1), ErrWalletQuotaLimitExceeded)
 	batchUpdateLocks[BatchUpdateTypeUserQuota].Lock()
 	assert.EqualValues(t, common.MaxQuota, batchUpdateStores[BatchUpdateTypeUserQuota][1])
 	batchUpdateLocks[BatchUpdateTypeUserQuota].Unlock()
@@ -212,8 +301,8 @@ func TestBatchUpdateAccumulatorSaturatesOverflow(t *testing.T) {
 	batchUpdateLocks[BatchUpdateTypeUserQuota].Lock()
 	batchUpdateStores[BatchUpdateTypeUserQuota] = make(map[int]int64)
 	batchUpdateLocks[BatchUpdateTypeUserQuota].Unlock()
-	addNewRecord(BatchUpdateTypeUserQuota, 1, common.MinQuota)
-	addNewRecord(BatchUpdateTypeUserQuota, 1, -1)
+	require.NoError(t, addNewRecord(BatchUpdateTypeUserQuota, 1, common.MinQuota))
+	require.ErrorIs(t, addNewRecord(BatchUpdateTypeUserQuota, 1, -1), ErrWalletQuotaLimitExceeded)
 	batchUpdateLocks[BatchUpdateTypeUserQuota].Lock()
 	assert.EqualValues(t, common.MinQuota, batchUpdateStores[BatchUpdateTypeUserQuota][1])
 	batchUpdateLocks[BatchUpdateTypeUserQuota].Unlock()

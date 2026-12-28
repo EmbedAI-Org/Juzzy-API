@@ -196,6 +196,11 @@ func normalizePlatformHost(raw string) (string, error) {
 			return "", errors.New("invalid host port")
 		}
 	}
+	if port == "443" {
+		// Platform origins are HTTPS by default; an explicit default port is the
+		// same public site and must not create a second domain identity.
+		port = ""
+	}
 	if strings.Contains(hostname, ":") {
 		hostname = "[" + hostname + "]"
 	}
@@ -261,11 +266,25 @@ func InitPlatformData() error {
 		if siteDomain.Id == apiDomain.Id {
 			return errors.New("platform site and API domain records must be different")
 		}
-		result := tx.Model(&Tenant{}).Where("id = ?", tenant.Id).Updates(map[string]any{
-			"status": TenantStatusEnabled, "active_domain_id": siteDomain.Id, "active_api_domain_id": apiDomain.Id,
-		})
-		if result.Error != nil {
-			return result.Error
+		if tenant.Status != TenantStatusEnabled {
+			return errors.New("platform tenant is not enabled")
+		}
+		if tenant.ActiveDomainId == nil || tenant.ActiveApiDomainId == nil {
+			if tenant.ActiveDomainId != nil || tenant.ActiveApiDomainId != nil {
+				return errors.New("platform domain pointers must be initialized together; refusing to repair a partial pointer state")
+			}
+			result := tx.Model(&Tenant{}).
+				Where("id = ? AND active_domain_id IS NULL AND active_api_domain_id IS NULL", tenant.Id).
+				Updates(map[string]any{"active_domain_id": siteDomain.Id, "active_api_domain_id": apiDomain.Id})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return errors.New("platform domain pointers changed during initialization")
+			}
+		} else if *tenant.ActiveDomainId == *tenant.ActiveApiDomainId ||
+			*tenant.ActiveDomainId != siteDomain.Id || *tenant.ActiveApiDomainId != apiDomain.Id {
+			return errors.New("platform domain pointers conflict with the configured site/API domains; refusing to overwrite existing pointers")
 		}
 		if err := initPlatformRoot(tx, tenant.Id, rootEmail); err != nil {
 			return err
@@ -435,8 +454,16 @@ func initPlatformBeneficiaryAndRule(tx *gorm.DB, tenantID int64) error {
 }
 
 func initPlatformCurrency(tx *gorm.DB) error {
-	option := Option{Key: "general_setting", Value: `{"quota_display_type":"` + operation_setting.QuotaDisplayTypeCNY + `"}`}
-	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoNothing: true}).Create(&option).Error
+	options := []Option{
+		{Key: "general_setting.quota_display_type", Value: operation_setting.QuotaDisplayTypeCNY},
+		{Key: "USDExchangeRate", Value: "1"},
+	}
+	for _, option := range options {
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoNothing: true}).Create(&option).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func loadPlatformTenant() (*Tenant, error) {

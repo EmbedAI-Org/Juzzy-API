@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, it } from 'vitest'
 
+import { formatQuotaWithCurrency } from '@/lib/currency'
+
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -27,6 +29,18 @@ describe('system config production defaults', () => {
   it('uses CNY as the deployment currency', () => {
     expect(DEFAULT_CURRENCY_CONFIG.quotaDisplayType).toBe('CNY')
     expect(DEFAULT_CURRENCY_CONFIG.quotaPerUnit).toBe(500000)
+  })
+
+  it('formats 500000 quota as exactly one CNY after loading deployment defaults', () => {
+    useSystemConfigStore.getState().setConfig({
+      currency: { ...DEFAULT_CURRENCY_CONFIG },
+    })
+    expect(
+      formatQuotaWithCurrency(500000, {
+        locale: 'en-US',
+        showSymbol: true,
+      })
+    ).toBe('¥1')
   })
 
   it('namespaces persisted configuration by the current host', () => {

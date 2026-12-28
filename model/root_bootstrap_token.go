@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"time"
 
@@ -97,6 +98,60 @@ func randomRootBootstrapCSRF() (string, error) {
 		return "", fmt.Errorf("generate root bootstrap CSRF token: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(random), nil
+}
+
+// ReissueRootBootstrapFromFile rotates an unactivated platform Root bootstrap
+// from an operator-provided local secret file. The plaintext is never returned
+// or logged. Rotating the digest and version invalidates the old token and all
+// outstanding bootstrap/enrollment sessions.
+func ReissueRootBootstrapFromFile() error {
+	token, err := readRootBootstrapToken(os.Getenv(rootBootstrapTokenFileEnv))
+	if err != nil {
+		return err
+	}
+	digest := rootBootstrapTokenDigest(token)
+	now := time.Now()
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var bootstrap RootBootstrapToken
+		if err := lockForUpdate(tx).First(&bootstrap).Error; err != nil {
+			return err
+		}
+		var root User
+		if err := lockForUpdate(tx).First(&root, bootstrap.UserId).Error; err != nil {
+			return err
+		}
+		if root.TenantId != bootstrap.TenantId || root.TenantId != GetPlatformTenantId() || root.Role != common.RoleRootUser {
+			return errors.New("root bootstrap reissue is restricted to the pending platform root")
+		}
+		if root.Status != common.UserStatusDisabled || bootstrap.Status == RootBootstrapStatusActivated {
+			return errors.New("activated platform root cannot reissue its bootstrap token")
+		}
+		if subtle.ConstantTimeCompare([]byte(bootstrap.TokenHash), []byte(digest)) == 1 {
+			return errors.New("root bootstrap reissue requires a new token")
+		}
+		result := tx.Model(&RootBootstrapToken{}).
+			Where("id = ? AND version = ? AND status <> ?", bootstrap.Id, bootstrap.Version, RootBootstrapStatusActivated).
+			Updates(map[string]any{
+				"token_hash": digest, "status": RootBootstrapStatusPending,
+				"version": gorm.Expr("version + 1"), "created_at": now.Unix(),
+				"expires_at": now.Add(15 * time.Minute).Unix(), "claimed_at": nil, "activated_at": nil,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrRootBootstrapInvalid
+		}
+		if err := tx.Model(&AuthFlow{}).
+			Where("user_id = ? AND purpose IN ? AND consumed_at IS NULL", root.Id, []string{AuthFlowPurposeRootBootstrap, AuthFlowPurposeRootEnrollment}).
+			Update("consumed_at", now).Error; err != nil {
+			return err
+		}
+		if err := tx.Unscoped().Where("user_id = ? AND is_enabled = ?", root.Id, false).Delete(&TwoFA{}).Error; err != nil {
+			return err
+		}
+		return tx.Unscoped().Where("user_id = ?", root.Id).Delete(&TwoFABackupCode{}).Error
+	})
 }
 
 func ClaimRootBootstrap(encodedToken string) (*RootBootstrapClaim, error) {
