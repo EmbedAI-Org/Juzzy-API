@@ -1,5 +1,7 @@
 # 06 · CNY 定价与 Token 售价边界
 
+> [首版范围与决策记录](../多租户改造设计方案.md)适用于本阶段。
+
 对应总方案第 12 章第 6 阶段。目标：统一租户价格解析器收敛全局价格读取，全部价格输入与结果统一 CNY，实现 `model_token_price_policies` 售价上下限与全分支成交单价校验，分销跨来源统一售价，插件兼容校验，`SyncTopicTenantPricing` 多节点同步与落后节点回退。
 
 上游依赖：阶段 05（模型上架/供应授权/访问决策）。
@@ -109,7 +111,7 @@
 
 ```bash
 go test ./relay/helper ./relay ./model ./service ./pkg/billingexpr
-go test ./...
+make build-web && GOWORK=off go test ./...
 cd web && bun check -b && bun run lint && bun run i18n:sync && bun run build
 ```
 
