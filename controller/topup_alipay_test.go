@@ -277,22 +277,16 @@ func TestAlipayPayAndQueryFlow(t *testing.T) {
 		operation_setting.GetGeneralSetting().QuotaDisplayType = oldDisplayType
 	})
 
-	var precreateStatus int
+	const notifyURL = "https://pay.example.com/api/alipay/notify"
+	setting.AlipayNotifyURL = notifyURL
+
 	var queryResponse string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/trade/precreate"):
-			if precreateStatus != 0 && precreateStatus != http.StatusOK {
-				w.WriteHeader(precreateStatus)
-				_, _ = w.Write([]byte(`{"code":"ACQ.SYSTEM_ERROR","message":"mock failure"}`))
-				return
-			}
-			_, _ = w.Write([]byte(`{"out_trade_no":"mock","qr_code":"https://qr.alipay.com/bax-test"}`))
-		case strings.HasSuffix(r.URL.Path, "/trade/query"):
+		if strings.HasSuffix(r.URL.Path, "/trade/query") {
 			_, _ = w.Write([]byte(queryResponse))
-		default:
-			http.NotFound(w, r)
+			return
 		}
+		http.NotFound(w, r)
 	}))
 	defer server.Close()
 	alipayClientProvider = func() *alipayv3.ClientV3 {
@@ -312,15 +306,43 @@ func TestAlipayPayAndQueryFlow(t *testing.T) {
 		Message string `json:"message"`
 		Data    struct {
 			TradeNo  string `json:"trade_no"`
-			QrCode   string `json:"qr_code"`
+			PayUrl   string `json:"pay_url"`
 			PayMoney string `json:"pay_money"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payBody))
 	require.Equal(t, "success", payBody.Message)
 	require.NotEmpty(t, payBody.Data.TradeNo)
-	assert.Equal(t, "https://qr.alipay.com/bax-test", payBody.Data.QrCode)
 	assert.Equal(t, "7.30", payBody.Data.PayMoney)
+
+	parsedPayURL, err := url.Parse(payBody.Data.PayUrl)
+	require.NoError(t, err)
+	assert.Equal(t, "/gateway.do", parsedPayURL.Path)
+	payQuery := parsedPayURL.Query()
+	assert.Equal(t, "alipay.trade.page.pay", payQuery.Get("method"))
+	assert.Equal(t, testAlipayAppID, payQuery.Get("app_id"))
+	assert.Equal(t, "RSA2", payQuery.Get("sign_type"))
+	assert.NotEmpty(t, payQuery.Get("sign"))
+	assert.Equal(t, notifyURL, payQuery.Get("notify_url"))
+	var bizContent struct {
+		OutTradeNo  string `json:"out_trade_no"`
+		TotalAmount string `json:"total_amount"`
+		Subject     string `json:"subject"`
+		ProductCode string `json:"product_code"`
+		TimeExpire  string `json:"time_expire"`
+		QrPayMode   string `json:"qr_pay_mode"`
+		QRCodeWidth int    `json:"qrcode_width"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(payQuery.Get("biz_content")), &bizContent))
+	assert.Equal(t, payBody.Data.TradeNo, bizContent.OutTradeNo)
+	assert.Equal(t, "7.30", bizContent.TotalAmount)
+	assert.Equal(t, "TUC1", bizContent.Subject)
+	assert.Equal(t, "FAST_INSTANT_TRADE_PAY", bizContent.ProductCode)
+	assert.Equal(t, "4", bizContent.QrPayMode)
+	assert.Equal(t, 280, bizContent.QRCodeWidth)
+	expireAt, err := time.ParseInLocation("2006-01-02 15:04:05", bizContent.TimeExpire, alipayTimeZone)
+	require.NoError(t, err)
+	assert.WithinDuration(t, time.Now().Add(alipayPayValidDuration), expireAt, 5*time.Second)
 
 	topUp := model.GetTopUpByTradeNo(payBody.Data.TradeNo)
 	require.NotNil(t, topUp)
@@ -355,19 +377,15 @@ func TestAlipayPayAndQueryFlow(t *testing.T) {
 	assert.Equal(t, 500000, user.Quota)
 }
 
-func TestAlipayPayExpiresOrderWhenPrecreateFails(t *testing.T) {
+func TestAlipayPayExpiresOrderWhenPagePayFails(t *testing.T) {
 	restoreAlipaySettings(t)
 	gin.SetMode(gin.TestMode)
 	setupAlipayTestDB(t)
 	setupAlipayEnabledForTest(t)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"code":"ACQ.SYSTEM_ERROR","message":"mock failure"}`))
-	}))
-	defer server.Close()
+	// 零值客户端没有私钥，本地生成签名 URL 会失败。
 	alipayClientProvider = func() *alipayv3.ClientV3 {
-		return buildAlipayTestClient(t, server.URL)
+		return &alipayv3.ClientV3{}
 	}
 
 	insertAlipayControllerTestUser(t, 302, 0)

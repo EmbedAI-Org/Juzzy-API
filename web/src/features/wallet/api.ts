@@ -136,7 +136,7 @@ export async function requestStripePayment(
 }
 
 /**
- * Request Alipay direct (QR) payment
+ * 请求支付宝直连（电脑网站支付）的收银台跳转地址
  */
 export async function requestAlipayPayment(
   request: PaymentRequest
@@ -148,7 +148,7 @@ export async function requestAlipayPayment(
 }
 
 /**
- * Poll Alipay direct order status
+ * 查询支付宝直连订单状态
  */
 export async function getAlipayStatus(
   tradeNo: string

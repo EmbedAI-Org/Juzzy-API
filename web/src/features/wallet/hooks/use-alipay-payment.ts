@@ -18,12 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import i18next from 'i18next'
 import { useCallback, useState } from 'react'
+import { toast } from 'sonner'
 
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { isApiSuccess, requestAlipayPayment } from '../api'
-import { getPaymentErrorTranslation } from '../lib'
-import type { AlipayQrSession } from '../types'
+import { getPaymentErrorTranslation, isAlipayCheckoutUrl } from '../lib'
 
 function getErrorMessage(response: {
   message?: string
@@ -39,18 +39,18 @@ function getErrorMessage(response: {
 }
 
 /**
- * Hook for Alipay direct (当面付预下单) QR payment.
+ * 支付宝电脑网站支付 Hook。
  *
- * Creates a pending top-up order and returns the QR session; the QR dialog
- * polls the status endpoint until the order is paid, expired or closed.
+ * 点击确认支付时先同步打开新标签页，接口成功后再跳转到站内二维码支付页，
+ * 避免 await 之后 window.open 被浏览器拦截。
  */
 export function useAlipayPayment() {
   const [processing, setProcessing] = useState(false)
-  const [session, setSession] = useState<AlipayQrSession | null>(null)
 
   const startAlipayPayment = useCallback(
     async (topupAmount: number): Promise<boolean> => {
       setProcessing(true)
+      const payWindow = window.open('', '_blank')
       try {
         const response = await requestAlipayPayment({
           amount: Math.floor(topupAmount),
@@ -59,21 +59,34 @@ export function useAlipayPayment() {
         if (
           isApiSuccess(response) &&
           response.data?.trade_no &&
-          response.data?.qr_code
+          response.data?.pay_url
         ) {
-          setSession({
-            tradeNo: response.data.trade_no,
-            qrCode: response.data.qr_code,
-            payMoney: response.data.pay_money,
-          })
+          const payUrl = response.data.pay_url.trim()
+          if (!isAlipayCheckoutUrl(payUrl)) {
+            payWindow?.close()
+            toast.error(i18next.t('Invalid payment redirect URL'))
+            return false
+          }
+          const paymentUrl = new URL('/payment/alipay', window.location.origin)
+          paymentUrl.searchParams.set('trade_no', response.data.trade_no)
+          paymentUrl.hash = new URLSearchParams({
+            pay_url: payUrl,
+          }).toString()
+          if (payWindow) {
+            payWindow.location.replace(paymentUrl.toString())
+          } else {
+            window.location.href = paymentUrl.toString()
+          }
           return true
         }
+        payWindow?.close()
         handleServerError(response, undefined, {
           title:
             getPaymentErrorTranslation(response) ?? getErrorMessage(response),
         })
         return false
       } catch (error) {
+        payWindow?.close()
         handleServerError(error, i18next.t('Payment request failed'))
         return false
       } finally {
@@ -83,14 +96,5 @@ export function useAlipayPayment() {
     []
   )
 
-  const clearAlipaySession = useCallback(() => {
-    setSession(null)
-  }, [])
-
-  return {
-    processing,
-    session,
-    startAlipayPayment,
-    clearAlipaySession,
-  }
+  return { processing, startAlipayPayment }
 }

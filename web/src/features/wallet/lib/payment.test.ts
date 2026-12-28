@@ -19,15 +19,17 @@ For commercial licensing, please contact support@quantumnous.com
 import { describe, expect, test } from 'vitest'
 
 import { PAYMENT_TYPES } from '../constants'
+import type { TopupInfo } from '../types'
 import {
   dispatchSelectedPayment,
   getMinTopupAmount,
+  isAlipayCheckoutUrl,
   isAlipayDirectPayment,
+  isSafeHttpCheckoutUrl,
   isStripePayment,
   isWaffoPayment,
   isWaffoPancakePayment,
 } from './payment'
-import type { TopupInfo } from '../types'
 
 describe('payment type classification', () => {
   test('keeps Waffo and Waffo Pancake on their dedicated flows', () => {
@@ -41,6 +43,34 @@ describe('payment type classification', () => {
   test('recognizes Alipay direct separately from Epay Alipay', () => {
     expect(isAlipayDirectPayment(PAYMENT_TYPES.ALIPAY_DIRECT)).toBe(true)
     expect(isAlipayDirectPayment(PAYMENT_TYPES.ALIPAY)).toBe(false)
+  })
+
+  test('only allows http(s) checkout redirect URLs', () => {
+    expect(isSafeHttpCheckoutUrl('https://openapi.alipay.com/gateway.do')).toBe(
+      true
+    )
+    expect(isSafeHttpCheckoutUrl('http://pay.example.com/checkout')).toBe(true)
+    expect(isSafeHttpCheckoutUrl('javascript:alert(1)')).toBe(false)
+    expect(isSafeHttpCheckoutUrl('/relative/checkout')).toBe(false)
+    expect(isSafeHttpCheckoutUrl('')).toBe(false)
+  })
+
+  test('only allows Alipay production and sandbox gateway URLs', () => {
+    expect(
+      isAlipayCheckoutUrl('https://openapi.alipay.com/gateway.do?method=pay')
+    ).toBe(true)
+    expect(
+      isAlipayCheckoutUrl(
+        'https://openapi-sandbox.dl.alipaydev.com/gateway.do?method=pay'
+      )
+    ).toBe(true)
+    expect(isAlipayCheckoutUrl('http://openapi.alipay.com/gateway.do')).toBe(
+      false
+    )
+    expect(isAlipayCheckoutUrl('https://evil.example.com/gateway.do')).toBe(
+      false
+    )
+    expect(isAlipayCheckoutUrl('https://openapi.alipay.com/other')).toBe(false)
   })
 
   test('uses the Alipay direct minimum when it is the only method', () => {

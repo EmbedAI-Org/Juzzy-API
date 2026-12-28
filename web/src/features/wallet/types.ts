@@ -41,22 +41,13 @@ export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
 export type StripePaymentResponse = ApiResponse<{ pay_link: string }>
 export type AlipayPaymentResponse = ApiResponse<{
   trade_no: string
-  qr_code: string
+  pay_url: string
   pay_money: string
 }>
 export type AlipayStatusResponse = ApiResponse<{
   trade_no: string
   status: TopupStatus | 'failed'
 }>
-
-/**
- * Active Alipay QR payment session rendered by the QR dialog.
- */
-export interface AlipayQrSession {
-  tradeNo: string
-  qrCode: string
-  payMoney: string
-}
 export type AffiliateCodeResponse = ApiResponse<string>
 export type AffiliateTransferResponse = ApiResponse
 export type CreemPaymentResponse = ApiResponse<{ checkout_url: string }>

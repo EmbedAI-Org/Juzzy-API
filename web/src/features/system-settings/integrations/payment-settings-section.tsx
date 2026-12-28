@@ -1506,9 +1506,7 @@ export function PaymentSettingsSection({
                     {t('Alipay Direct Gateway')}
                   </h3>
                   <p className='text-muted-foreground text-sm'>
-                    {t(
-                      'Configuration for Alipay direct (当面付 QR code) payment'
-                    )}
+                    {t('Configuration for Alipay direct (PC website payment)')}
                   </p>
                 </div>
 
@@ -1529,9 +1527,14 @@ export function PaymentSettingsSection({
                       )}
                     </li>
                     <li>
+                      {t(
+                        'The Alipay merchant application must have the PC website payment product enabled.'
+                      )}
+                    </li>
+                    <li>
                       {currentFormValues.AlipaySandbox
                         ? t(
-                            'In sandbox mode an empty Notify URL is allowed, but settlement then relies on status polling while the QR dialog stays open. Configure a public HTTPS URL to test asynchronous notifications.'
+                            'In sandbox mode an empty Notify URL is allowed, but settlement then relies on the backend reconciliation task. Configure a public HTTPS URL to test asynchronous notifications.'
                           )
                         : t(
                             'In production mode, enabling Alipay requires a public http(s) Notify URL; when left blank, the server derives it from the callback address plus /api/alipay/notify. Localhost and private addresses are rejected.'
@@ -1658,9 +1661,7 @@ export function PaymentSettingsSection({
                           />
                         </FormControl>
                         <FormDescription>
-                          {t(
-                            'RSA2 application private key generated locally'
-                          )}
+                          {t('RSA2 application private key generated locally')}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>
@@ -1726,7 +1727,9 @@ export function PaymentSettingsSection({
                     name='AlipayAppCert'
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>{t('Application public key certificate')}</FormLabel>
+                        <FormLabel>
+                          {t('Application public key certificate')}
+                        </FormLabel>
                         <FormControl>
                           <Textarea
                             rows={6}
@@ -1739,9 +1742,7 @@ export function PaymentSettingsSection({
                           />
                         </FormControl>
                         <FormDescription>
-                          {t(
-                            'PEM content of appCertPublicKey_xxx.crt'
-                          )}
+                          {t('PEM content of appCertPublicKey_xxx.crt')}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>
@@ -1778,7 +1779,9 @@ export function PaymentSettingsSection({
                     name='AlipayPublicCert'
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>{t('Alipay public key certificate')}</FormLabel>
+                        <FormLabel>
+                          {t('Alipay public key certificate')}
+                        </FormLabel>
                         <FormControl>
                           <Textarea
                             rows={6}
@@ -1791,9 +1794,7 @@ export function PaymentSettingsSection({
                           />
                         </FormControl>
                         <FormDescription>
-                          {t(
-                            'PEM content of alipayCertPublicKey_RSA2.crt'
-                          )}
+                          {t('PEM content of alipayCertPublicKey_RSA2.crt')}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>

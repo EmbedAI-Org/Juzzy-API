@@ -46,6 +46,47 @@ export function getPaymentErrorTranslation(
   return getServerMessage(body)
 }
 
+const ALIPAY_GATEWAY_HOSTS = new Set([
+  'openapi.alipay.com',
+  'openapi-sandbox.dl.alipaydev.com',
+])
+
+/**
+ * 只允许后端返回的 http(s) 支付跳转地址，拒绝 javascript:、data: 等协议和相对路径。
+ */
+export function isSafeHttpCheckoutUrl(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) {
+    return false
+  }
+  try {
+    const u = new URL(trimmed)
+    return u.protocol === 'http:' || u.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 校验支付宝电脑网站支付链接，仅允许正式/沙箱网关地址。
+ */
+export function isAlipayCheckoutUrl(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) {
+    return false
+  }
+  try {
+    const u = new URL(trimmed)
+    return (
+      u.protocol === 'https:' &&
+      ALIPAY_GATEWAY_HOSTS.has(u.hostname.toLowerCase()) &&
+      u.pathname === '/gateway.do'
+    )
+  } catch {
+    return false
+  }
+}
+
 /**
  * Check if browser is Safari
  */
@@ -112,7 +153,7 @@ export function isWaffoPancakePayment(paymentType: string): boolean {
 }
 
 /**
- * Check if payment method is Alipay direct (QR precreate flow)
+ * 判断支付方式是否为支付宝直连（电脑网站支付流程）
  */
 export function isAlipayDirectPayment(paymentType: string): boolean {
   return paymentType === PAYMENT_TYPES.ALIPAY_DIRECT

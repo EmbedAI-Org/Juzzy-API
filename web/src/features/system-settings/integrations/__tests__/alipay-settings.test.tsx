@@ -122,6 +122,19 @@ async function openAlipayTab(values: Partial<PaymentValues> = {}) {
 afterEach(() => vi.restoreAllMocks())
 
 describe('Alipay direct settings', () => {
+  it('describes PC website payment and its required product', async () => {
+    await openAlipayTab()
+
+    expect(
+      screen.getByText('Configuration for Alipay direct (PC website payment)')
+    ).toBeVisible()
+    expect(
+      screen.getByText(
+        'The Alipay merchant application must have the PC website payment product enabled.'
+      )
+    ).toBeVisible()
+  })
+
   it('rejects a Notify URL with query parameters before submitting', async () => {
     const request = vi
       .spyOn(api, 'put')
@@ -176,7 +189,7 @@ describe('Alipay direct settings', () => {
 
     expect(
       screen.getByText(
-        'In sandbox mode an empty Notify URL is allowed, but settlement then relies on status polling while the QR dialog stays open. Configure a public HTTPS URL to test asynchronous notifications.'
+        'In sandbox mode an empty Notify URL is allowed, but settlement then relies on the backend reconciliation task. Configure a public HTTPS URL to test asynchronous notifications.'
       )
     ).toBeVisible()
   })

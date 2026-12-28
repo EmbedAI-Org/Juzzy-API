@@ -35,8 +35,7 @@ const (
 
 	alipayStatusQueryMinInterval = 2 * time.Second
 	alipayQueryTimeout           = 10 * time.Second
-	alipayPrecreateTimeout       = 15 * time.Second
-	// 与前端二维码弹窗的 15 分钟超时保持一致；Alipay 要求 time_expire 使用北京时间。
+	// 订单支付有效期 15 分钟；Alipay 要求 time_expire 使用北京时间。
 	alipayPayValidDuration = 15 * time.Minute
 	// 本地查单节流记录超过该时长未更新后清理，避免大量放弃支付的订单导致 map 持续增长。
 	alipayQueryTimeRetention = time.Hour
@@ -220,8 +219,8 @@ func expirePendingAlipayTopUp(tradeNo string) {
 	}
 }
 
-// RequestAlipayPay 创建支付宝当面付预下单（沙箱/正式由 AlipaySandbox 决定），
-// 返回给前端渲染二维码的 qr_code 与本地订单号。
+// RequestAlipayPay 创建支付宝电脑网站支付订单（沙箱/正式由 AlipaySandbox 决定），
+// 返回本地签名生成的收银台 pay_url 与本地订单号，供前端跳转支付宝收银台。
 func RequestAlipayPay(c *gin.Context) {
 	ctx := c.Request.Context()
 	var req AlipayPayRequest
@@ -291,28 +290,19 @@ func RequestAlipayPay(c *gin.Context) {
 		bm.Set("notify_url", notifyURL)
 	}
 	bm.Set("time_expire", time.Now().In(alipayTimeZone).Add(alipayPayValidDuration).Format("2006-01-02 15:04:05"))
+	// 使用 iframe 前置模式，商户页面中只展示二维码。
+	bm.Set("qr_pay_mode", "4")
+	bm.Set("qrcode_width", 280)
 
-	precreateCtx, cancelPrecreate := context.WithTimeout(ctx, alipayPrecreateTimeout)
-	defer cancelPrecreate()
-	preResp, err := client.TradePrecreate(precreateCtx, bm)
+	payURL, err := client.TradePagePay(ctx, bm)
 	if err != nil {
-		logger.LogError(ctx, common.LogText("Alipay precreate failed user_id=%d trade_no=%s amount=%d error=%q", id, tradeNo, req.Amount, err.Error()))
+		logger.LogError(ctx, common.LogText("Alipay page pay failed user_id=%d trade_no=%s amount=%d error=%q", id, tradeNo, req.Amount, err.Error()))
 		expirePendingAlipayTopUp(tradeNo)
 		paymentError(c, common.NewMessage("Failed to start payment"))
 		return
 	}
-	if preResp == nil || preResp.StatusCode != http.StatusOK || strings.TrimSpace(preResp.QrCode) == "" {
-		code, message := "", ""
-		if preResp != nil {
-			code = preResp.ErrResponse.Code
-			message = preResp.ErrResponse.Message
-		}
-		logger.LogError(ctx, common.LogText("Alipay precreate rejected user_id=%d trade_no=%s amount=%d status_code=%d code=%q message=%q", id, tradeNo, req.Amount, func() int {
-			if preResp == nil {
-				return 0
-			}
-			return preResp.StatusCode
-		}(), code, message))
+	if strings.TrimSpace(payURL) == "" {
+		logger.LogError(ctx, common.LogText("Alipay page pay returned empty URL user_id=%d trade_no=%s amount=%d", id, tradeNo, req.Amount))
 		expirePendingAlipayTopUp(tradeNo)
 		paymentError(c, common.NewMessage("Failed to start payment"))
 		return
@@ -323,7 +313,7 @@ func RequestAlipayPay(c *gin.Context) {
 		"message": "success",
 		"data": gin.H{
 			"trade_no":  tradeNo,
-			"qr_code":   preResp.QrCode,
+			"pay_url":   payURL,
 			"pay_money": payAmount.StringFixed(2),
 		},
 	})

@@ -25,7 +25,6 @@ import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
-import { AlipayQrDialog } from './components/dialogs/alipay-qr-dialog'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
@@ -111,12 +110,8 @@ export function Wallet(props: WalletProps) {
   const { processing: waffoProcessing, processWaffoPayment } = useWaffoPayment()
   const { processing: pancakeProcessing, processWaffoPancakePayment } =
     useWaffoPancakePayment()
-  const {
-    processing: alipayProcessing,
-    session: alipaySession,
-    startAlipayPayment,
-    clearAlipaySession,
-  } = useAlipayPayment()
+  const { processing: alipayProcessing, startAlipayPayment } =
+    useAlipayPayment()
 
   // Fetch and refresh user data
   const fetchUser = useCallback(async () => {
@@ -136,6 +131,22 @@ export function Wallet(props: WalletProps) {
 
   useEffect(() => {
     fetchUser()
+  }, [fetchUser])
+
+  useEffect(() => {
+    // 新标签页支付成功后通知当前钱包页刷新余额。
+    const handlePaymentSuccess = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return
+      if (
+        event.data &&
+        typeof event.data === 'object' &&
+        event.data.type === 'alipay-payment-success'
+      ) {
+        void fetchUser()
+      }
+    }
+    window.addEventListener('message', handlePaymentSuccess)
+    return () => window.removeEventListener('message', handlePaymentSuccess)
   }, [fetchUser])
 
   useEffect(() => {
@@ -299,11 +310,6 @@ export function Wallet(props: WalletProps) {
     []
   )
 
-  const handleAlipaySuccess = useCallback(() => {
-    clearAlipaySession()
-    void fetchUser()
-  }, [clearAlipaySession, fetchUser])
-
   return (
     <>
       <SectionPageLayout>
@@ -383,10 +389,7 @@ export function Wallet(props: WalletProps) {
         paymentMethod={selectedPaymentMethod}
         calculating={calculating}
         processing={
-          processing ||
-          waffoProcessing ||
-          pancakeProcessing ||
-          alipayProcessing
+          processing || waffoProcessing || pancakeProcessing || alipayProcessing
         }
         discountRate={getDiscountRate()}
         usdExchangeRate={effectiveUsdExchangeRate}
@@ -411,15 +414,6 @@ export function Wallet(props: WalletProps) {
         onConfirm={handleCreemConfirm}
         product={selectedCreemProduct}
         processing={creemProcessing}
-      />
-
-      <AlipayQrDialog
-        open={!!alipaySession}
-        onOpenChange={(open) => {
-          if (!open) clearAlipaySession()
-        }}
-        session={alipaySession}
-        onSuccess={handleAlipaySuccess}
       />
     </>
   )
