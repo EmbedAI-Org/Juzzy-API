@@ -137,4 +137,5 @@ networks:
     driver: bridge
 
   juzzy-nginx:
-    external: true
+    name: juzzy-nginx
+    driver: bridge
