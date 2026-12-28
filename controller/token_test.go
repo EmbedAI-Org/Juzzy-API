@@ -108,8 +108,14 @@ func openTokenControllerTestDB(t *testing.T) *gorm.DB {
 func migrateTokenControllerTestDB(t *testing.T, db *gorm.DB) {
 	t.Helper()
 
-	if err := db.AutoMigrate(&model.Token{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Token{}); err != nil {
 		t.Fatalf("failed to migrate token table: %v", err)
+	}
+	for _, id := range []int{1, 2} {
+		user := &model.User{Id: id, TenantId: 1, Username: fmt.Sprintf("token-user-%d", id), AffCode: fmt.Sprintf("token-aff-%d", id)}
+		if err := db.Create(user).Error; err != nil {
+			t.Fatalf("failed to create token owner: %v", err)
+		}
 	}
 }
 
@@ -393,7 +399,7 @@ func runTokenMigrationCompatibilityTest(t *testing.T, db *gorm.DB, dialect strin
 		Group:              "default",
 		CrossGroupRetry:    false,
 	}
-	if err := db.Create(&inserted).Error; err != nil {
+	if err := db.Session(&gorm.Session{SkipHooks: true}).Create(&inserted).Error; err != nil {
 		t.Fatalf("failed to insert long token after migration: %v", err)
 	}
 

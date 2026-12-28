@@ -86,6 +86,24 @@ type TenantSetting struct {
 	UpdatedAt int64  `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
+func (member *TenantMember) BeforeCreate(tx *gorm.DB) error {
+	return validateUserTenantOwnership(tx, member.TenantId, member.UserId)
+}
+
+func validateUserTenantOwnership(tx *gorm.DB, tenantID int64, userID int) error {
+	if tx == nil || tenantID <= 0 || userID <= 0 {
+		return ErrTenantOwnershipMismatch
+	}
+	var user User
+	if err := tx.Select("id", "tenant_id").First(&user, userID).Error; err != nil {
+		return err
+	}
+	if user.TenantId != tenantID {
+		return ErrTenantOwnershipMismatch
+	}
+	return nil
+}
+
 func normalizeTenantEmail(email string) *string {
 	email = strings.TrimSpace(email)
 	if email == "" {

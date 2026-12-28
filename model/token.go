@@ -38,14 +38,17 @@ type Token struct {
 }
 
 func (token *Token) BeforeCreate(tx *gorm.DB) error {
-	if token.TenantId == 0 && token.UserId != 0 {
-		var user User
-		if err := tx.Select("id", "tenant_id").First(&user, token.UserId).Error; err == nil {
-			token.TenantId = user.TenantId
-		}
+	if token.UserId == 0 {
+		return errors.New("token user is required")
+	}
+	var user User
+	if err := tx.Select("id", "tenant_id").First(&user, token.UserId).Error; err != nil {
+		return err
 	}
 	if token.TenantId == 0 {
-		token.TenantId = GetPlatformTenantId()
+		token.TenantId = user.TenantId
+	} else if token.TenantId != user.TenantId {
+		return ErrTenantOwnershipMismatch
 	}
 	if token.TenantId == 0 {
 		return errors.New("token tenant is required")
@@ -244,6 +247,12 @@ func ValidateUserToken(key string) (token *Token, err error) {
 	}
 	token, err = GetTokenByKey(key, false)
 	if err == nil {
+		// Phase 01 serves only the platform tenant. Cached and database tokens
+		// must also agree with their owner's tenant before any status/quota check.
+		owner, ownerErr := GetUserCache(token.UserId)
+		if token.TenantId <= 0 || token.TenantId != ResolvePlatformTenantId() || ownerErr != nil || owner.TenantId != token.TenantId {
+			return token, ErrTokenInvalid
+		}
 		if token.Status == common.TokenStatusExhausted ||
 			token.Status == common.TokenStatusExpired ||
 			token.Status != common.TokenStatusEnabled {

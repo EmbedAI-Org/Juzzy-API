@@ -44,8 +44,10 @@ func TestTokenAllowUserQuotaQueryRoundTripsThroughRedisHashCache(t *testing.T) {
 func TestTokenUpdateSynchronouslyNarrowsPreheatedAutoGroupsCache(t *testing.T) {
 	truncateTables(t)
 	useUserCacheMiniRedis(t)
+	owner := createReserveTestUser(t, 0)
 	token := Token{
-		UserId:          7,
+		UserId:          owner.Id,
+		TenantId:        owner.TenantId,
 		Key:             "token-auto-groups-update-cache-key",
 		Name:            "auto-cache-update",
 		Status:          common.TokenStatusEnabled,

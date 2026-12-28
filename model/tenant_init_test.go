@@ -309,6 +309,9 @@ func TestInitPlatformRejectsInvalidExistingPointers(t *testing.T) {
 	}{
 		{"missing site", func(tenant *Tenant, _ *TenantDomain, _ *TenantDomain) { tenant.ActiveDomainId = nil }},
 		{"missing api", func(tenant *Tenant, _ *TenantDomain, _ *TenantDomain) { tenant.ActiveApiDomainId = nil }},
+		{"both missing", func(tenant *Tenant, _ *TenantDomain, _ *TenantDomain) {
+			tenant.ActiveDomainId, tenant.ActiveApiDomainId = nil, nil
+		}},
 		{"same pointers", func(tenant *Tenant, site *TenantDomain, _ *TenantDomain) { tenant.ActiveApiDomainId = &site.Id }},
 		{"swapped", func(tenant *Tenant, site *TenantDomain, api *TenantDomain) {
 			tenant.ActiveDomainId, tenant.ActiveApiDomainId = &api.Id, &site.Id
@@ -368,6 +371,24 @@ func TestUserTenantConstraints(t *testing.T) {
 		require.NoError(t, DB.Create(&user).Error)
 		assert.Nil(t, user.NormalizedEmail)
 	}
+
+	mismatchedBinding := UserOAuthBinding{TenantId: GetPlatformTenantId(), UserId: crossTenant.Id, ProviderId: 19, ProviderUserId: "cross-user"}
+	require.ErrorIs(t, CreateUserOAuthBinding(&mismatchedBinding), ErrTenantOwnershipMismatch)
+	require.ErrorIs(t, ClaimExternalIdentityWithTx(DB, GetPlatformTenantId(), "review", "cross-user", crossTenant.Id), ErrTenantOwnershipMismatch)
+	require.ErrorIs(t, DB.Create(&TenantMember{TenantId: GetPlatformTenantId(), UserId: crossTenant.Id, Role: "member"}).Error, ErrTenantOwnershipMismatch)
+	mismatchedToken := Token{TenantId: GetPlatformTenantId(), UserId: crossTenant.Id, Key: "mismatched-token", Name: "mismatch"}
+	require.ErrorIs(t, mismatchedToken.Insert(), ErrTenantOwnershipMismatch)
+
+	validOtherToken := Token{TenantId: other.Id, UserId: crossTenant.Id, Key: "other-tenant-token", Name: "other", Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 1}
+	require.NoError(t, validOtherToken.Insert())
+	_, err := ValidateUserToken(validOtherToken.Key)
+	assert.ErrorIs(t, err, ErrTokenInvalid)
+
+	validBinding := UserOAuthBinding{TenantId: other.Id, UserId: crossTenant.Id, ProviderId: 20, ProviderUserId: "legacy-mismatch"}
+	require.NoError(t, DB.Create(&validBinding).Error)
+	require.NoError(t, DB.Model(&UserOAuthBinding{}).Where("id = ?", validBinding.Id).UpdateColumn("tenant_id", GetPlatformTenantId()).Error)
+	_, err = GetUserByOAuthBinding(GetPlatformTenantId(), 20, "legacy-mismatch")
+	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }
 
 func TestRootBootstrapActivation(t *testing.T) {

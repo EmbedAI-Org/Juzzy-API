@@ -18,12 +18,17 @@ type UserOAuthBinding struct {
 }
 
 func populateOAuthBindingTenant(tx *gorm.DB, binding *UserOAuthBinding) error {
-	if binding.TenantId == 0 && binding.UserId != 0 {
-		var user User
-		if err := tx.Select("id", "tenant_id").First(&user, binding.UserId).Error; err != nil {
-			return err
-		}
+	if binding.UserId == 0 {
+		return errors.New("OAuth binding user is required")
+	}
+	var user User
+	if err := tx.Select("id", "tenant_id").First(&user, binding.UserId).Error; err != nil {
+		return err
+	}
+	if binding.TenantId == 0 {
 		binding.TenantId = user.TenantId
+	} else if binding.TenantId != user.TenantId {
+		return ErrTenantOwnershipMismatch
 	}
 	if binding.TenantId == 0 {
 		return errors.New("OAuth binding tenant is required")
@@ -41,15 +46,23 @@ func (UserOAuthBinding) TableName() string {
 
 // GetUserOAuthBindingsByUserId returns all OAuth bindings for a user
 func GetUserOAuthBindingsByUserId(userId int) ([]*UserOAuthBinding, error) {
+	ownership := UserOAuthBinding{UserId: userId}
+	if err := populateOAuthBindingTenant(DB, &ownership); err != nil {
+		return nil, err
+	}
 	var bindings []*UserOAuthBinding
-	err := DB.Where("user_id = ?", userId).Find(&bindings).Error
+	err := DB.Where("tenant_id = ? AND user_id = ?", ownership.TenantId, userId).Find(&bindings).Error
 	return bindings, err
 }
 
 // GetUserOAuthBinding returns a specific binding for a user and provider
 func GetUserOAuthBinding(userId, providerId int) (*UserOAuthBinding, error) {
+	ownership := UserOAuthBinding{UserId: userId}
+	if err := populateOAuthBindingTenant(DB, &ownership); err != nil {
+		return nil, err
+	}
 	var binding UserOAuthBinding
-	err := DB.Where("user_id = ? AND provider_id = ?", userId, providerId).First(&binding).Error
+	err := DB.Where("tenant_id = ? AND user_id = ? AND provider_id = ?", ownership.TenantId, userId, providerId).First(&binding).Error
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +78,7 @@ func GetUserByOAuthBinding(tenantID int64, providerId int, providerUserId string
 	}
 
 	var user User
-	err = DB.First(&user, binding.UserId).Error
+	err = DB.Where("id = ? AND tenant_id = ?", binding.UserId, tenantID).First(&user).Error
 	if err != nil {
 		return nil, err
 	}

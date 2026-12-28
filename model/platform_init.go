@@ -229,26 +229,34 @@ func normalizePlatformOrigin(raw, host string) (string, error) {
 	return parsed.Scheme + "://" + normalizedHost, nil
 }
 
-func InitPlatformData() error {
+func loadPlatformEnvironment() (platformDomainConfig, platformDomainConfig, string, error) {
 	site, err := loadPlatformDomainConfig(TenantDomainPurposeSite)
 	if err != nil {
-		return err
+		return platformDomainConfig{}, platformDomainConfig{}, "", err
 	}
 	api, err := loadPlatformDomainConfig(TenantDomainPurposeAPI)
 	if err != nil {
-		return err
+		return platformDomainConfig{}, platformDomainConfig{}, "", err
 	}
 	if site.Host == api.Host {
-		return errors.New("platform site and API hosts must be different")
+		return platformDomainConfig{}, platformDomainConfig{}, "", errors.New("platform site and API hosts must be different")
 	}
 	rootEmail := strings.TrimSpace(os.Getenv("ROOT_EMAIL"))
 	address, err := mail.ParseAddress(rootEmail)
 	if err != nil || address.Address != rootEmail || len(rootEmail) > 320 {
-		return errors.New("ROOT_EMAIL must be a valid email address")
+		return platformDomainConfig{}, platformDomainConfig{}, "", errors.New("ROOT_EMAIL must be a valid email address")
+	}
+	return site, api, rootEmail, nil
+}
+
+func InitPlatformData() error {
+	site, api, rootEmail, err := loadPlatformEnvironment()
+	if err != nil {
+		return err
 	}
 
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		tenant, err := initPlatformTenant(tx)
+		tenant, created, err := initPlatformTenant(tx)
 		if err != nil {
 			return err
 		}
@@ -270,6 +278,9 @@ func InitPlatformData() error {
 			return errors.New("platform tenant is not enabled")
 		}
 		if tenant.ActiveDomainId == nil || tenant.ActiveApiDomainId == nil {
+			if !created {
+				return errors.New("existing platform tenant has uninitialized domain pointers; refusing to repair them")
+			}
 			if tenant.ActiveDomainId != nil || tenant.ActiveApiDomainId != nil {
 				return errors.New("platform domain pointers must be initialized together; refusing to repair a partial pointer state")
 			}
@@ -301,19 +312,21 @@ func InitPlatformData() error {
 	return err
 }
 
-func initPlatformTenant(tx *gorm.DB) (*Tenant, error) {
+func initPlatformTenant(tx *gorm.DB) (*Tenant, bool, error) {
 	candidate := Tenant{Code: "platform", Type: TenantTypePlatform, Name: "Juzzy", PlatformName: common.SystemName, Status: TenantStatusEnabled}
-	if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "code"}}, DoNothing: true}).Create(&candidate).Error; err != nil {
-		return nil, err
+	result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "code"}}, DoNothing: true}).Create(&candidate)
+	if result.Error != nil {
+		return nil, false, result.Error
 	}
+	created := result.RowsAffected == 1
 	var tenant Tenant
 	if err := tx.Where("code = ?", "platform").First(&tenant).Error; err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if tenant.Type != TenantTypePlatform {
-		return nil, errors.New("platform tenant code is occupied by another tenant type")
+		return nil, false, errors.New("platform tenant code is occupied by another tenant type")
 	}
-	return &tenant, nil
+	return &tenant, created, nil
 }
 
 func initPlatformDomain(tx *gorm.DB, tenantID int64, config platformDomainConfig) (*TenantDomain, error) {

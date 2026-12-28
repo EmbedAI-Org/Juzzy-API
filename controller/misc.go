@@ -258,7 +258,7 @@ func SendPasswordResetEmail(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	if user, err := model.GetUniqueUserByEmail(email); err == nil {
+	if user, err := model.GetUniqueUserByEmail(email); err == nil && user.Status == common.UserStatusEnabled {
 		storedEmail := model.NormalizeEmail(user.Email)
 		if storedEmail != "" && storedEmail == email {
 			code := common.GenerateVerificationCode(0)
@@ -320,7 +320,7 @@ func ResetPassword(c *gin.Context) {
 	password := common.GenerateVerificationCode(12)
 	err = model.ResetUserPasswordByEmail(req.Email, password)
 	if err != nil {
-		if errors.Is(err, model.ErrEmailNotFound) || errors.Is(err, model.ErrEmailAmbiguous) {
+		if errors.Is(err, model.ErrEmailNotFound) || errors.Is(err, model.ErrEmailAmbiguous) || errors.Is(err, model.ErrUserNotActive) {
 			common.ApiErrorT(c, "Password reset link is invalid or has expired")
 			return
 		}

@@ -171,3 +171,48 @@ func TestRootBootstrapHTTPSecurityBoundaries(t *testing.T) {
 	legacy := rootBootstrapRequest(t, router, "/api/setup", `{"username":"root","password":"123456","confirmPassword":"123456"}`, "site.test", "https://site.test", nil)
 	assert.Equal(t, http.StatusGone, legacy.Code)
 }
+
+func TestPendingRootCannotResetPassword(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router, _ := setupRootBootstrapHTTPTest(t)
+	router.POST("/fixture-reset", ResetPassword)
+	var root model.User
+	require.NoError(t, model.DB.Where("username = ?", "root").First(&root).Error)
+	require.Empty(t, root.Password)
+	code := common.GenerateVerificationCode(0)
+	common.RegisterVerificationCodeWithKey(model.NormalizeEmail(root.Email), code, common.PasswordResetPurpose)
+	body := `{"email":"` + root.Email + `","token":"` + code + `"}`
+	response := rootBootstrapRequest(t, router, "/fixture-reset", body, "site.test", "https://site.test", nil)
+	assert.Equal(t, http.StatusOK, response.Code)
+	var result struct {
+		Success bool `json:"success"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	assert.False(t, result.Success)
+	require.NoError(t, model.DB.First(&root, root.Id).Error)
+	assert.Empty(t, root.Password)
+}
+
+func TestSetupStatusReflectsActivationFromAnotherProcess(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router, token := setupRootBootstrapHTTPTest(t)
+	claim, err := model.ClaimRootBootstrap(token)
+	require.NoError(t, err)
+	enrollment, err := model.EnrollRootBootstrap(claim.SessionToken, claim.CSRFToken, "Other-Process-Password-123!")
+	require.NoError(t, err)
+	code, err := totp.GenerateCode(enrollment.Secret, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, model.ActivateRootBootstrap(claim.SessionToken, claim.CSRFToken, enrollment.FlowToken, code))
+	constant.Setup = false
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/setup", nil))
+	require.Equal(t, http.StatusOK, response.Code)
+	var result struct {
+		Data Setup `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	assert.True(t, result.Data.Status)
+	assert.False(t, result.Data.RootBootstrapPending)
+	assert.True(t, constant.Setup)
+}

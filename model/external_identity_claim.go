@@ -31,6 +31,10 @@ func (ExternalIdentityClaim) TableName() string {
 	return "external_identity_claims"
 }
 
+func (claim *ExternalIdentityClaim) BeforeCreate(tx *gorm.DB) error {
+	return validateUserTenantOwnership(tx, claim.TenantId, claim.UserId)
+}
+
 // ClaimExternalIdentityWithTx atomically claims a provider subject for one
 // user. Repeating the exact mapping is idempotent; every competing subject or
 // user is rejected. Ownership is read back instead of trusting RowsAffected,

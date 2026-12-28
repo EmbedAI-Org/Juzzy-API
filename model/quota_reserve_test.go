@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -28,8 +29,16 @@ func createReserveTestUser(t *testing.T, quota int64) User {
 
 func createReserveTestToken(t *testing.T, remainQuota int64) Token {
 	t.Helper()
+	var owner User
+	err := DB.Order("id").First(&owner).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		owner = createReserveTestUser(t, 0)
+	} else {
+		require.NoError(t, err)
+	}
 	token := Token{
-		UserId:      1,
+		UserId:      owner.Id,
+		TenantId:    owner.TenantId,
 		Key:         "reserve-token-" + common.GetRandomString(8),
 		Name:        "reserve-test",
 		Status:      common.TokenStatusEnabled,

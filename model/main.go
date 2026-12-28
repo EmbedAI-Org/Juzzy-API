@@ -179,13 +179,22 @@ func InitDB() (err error) {
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
 		if !common.IsMasterNode {
-			// Only the master node migrates. Every node validates the current
-			// platform and both domain pointers before accepting traffic.
+			// Only the master node migrates. Every node validates its complete
+			// platform environment and the persisted pointers before serving.
+			site, api, _, err := loadPlatformEnvironment()
+			if err != nil {
+				return err
+			}
 			if err := EnsureLegacyAccessTokenRetireAt(common.GetTimestamp()); err != nil {
 				common.SysError(common.LogText("initialize legacy access token deadline: %s", err.Error()))
 			}
-			_, err := loadPlatformTenant()
-			return err
+			if _, err := loadPlatformTenant(); err != nil {
+				return err
+			}
+			if GetPlatformSiteOrigin() != site.PublicOrigin || GetPlatformAPIOrigin() != api.PublicOrigin {
+				return fmt.Errorf("node platform origins do not match the persisted site/API domains")
+			}
+			return nil
 		}
 		if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
 			//_, _ = sqlDB.Exec("ALTER TABLE channels MODIFY model_mapping TEXT;") // TODO: delete this line when most users have upgraded

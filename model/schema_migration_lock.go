@@ -28,6 +28,9 @@ func withSchemaMigrationLock(db *gorm.DB, dbType common.DatabaseType, fn func() 
 	if err != nil {
 		return err
 	}
+	if sqlDB.Stats().MaxOpenConnections == 1 {
+		return errors.New("SQL_MAX_OPEN_CONNS=1 is unsupported for PostgreSQL/MySQL master migration; set it to at least 2")
+	}
 	conn, err := sqlDB.Conn(context.Background())
 	if err != nil {
 		return fmt.Errorf("acquire schema migration connection: %w", err)

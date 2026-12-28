@@ -1250,15 +1250,32 @@ func ResetUserPasswordByEmail(email string, password string) error {
 	if err != nil {
 		return err
 	}
+	if user.Status != common.UserStatusEnabled {
+		return ErrUserNotActive
+	}
 	hashedPassword, err := common.HashAccountPassword(password)
 	if err != nil {
 		return err
 	}
 	if err = DB.Transaction(func(tx *gorm.DB) error {
+		var locked User
+		if err := lockForUpdate(tx).Select("id", "status").First(&locked, user.Id).Error; err != nil {
+			return err
+		}
+		if locked.Status != common.UserStatusEnabled {
+			return ErrUserNotActive
+		}
 		if _, err := IncrementUserAuthVersionWithTx(tx, user.Id); err != nil {
 			return err
 		}
-		return tx.Model(&User{}).Where("id = ?", user.Id).Update("password", hashedPassword).Error
+		result := tx.Model(&User{}).Where("id = ? AND status = ?", user.Id, common.UserStatusEnabled).Update("password", hashedPassword)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrUserNotActive
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
