@@ -18,12 +18,14 @@
 
 ### 3.1 统一价格解析器（新增 `relay/helper/tenant_price.go` 或 `service/tenant_pricing.go`）
 
-输入销售租户、模型、用户分组/实际使用分组、执行插件、最终映射模型、可选中心选择；输出完整 `PricingValues`/`PriceData`、有效表达式、usage schema、价格版本、Token 售价约束版本、`quota_per_unit` 快照。
+输入销售租户、模型、用户分组/实际使用分组、执行插件、最终映射模型、可选中心选择；输出完整 `PricingValues`/`PriceData`、有效表达式、usage schema、价格版本、Token 售价约束版本、`quota_per_unit` 快照、`pricing_evaluated_at` 及表达式实际需要的白名单请求上下文快照。
 
 - 具智主站中心选择为空 = 自动调度用平台默认价；非空 = 指定中心用中心变体价（服务端校验授权）。最终供应方不是自动调度定价输入，最终结算不改用中心变体价。
 - 价格页/预扣/任务提交/最终结算/表达式兼容校验全部走该解析器，不各自拼接继承规则。
 - 纳入统一入口的现有读取：`GetModelPrice/GetModelRatio/GetModelRatioOrPrice/GetDefaultModelPriceMap/HasConfiguredModelRatio`、`GetGroupGroupRatio/GetGroupRatio`、`GetCompletionRatio/GetCompletionRatioInfo/GetCacheRatio/GetCreateCacheRatio/GetImageRatio/GetAudioRatio/GetAudioCompletionRatio`、`FormatMatchingModelName/HasModelBillingConfig/HasPriceOrRatioEntry`。归一化规则保持全局一致，配置结果按租户解析。
 - `relay/helper/price.go` 只通过解析器在预扣前取得销售价 + 约束版本写 `RelayInfo`；同一操作内实际供应中心改变时终端销售价与约束快照不变。
+- `pricing_evaluated_at` 固定为操作原始 `created_at`；`pkg/billingexpr` 的 `hour/minute/weekday/month/day` 改为从快照时间求值，预扣、结算、补扣、退款、迟到调整和恢复不得读取 `time.Now()` 产生另一价格分支。
+- 编译时提取表达式实际引用的 `header` 键和 `param` 路径，只持久化这些白名单标量及必要计费标量；所有结算和恢复用其重建完整 `RequestInput`，而非只恢复 Usage。敏感请求头、认证秘密、提示词、图片和正文不得进入快照或日志。
 
 ### 3.2 售价边界与指纹（`model/model_token_price_policy.go`、`service/`）
 
@@ -41,8 +43,8 @@
 
 ### 3.4 任务价格（`service/task_billing.go`、`relay/relay_task.go`）
 
-- 任务提交确定执行插件后，把最终表达式、版本、usage schema、CNY 租户模型价、`quota_per_unit`、`operation_id` 写入 `TaskBillingContext` 与计费操作。
-- 自动重试只进入兼容冻结表达式与 usage schema 的供应方，不切换插件重读另一份价；不兼容返回错误或留在原供应路径。
+- 任务提交确定执行插件后，把最终表达式、版本、usage schema、CNY 租户模型价、`quota_per_unit`、`operation_id`、`pricing_evaluated_at` 和白名单 `header/param` 请求上下文写入 `TaskBillingContext` 与计费操作。
+- 自动重试只进入兼容冻结表达式与 usage schema 的供应方，不切换插件重读另一份价；不兼容返回错误或留在原供应路径。任务完成、轮询恢复和崩溃恢复都把冻结请求上下文与最新 Usage 一起传给表达式求值。
 
 ### 3.5 多节点同步（`model/system_sync_task.go`）
 
@@ -75,7 +77,7 @@
 - [ ] 不能绕过边界：不同阶梯、输入/输出/缓存/图片/音频、任务 Token、分组与请求倍率最终成交单价都不越界。
 - [ ] 改边界与改价冲突：并发修改不能绕过校验，越界拒绝或同事务停用受影响模型。
 - [ ] 版本一致：任一边界变化 `row_version` 递增、模型级指纹改变，不同节点同配置同指纹。
-- [ ] 缓存与快照：落后节点不用旧缓存放行新操作；改价后旧操作保留原价格与约束快照。
+- [ ] 缓存与快照：落后节点不用旧缓存放行新操作；改价后旧操作保留原价格与约束快照；预扣、结算和恢复跨小时/跨日仍使用同一 `pricing_evaluated_at`，任务恢复能重放表达式引用的白名单 `header/param` 分支且不保存秘密或正文。
 - [ ] 主站价格选择：自动调度用平台默认价、指定中心用变体价；重试换中心仍按默认价结算不补退价差；无默认价不能自动调度。
 
 ## 7. 测试用例与自动化验证
@@ -95,6 +97,9 @@
 
 `model/system_sync_task_test.go`（新/扩展）：
 - `TestTenantPricingRevisionFallback`：落后节点不用旧缓存，直接读库；追平后价格页与路由同版本。
+
+`service/tenant_pricing_test.go` / 现有任务计费测试：
+- `TestFrozenExpressionEvaluationContext`：同一快照跨小时、跨日、补扣、退款及任务恢复均命中相同时间分支；`header/param` 白名单分支在只带 Usage 的完成求值之外完整恢复，敏感上下文不落快照。
 
 ### 并发/故障
 
@@ -157,7 +162,7 @@ type TenantModelPricing struct {
 ```go
 func ResolveTenantPrice(ctx context.Context, req TenantPriceRequest) (*PriceData, PricingValues, error)
 // 输入：销售租户、模型、用户分组/实际使用分组、执行插件、最终映射模型、可选中心选择
-// 输出：完整 PriceData/PricingValues、有效表达式、usage schema、价格版本、Token 售价约束版本、quota_per_unit 快照
+// 输出：完整 PriceData/PricingValues、有效表达式、usage schema、价格版本、Token 售价约束版本、quota_per_unit、pricing_evaluated_at 与白名单请求上下文快照
 ```
 
 - 具智主站中心选择为空 = 自动调度用平台默认价；非空 = 指定中心用中心变体价（服务端校验授权）。最终供应方不是自动调度定价输入，最终结算不改用中心变体价。
@@ -177,7 +182,7 @@ func ResolveTenantPrice(ctx context.Context, req TenantPriceRequest) (*PriceData
 
 ### 8.5 任务价格（`service/task_billing.go`、`relay/relay_task.go`）
 
-- 任务提交确定执行插件后，把最终表达式、版本、usage schema、CNY 租户模型价、`quota_per_unit`、`operation_id` 写入 `TaskBillingContext` 与计费操作；自动重试只进入兼容冻结表达式与 usage schema 的供应方，不切换插件重读另一份价。
+- 任务提交确定执行插件后，把最终表达式、版本、usage schema、CNY 租户模型价、`quota_per_unit`、`operation_id`、`pricing_evaluated_at` 和白名单 `header/param` 请求上下文写入 `TaskBillingContext` 与计费操作；自动重试只进入兼容冻结表达式与 usage schema 的供应方，不切换插件重读另一份价；完成与恢复同时恢复请求上下文和 Usage。
 
 ### 8.6 多节点同步（`model/system_sync_task.go`）
 
@@ -195,7 +200,7 @@ func ResolveTenantPrice(ctx context.Context, req TenantPriceRequest) (*PriceData
 | `setting/ratio_setting/*.go` | 全局读取函数保留为解析器的具智默认配置与继承回退，relay 不再直接调用 |
 | `relay/helper/price.go` | `ModelPriceHelper`/`modelPriceHelperTiered` 改走 `ResolveTenantPrice` |
 | `model/system_sync_task.go` | 新增 `SyncTopicTenantPricing` |
-| `pkg/billingexpr/*`、`setting/billing_setting/builtin_billing.go` | 表达式系数 CNY/百万 Token，任务表达式返回任务应收 CNY；删 `payment_setting_old.go` 的 `Price`/`USDExchangeRate` |
+| `pkg/billingexpr/*`、`setting/billing_setting/builtin_billing.go` | 表达式系数 CNY/百万 Token，任务表达式返回任务应收 CNY；时间函数接收冻结的 `pricing_evaluated_at`，请求上下文按表达式引用白名单快照化；删 `payment_setting_old.go` 的 `Price`/`USDExchangeRate` |
 
 ### 8.8 测试补充（`testify`）
 
