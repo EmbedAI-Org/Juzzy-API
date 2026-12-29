@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -67,14 +68,15 @@ func GetStatus(c *gin.Context) {
 		"telegram_bot_name":           "",
 		"theme":                       "default",
 		"system_name":                 tenantBrandName(c),
-		"logo":                        common.Logo,
-		"footer_html":                 common.Footer,
+		"logo":                        tenantSettingString(c, "brand.logo_url", common.Logo),
+		"footer_html":                 tenantSettingString(c, "brand.footer_html", common.Footer),
 		"wechat_qrcode":               "",
 		"wechat_login":                false,
 		"server_address":              tenantPublicOrigin(c),
+		"api_origin":                  tenantApiOriginResponse(c),
 		"turnstile_check":             common.TurnstileCheckEnabled,
 		"turnstile_site_key":          common.TurnstileSiteKey,
-		"docs_link":                   operation_setting.GetGeneralSetting().DocsLink,
+		"docs_link":                   tenantSettingString(c, "brand.docs_link", operation_setting.GetGeneralSetting().DocsLink),
 		"quota_per_unit":              common.QuotaPerUnit,
 		// 兼容旧前端：保留 display_in_currency，同时提供新的 quota_display_type
 		"display_in_currency":           operation_setting.IsCurrencyDisplay(),
@@ -82,18 +84,17 @@ func GetStatus(c *gin.Context) {
 		"custom_currency_symbol":        operation_setting.GetGeneralSetting().CustomCurrencySymbol,
 		"custom_currency_exchange_rate": operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate,
 		"enable_batch_update":           common.BatchUpdateEnabled,
-		"enable_drawing":                common.DrawingEnabled,
+		"enable_drawing":                tenantSettingBool(c, "feature.drawing_enabled", common.DrawingEnabled),
 		"enable_task":                   common.TaskEnabled,
-		"enable_data_export":            common.DataExportEnabled,
+		"enable_data_export":            tenantSettingBool(c, "feature.data_export_enabled", common.DataExportEnabled),
 		"data_export_default_time":      common.DataExportDefaultTime,
 		"default_collapse_sidebar":      common.DefaultCollapseSidebar,
 		"mj_notify_enabled":             setting.MjNotifyEnabled,
-		"chats":                         setting.Chats,
 		"demo_site_enabled":             operation_setting.DemoSiteEnabled,
 		"self_use_mode_enabled":         operation_setting.SelfUseModeEnabled,
-		"register_enabled":              common.RegisterEnabled,
-		"password_login_enabled":        common.PasswordLoginEnabled,
-		"password_register_enabled":     common.PasswordRegisterEnabled,
+		"register_enabled":              tenantSettingBool(c, "login.register_enabled", common.RegisterEnabled),
+		"password_login_enabled":        tenantSettingBool(c, "login.password_login_enabled", common.PasswordLoginEnabled),
+		"password_register_enabled":     tenantSettingBool(c, "login.password_register_enabled", common.PasswordRegisterEnabled),
 		"default_use_auto_group":        setting.DefaultUseAutoGroup,
 
 		"password_login_encryption_enabled": common.PasswordLoginEncryptionEnabled,
@@ -103,14 +104,12 @@ func GetStatus(c *gin.Context) {
 		"stripe_unit_price": setting.StripeUnitPrice,
 
 		// 面板启用开关
-		"api_info_enabled":      cs.ApiInfoEnabled,
-		"uptime_kuma_enabled":   cs.UptimeKumaEnabled,
-		"announcements_enabled": cs.AnnouncementsEnabled,
-		"faq_enabled":           cs.FAQEnabled,
+		"announcements_enabled": tenantSettingBool(c, "console.announcements_enabled", cs.AnnouncementsEnabled),
+		"faq_enabled":           tenantSettingBool(c, "console.faq_enabled", cs.FAQEnabled),
 
 		// 模块管理配置
-		"HeaderNavModules":    common.OptionMap["HeaderNavModules"],
-		"SidebarModulesAdmin": common.OptionMap["SidebarModulesAdmin"],
+		"HeaderNavModules":    tenantSettingString(c, "navigation.header_nav_modules", common.OptionMap["HeaderNavModules"]),
+		"SidebarModulesAdmin": tenantSettingString(c, "navigation.sidebar_modules_admin", common.OptionMap["SidebarModulesAdmin"]),
 
 		"oidc_enabled":                false,
 		"oidc_client_id":              "",
@@ -124,9 +123,8 @@ func GetStatus(c *gin.Context) {
 		"passkey_user_verification":   "",
 		"passkey_attachment":          "",
 		"setup":                       setupState.Status,
-		"user_agreement_enabled":      legalSetting.UserAgreement != "",
-		"privacy_policy_enabled":      legalSetting.PrivacyPolicy != "",
-		"checkin_enabled":             operation_setting.GetCheckinSetting().Enabled,
+		"user_agreement_enabled":      tenantSettingString(c, "brand.user_agreement", legalSetting.UserAgreement) != "",
+		"privacy_policy_enabled":      tenantSettingString(c, "brand.privacy_policy", legalSetting.PrivacyPolicy) != "",
 		"log_export_enabled":          operation_setting.GetLogSetting().UserExportEnabled,
 		"log_max_range_days":          operation_setting.GetLogSetting().MaxRangeDays,
 		"quota_remind_enabled":        common.QuotaRemindEnabled,
@@ -134,14 +132,11 @@ func GetStatus(c *gin.Context) {
 	}
 
 	// 根据启用状态注入可选内容
-	if cs.ApiInfoEnabled {
-		data["api_info"] = console_setting.GetApiInfo()
+	if data["announcements_enabled"].(bool) {
+		data["announcements"] = tenantSettingJSONList(c, "console.announcements", console_setting.GetAnnouncements())
 	}
-	if cs.AnnouncementsEnabled {
-		data["announcements"] = console_setting.GetAnnouncements()
-	}
-	if cs.FAQEnabled {
-		data["faq"] = console_setting.GetFAQ()
+	if data["faq_enabled"].(bool) {
+		data["faq"] = tenantSettingJSONList(c, "console.faq", console_setting.GetFAQ())
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -163,15 +158,15 @@ func GetAbout(c *gin.Context) {
 	common.OptionMapRWMutex.RLock()
 	about := common.OptionMap["About"]
 	common.OptionMapRWMutex.RUnlock()
-	serveRevalidatedJSON(c, about)
+	serveRevalidatedJSON(c, tenantSettingString(c, "brand.about", about))
 }
 
 func GetUserAgreement(c *gin.Context) {
-	serveRevalidatedJSON(c, system_setting.GetLegalSettings().UserAgreement)
+	serveRevalidatedJSON(c, tenantSettingString(c, "brand.user_agreement", system_setting.GetLegalSettings().UserAgreement))
 }
 
 func GetPrivacyPolicy(c *gin.Context) {
-	serveRevalidatedJSON(c, system_setting.GetLegalSettings().PrivacyPolicy)
+	serveRevalidatedJSON(c, tenantSettingString(c, "brand.privacy_policy", system_setting.GetLegalSettings().PrivacyPolicy))
 }
 
 func GetMidjourney(c *gin.Context) {
@@ -189,7 +184,7 @@ func GetHomePageContent(c *gin.Context) {
 	common.OptionMapRWMutex.RLock()
 	homePageContent := common.OptionMap["HomePageContent"]
 	common.OptionMapRWMutex.RUnlock()
-	serveRevalidatedJSON(c, homePageContent)
+	serveRevalidatedJSON(c, tenantSettingString(c, "brand.home_page_content", homePageContent))
 }
 
 func SendEmailVerification(c *gin.Context) {
@@ -247,16 +242,72 @@ func currentTenantID(c *gin.Context) int64 {
 }
 
 func tenantBrandName(c *gin.Context) string {
+	tenantID := tenantEntryID(c)
+	if tenantID > 0 {
+		if value := model.TenantBrandValue(tenantID, "brand.platform_name", ""); value != "" {
+			return value
+		}
+	}
 	if ctx, ok := middleware.GetTenantContext(c); ok && strings.TrimSpace(ctx.PlatformName) != "" {
 		return ctx.PlatformName
 	}
-	tenantID := currentTenantID(c)
 	if tenantID > 0 {
 		if tenant, err := model.GetTenantById(tenantID); err == nil && strings.TrimSpace(tenant.PlatformName) != "" {
 			return tenant.PlatformName
 		}
 	}
 	return common.SystemName
+}
+
+func tenantSettingString(c *gin.Context, key, fallback string) string {
+	tenantID := tenantEntryID(c)
+	if tenantID > 0 {
+		if raw, ok, err := model.GetTenantSetting(tenantID, key); err == nil && ok {
+			var value string
+			if err := json.Unmarshal([]byte(raw), &value); err == nil {
+				return value
+			}
+		}
+	}
+	return fallback
+}
+
+func tenantSettingBool(c *gin.Context, key string, fallback bool) bool {
+	tenantID := tenantEntryID(c)
+	if tenantID > 0 {
+		if raw, ok, err := model.GetTenantSetting(tenantID, key); err == nil && ok {
+			var value bool
+			if err := json.Unmarshal([]byte(raw), &value); err == nil {
+				return value
+			}
+		}
+	}
+	return fallback
+}
+
+func tenantSettingJSONList(c *gin.Context, key string, fallback []map[string]any) []map[string]any {
+	tenantID := tenantEntryID(c)
+	if tenantID > 0 {
+		if raw, ok, err := model.GetTenantSetting(tenantID, key); err == nil && ok {
+			var value []map[string]any
+			if err := json.Unmarshal([]byte(raw), &value); err == nil {
+				return value
+			}
+		}
+	}
+	return fallback
+}
+
+func tenantApiOriginResponse(c *gin.Context) string {
+	if ctx, ok := middleware.GetTenantContext(c); ok {
+		if ctx.ApiOrigin != "" {
+			return strings.TrimRight(ctx.ApiOrigin, "/")
+		}
+		if !ctx.LocalPlatform {
+			return ""
+		}
+	}
+	return strings.TrimRight(system_setting.ServerAddress, "/")
 }
 
 func verificationKeyForTenant(tenantID int64, email string) string {

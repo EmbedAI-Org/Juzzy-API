@@ -133,3 +133,16 @@ func IsTenantManagementMember(tenantID int64, userID int) bool {
 	}
 	return member.Role == "owner" || member.Role == "admin"
 }
+
+// IsTenantOwner reports whether userID holds the owner member role inside
+// tenantID. Platform Root accounts do not hold owner membership.
+func IsTenantOwner(tenantID int64, userID int) bool {
+	if tenantID <= 0 || userID <= 0 || DB == nil {
+		return false
+	}
+	var member TenantMember
+	if err := DB.Where("tenant_id = ? AND user_id = ?", tenantID, userID).First(&member).Error; err != nil {
+		return false
+	}
+	return member.Role == "owner"
+}

@@ -440,39 +440,6 @@ func GetUser(c *gin.Context) {
 	return
 }
 
-type TransferAffQuotaRequest struct {
-	Quota int64 `json:"quota" binding:"required"`
-}
-
-func TransferAffQuota(c *gin.Context) {
-	if !requirePaymentCompliance(c) {
-		return
-	}
-
-	id := c.GetInt("id")
-	user, err := model.GetUserById(id, true)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	tran := TransferAffQuotaRequest{}
-	if err := c.ShouldBindJSON(&tran); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	err = user.TransferAffQuotaToQuota(tran.Quota)
-	var message *common.Message
-	if errors.As(err, &message) {
-		common.ApiError(c, err)
-		return
-	}
-	if err != nil {
-		common.ApiErrorT(c, "Transfer failed {{error}}", map[string]any{"error": err.Error()})
-		return
-	}
-	common.ApiSuccessT(c, "Transfer successful", nil)
-}
-
 func GetAffCode(c *gin.Context) {
 	id := c.GetInt("id")
 	user, err := model.GetUserById(id, true)
@@ -588,13 +555,6 @@ func calculateUserPermissions(userRole int) map[string]any {
 // 根据用户角色生成默认的边栏配置
 func generateDefaultSidebarConfig(userRole int) string {
 	defaultConfig := map[string]any{}
-
-	// 聊天区域 - 所有用户都可以访问
-	defaultConfig["chat"] = map[string]any{
-		"enabled":    true,
-		"playground": true,
-		"chat":       true,
-	}
 
 	// 控制台区域 - 所有用户都可以访问
 	defaultConfig["console"] = map[string]any{
@@ -1170,7 +1130,11 @@ func ManageUser(c *gin.Context) {
 		return
 	}
 	if req.Action == "add_quota" {
-		manageUserQuota(c, req)
+		recordManageAuditFor(c, req.Id, "user.manage", map[string]any{
+			"action":         req.Action,
+			"failure_reason": "manual_quota_adjustment_removed",
+		})
+		common.ApiErrorT(c, "Manual quota adjustment has been removed; use a verified top-up or the root compensation workflow")
 		return
 	}
 	user := model.User{

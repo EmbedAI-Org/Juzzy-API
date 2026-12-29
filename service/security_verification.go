@@ -49,7 +49,7 @@ const (
 )
 
 // adminUserManageActions are the ManageUser actions that change a user's
-// status or role. Quota adjustments are not gated and deletion has its own scope.
+// status or role. Deletion has its own verification scope.
 var adminUserManageActions = []string{"disable", "enable", "promote", "demote"}
 
 var (

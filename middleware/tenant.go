@@ -98,7 +98,7 @@ func isPendingActivationPath(method, path string) bool {
 	if method == http.MethodGet && path == "/api/status" {
 		return true
 	}
-	for _, prefix := range []string{"/api/tenant-invitation", "/api/owner-invitation", "/api/tenant/owner-invitation"} {
+	for _, prefix := range []string{"/api/tenant/invitation", "/api/tenant-invitation", "/api/owner-invitation", "/api/tenant/owner-invitation"} {
 		if strings.HasPrefix(path, prefix) {
 			return true
 		}

@@ -91,12 +91,6 @@ func TestEmailAndUsernameIsolationAcrossTenants(t *testing.T) {
 
 func TestFinishInsertInitializesSidebarWithinCreatedTenant(t *testing.T) {
 	f := setupAccountIsolation(t)
-	oldNew, oldInvitee, oldInviter := common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter
-	common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter = 0, 0, 0
-	t.Cleanup(func() {
-		common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter = oldNew, oldInvitee, oldInviter
-	})
-
 	platformRoot := &User{Username: "root", Email: "root-platform@example.com", AffCode: "plat", Setting: `{"sidebar_modules":"platform-marker"}`, Status: common.UserStatusEnabled, AuthVersion: 1, TenantId: f.platform.Id}
 	require.NoError(t, f.db.Create(platformRoot).Error)
 
@@ -112,7 +106,7 @@ func TestFinishInsertInitializesSidebarWithinCreatedTenant(t *testing.T) {
 	tenantSidebar := storedTenantRoot.GetSetting().SidebarModules
 	require.NotEmpty(t, tenantSidebar)
 	assert.NotEqual(t, "platform-marker", tenantSidebar)
-	assert.Contains(t, tenantSidebar, "chat")
+	assert.Contains(t, tenantSidebar, "console")
 
 	tenantAUser := &User{Username: "solo", Email: "solo@tenant-a.example.com", Password: "Password123!", Status: common.UserStatusEnabled, AuthVersion: 1, TenantId: f.tenantA.Id}
 	require.NoError(t, tenantAUser.Insert(0))

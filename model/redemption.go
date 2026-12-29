@@ -12,6 +12,7 @@ import (
 
 type Redemption struct {
 	Id           int            `json:"id"`
+	TenantId     int64          `json:"tenant_id" gorm:"not null;default:0;index"`
 	UserId       int            `json:"user_id"`
 	Key          string         `json:"key" gorm:"type:char(32);uniqueIndex"`
 	Status       int            `json:"status" gorm:"default:1"`
