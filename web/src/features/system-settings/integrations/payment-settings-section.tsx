@@ -187,6 +187,11 @@ const paymentSchema = z.object({
     .int('Enter a whole number between 0 and 720')
     .min(0, 'Enter a whole number between 0 and 720')
     .max(720, 'Enter a whole number between 0 and 720'),
+  AlipayRefundBalanceThresholdPercent: z.coerce
+    .number()
+    .int('Enter a whole number between 1 and 100')
+    .min(1, 'Enter a whole number between 1 and 100')
+    .max(100, 'Enter a whole number between 1 and 100'),
   StripeApiSecret: z.string(),
   StripeWebhookSecret: z.string(),
   StripePriceId: z.string(),
@@ -486,6 +491,8 @@ export function PaymentSettingsSection({
       AlipayNotifyURL: values.AlipayNotifyURL.trim(),
       AlipayMinTopUp: values.AlipayMinTopUp,
       AlipayLatePaymentGraceHours: values.AlipayLatePaymentGraceHours,
+      AlipayRefundBalanceThresholdPercent:
+        values.AlipayRefundBalanceThresholdPercent,
       StripeApiSecret: values.StripeApiSecret.trim(),
       StripeWebhookSecret: values.StripeWebhookSecret.trim(),
       StripePriceId: values.StripePriceId.trim(),
@@ -544,6 +551,8 @@ export function PaymentSettingsSection({
       AlipayMinTopUp: initialRef.current.AlipayMinTopUp,
       AlipayLatePaymentGraceHours:
         initialRef.current.AlipayLatePaymentGraceHours,
+      AlipayRefundBalanceThresholdPercent:
+        initialRef.current.AlipayRefundBalanceThresholdPercent,
       StripeApiSecret: initialRef.current.StripeApiSecret.trim(),
       StripeWebhookSecret: initialRef.current.StripeWebhookSecret.trim(),
       StripePriceId: initialRef.current.StripePriceId.trim(),
@@ -704,6 +713,16 @@ export function PaymentSettingsSection({
       updates.push({
         key: 'AlipayLatePaymentGraceHours',
         value: sanitized.AlipayLatePaymentGraceHours,
+      })
+    }
+
+    if (
+      sanitized.AlipayRefundBalanceThresholdPercent !==
+      initial.AlipayRefundBalanceThresholdPercent
+    ) {
+      updates.push({
+        key: 'AlipayRefundBalanceThresholdPercent',
+        value: sanitized.AlipayRefundBalanceThresholdPercent,
       })
     }
 
@@ -1713,6 +1732,33 @@ export function PaymentSettingsSection({
                         <FormDescription>
                           {t(
                             'Auto-credit expired Alipay orders when a late payment succeeds within this many hours after order creation; 0 disables late auto-credit.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayRefundBalanceThresholdPercent'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Refund balance threshold (%)')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            step='1'
+                            min={1}
+                            max={100}
+                            {...safeNumberFieldProps(field)}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Minimum balance percentage required for normal refund approval. For example, a 50 refund at 98% requires at least 49 in balance; force refunds skip this check.'
                           )}
                         </FormDescription>
                         <FormMessage />

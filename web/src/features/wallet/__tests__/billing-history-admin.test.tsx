@@ -56,23 +56,32 @@ function makeRecord(overrides: Partial<TopupRecord>): TopupRecord {
     trade_no: 'order',
     payment_method: 'alipay_direct',
     create_time: 1,
+    refund_status: '',
+    refund_reject_reason: '',
+    refund_apply_time: 0,
+    refund_time: 0,
     ...overrides,
   }
 }
 
-async function renderBillingHistory(records: TopupRecord[]) {
-  vi.spyOn(api, 'get').mockResolvedValue({
+function mockAdminApi(records: TopupRecord[]) {
+  return vi.spyOn(api, 'get').mockResolvedValue({
     data: {
       success: true,
       data: { total: records.length, items: records },
     },
-  })
+  } as never)
+}
+
+async function renderBillingHistory(records: TopupRecord[]) {
+  const get = mockAdminApi(records)
   render(
     <I18nextProvider i18n={i18n}>
       <BillingHistoryDialog open onOpenChange={vi.fn()} />
     </I18nextProvider>
   )
   await screen.findByText(records[0].trade_no)
+  return get
 }
 
 it('shows Complete Order only for pending and expired Alipay direct orders', async () => {
@@ -102,6 +111,68 @@ it('shows Complete Order only for pending and expired Alipay direct orders', asy
   expect(
     screen.getAllByRole('button', { name: 'Force Complete' })
   ).toHaveLength(2)
+})
+
+it('shows a single unified status per order', async () => {
+  await renderBillingHistory([
+    makeRecord({
+      id: 1,
+      trade_no: 'order-pending',
+      status: 'pending',
+    }),
+    makeRecord({ id: 2, trade_no: 'order-expired', status: 'expired' }),
+    makeRecord({ id: 3, trade_no: 'order-failed', status: 'failed' }),
+    makeRecord({
+      id: 4,
+      trade_no: 'order-success',
+      status: 'success',
+    }),
+    makeRecord({
+      id: 5,
+      trade_no: 'order-refund-pending',
+      status: 'success',
+      refund_status: 'pending',
+    }),
+    makeRecord({
+      id: 6,
+      trade_no: 'order-refunding',
+      status: 'success',
+      refund_status: 'refunding',
+    }),
+    makeRecord({
+      id: 7,
+      trade_no: 'order-refunded',
+      status: 'success',
+      refund_status: 'refunded',
+    }),
+    makeRecord({
+      id: 8,
+      trade_no: 'order-rejected',
+      status: 'success',
+      refund_status: 'rejected',
+      refund_reject_reason: 'duplicate request',
+    }),
+  ])
+
+  expect(screen.getByText('Status: Pending payment')).toBeVisible()
+  expect(screen.getByText('Status: Expired')).toBeVisible()
+  expect(screen.getByText('Status: Payment failed')).toBeVisible()
+  expect(screen.getByText('Status: Payment successful')).toBeVisible()
+  expect(screen.getAllByText('Status: Refunding')).toHaveLength(2)
+  expect(screen.getByText('Status: Refunded')).toBeVisible()
+  expect(screen.getByText('Status: Refund rejected')).toBeVisible()
+  expect(screen.getByText('duplicate request')).toBeVisible()
+})
+
+it('does not embed refund management in the billing history dialog', async () => {
+  await renderBillingHistory([makeRecord({ trade_no: 'history-order' })])
+
+  expect(
+    screen.queryByRole('button', { name: /Refund Management/ })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Approve Refund' })
+  ).not.toBeInTheDocument()
 })
 
 it('requires the force completion acknowledgement and sends force=true', async () => {

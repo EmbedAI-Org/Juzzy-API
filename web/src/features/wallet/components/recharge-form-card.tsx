@@ -16,11 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Gift, ExternalLink, Loader2, Receipt, WalletCards } from 'lucide-react'
+import {
+  Gift,
+  ExternalLink,
+  Loader2,
+  Receipt,
+  RotateCcw,
+  WalletCards,
+} from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
@@ -73,6 +81,8 @@ interface RechargeFormCardProps {
   priceRatio?: number
   usdExchangeRate?: number
   onOpenBilling?: () => void
+  onOpenRefundManagement?: () => void
+  pendingRefundCount?: number
   creemProducts?: CreemProduct[]
   enableCreemTopup?: boolean
   onCreemProductSelect?: (product: CreemProduct) => void
@@ -103,6 +113,8 @@ export function RechargeFormCard({
   priceRatio = 1,
   usdExchangeRate = 1,
   onOpenBilling,
+  onOpenRefundManagement,
+  pendingRefundCount,
   creemProducts,
   enableCreemTopup,
   onCreemProductSelect,
@@ -203,16 +215,34 @@ export function RechargeFormCard({
       iconTone='success'
       disableHoverEffect
       action={
-        onOpenBilling ? (
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={onOpenBilling}
-            className='w-full gap-2 sm:w-auto'
-          >
-            <Receipt className='h-4 w-4' />
-            {t('Order History')}
-          </Button>
+        onOpenBilling || onOpenRefundManagement ? (
+          <div className='flex flex-wrap items-center gap-2'>
+            {onOpenRefundManagement && (
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={onOpenRefundManagement}
+                className='w-full gap-2 sm:w-auto'
+              >
+                <RotateCcw className='h-4 w-4' />
+                {t('Refund Management')}
+                {(pendingRefundCount ?? 0) > 0 && (
+                  <Badge variant='secondary'>{pendingRefundCount}</Badge>
+                )}
+              </Button>
+            )}
+            {onOpenBilling && (
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={onOpenBilling}
+                className='w-full gap-2 sm:w-auto'
+              >
+                <Receipt className='h-4 w-4' />
+                {t('Order History')}
+              </Button>
+            )}
+          </div>
         ) : null
       }
       contentClassName='space-y-4 sm:space-y-6'

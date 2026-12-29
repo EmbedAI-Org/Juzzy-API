@@ -26,6 +26,11 @@ type TopUp struct {
 	CreateTime      int64   `json:"create_time" gorm:"index:idx_top_ups_provider_status_create,priority:3"`
 	CompleteTime    int64   `json:"complete_time"`
 	Status          string  `json:"status" gorm:"type:varchar(20);index:idx_top_ups_provider_status_create,priority:2"`
+	// 支付宝订单退款状态：'' 未申请 / pending 待审核 / refunding 退款处理中 / refunded 已退款 / rejected 已拒绝。
+	RefundStatus       string `json:"refund_status" gorm:"type:varchar(20);default:''"`
+	RefundRejectReason string `json:"refund_reject_reason" gorm:"type:varchar(255);default:''"`
+	RefundApplyTime    int64  `json:"refund_apply_time"`
+	RefundTime         int64  `json:"refund_time"`
 }
 
 const (
@@ -427,12 +432,20 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 // topUpQueryWindowSeconds 限制充值记录查询的时间窗口（秒）。
 const topUpQueryWindowSeconds int64 = 30 * 24 * 60 * 60
 
+// 按退款状态筛选：any 表示所有非空退款状态（待审核、处理中、已退款、已拒绝）。
+func filterUserTopUpsByRefundStatus(query *gorm.DB, refundStatus []string) *gorm.DB {
+	if len(refundStatus) > 0 && refundStatus[0] == "any" {
+		return query.Where("refund_status <> ''")
+	}
+	return query
+}
+
 // topUpQueryCutoff 返回允许查询的最早 create_time（秒级 Unix 时间戳）。
 func topUpQueryCutoff() int64 {
 	return common.GetTimestamp() - topUpQueryWindowSeconds
 }
 
-func GetUserTopUps(userId int, pageInfo *common.PageInfo) (topups []*TopUp, total int64, err error) {
+func GetUserTopUps(userId int, pageInfo *common.PageInfo, refundStatus ...string) (topups []*TopUp, total int64, err error) {
 	// Start transaction
 	tx := DB.Begin()
 	if tx.Error != nil {
@@ -445,16 +458,20 @@ func GetUserTopUps(userId int, pageInfo *common.PageInfo) (topups []*TopUp, tota
 	}()
 
 	cutoff := topUpQueryCutoff()
+	query := filterUserTopUpsByRefundStatus(
+		tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ?", userId, cutoff),
+		refundStatus,
+	)
 
 	// Get total count within transaction
-	err = tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ?", userId, cutoff).Count(&total).Error
+	err = query.Count(&total).Error
 	if err != nil {
 		tx.Rollback()
 		return nil, 0, err
 	}
 
 	// Get paginated topups within same transaction
-	err = tx.Where("user_id = ? AND create_time >= ?", userId, cutoff).Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error
+	err = query.Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error
 	if err != nil {
 		tx.Rollback()
 		return nil, 0, err
@@ -502,7 +519,7 @@ func GetAllTopUps(pageInfo *common.PageInfo) (topups []*TopUp, total int64, err 
 const searchTopUpCountHardLimit = 10000
 
 // SearchUserTopUps 按订单号搜索某用户的充值记录
-func SearchUserTopUps(userId int, keyword string, pageInfo *common.PageInfo) (topups []*TopUp, total int64, err error) {
+func SearchUserTopUps(userId int, keyword string, pageInfo *common.PageInfo, refundStatus ...string) (topups []*TopUp, total int64, err error) {
 	tx := DB.Begin()
 	if tx.Error != nil {
 		return nil, 0, tx.Error
@@ -513,7 +530,10 @@ func SearchUserTopUps(userId int, keyword string, pageInfo *common.PageInfo) (to
 		}
 	}()
 
-	query := tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ?", userId, topUpQueryCutoff())
+	query := filterUserTopUpsByRefundStatus(
+		tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ?", userId, topUpQueryCutoff()),
+		refundStatus,
+	)
 	if keyword != "" {
 		pattern, perr := sanitizeLikePattern(keyword)
 		if perr != nil {

@@ -35,6 +35,12 @@ import type {
   AffiliateTransferResponse,
   BillingHistoryResponse,
   CompleteOrderRequest,
+  RefundActionResponse,
+  RefundRequestListResponse,
+  RefundPendingCountResponse,
+  ApplyRefundRequest,
+  ApproveRefundRequest,
+  RejectRefundRequest,
   CreemPaymentRequest,
   CreemPaymentResponse,
   WaffoPaymentRequest,
@@ -233,7 +239,8 @@ export async function transferAffiliateQuota(
 export async function getUserBillingHistory(
   page: number,
   pageSize: number,
-  keyword?: string
+  keyword?: string,
+  refundStatus?: string
 ): Promise<ApiResponse<BillingHistoryResponse>> {
   const params = new URLSearchParams({
     p: page.toString(),
@@ -241,6 +248,9 @@ export async function getUserBillingHistory(
   })
   if (keyword) {
     params.append('keyword', keyword)
+  }
+  if (refundStatus) {
+    params.append('refund_status', refundStatus)
   }
   const res = await api.get(`/api/user/topup/self?${params.toString()}`)
   return res.data
@@ -272,5 +282,68 @@ export async function completeOrder(
   request: CompleteOrderRequest
 ): Promise<ApiResponse> {
   const res = await api.post('/api/user/topup/complete', request)
+  return res.data
+}
+
+/**
+ * Apply for a full refund on an Alipay direct top-up order
+ */
+export async function applyRefund(
+  request: ApplyRefundRequest
+): Promise<RefundActionResponse> {
+  const res = await api.post('/api/user/topup/refund/apply', request)
+  return res.data
+}
+
+/**
+ * Get refund requests for administrators
+ */
+export async function getRefundRequests(
+  page: number,
+  pageSize: number,
+  keyword?: string,
+  status?: string
+): Promise<RefundRequestListResponse> {
+  const params = new URLSearchParams({
+    p: page.toString(),
+    page_size: pageSize.toString(),
+  })
+  if (keyword) {
+    params.append('keyword', keyword)
+  }
+  if (status) {
+    params.append('status', status)
+  }
+  const res = await api.get(
+    `/api/user/topup/refund/requests?${params.toString()}`
+  )
+  return res.data
+}
+
+/**
+ * Get the number of pending refund requests
+ */
+export async function getRefundPendingCount(): Promise<RefundPendingCountResponse> {
+  const res = await api.get('/api/user/topup/refund/pending_count')
+  return res.data
+}
+
+/**
+ * Approve, force-approve, or retry a refund request (admin only)
+ */
+export async function approveRefund(
+  request: ApproveRefundRequest
+): Promise<RefundActionResponse> {
+  const res = await api.post('/api/user/topup/refund/approve', request)
+  return res.data
+}
+
+/**
+ * Reject a pending refund request (admin only)
+ */
+export async function rejectRefund(
+  request: RejectRefundRequest
+): Promise<RefundActionResponse> {
+  const res = await api.post('/api/user/topup/refund/reject', request)
   return res.data
 }

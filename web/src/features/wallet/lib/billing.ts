@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { StatusBadgeProps } from '@/components/status-badge'
 import { formatTimestampToDate } from '@/lib/format'
 
-import type { TopupStatus } from '../types'
+import type { RefundStatus, TopupRecord, TopupStatus } from '../types'
 
 // ============================================================================
 // Billing Utility Functions
@@ -46,6 +46,10 @@ export const STATUS_CONFIG: Record<TopupStatus, StatusConfig> = {
     variant: 'danger',
     label: 'Expired',
   },
+  failed: {
+    variant: 'danger',
+    label: 'Payment failed',
+  },
 }
 
 /**
@@ -53,6 +57,100 @@ export const STATUS_CONFIG: Record<TopupStatus, StatusConfig> = {
  */
 export function getStatusConfig(status: TopupStatus): StatusConfig {
   return STATUS_CONFIG[status] || STATUS_CONFIG.pending
+}
+
+/**
+ * Unified order status shown on history cards (payment + refund state combined).
+ */
+export function getOrderDisplayStatus(record: TopupRecord): StatusConfig {
+  if (record.status === 'pending') {
+    return { variant: 'warning', label: 'Pending payment' }
+  }
+  if (record.status === 'expired') {
+    return { variant: 'danger', label: 'Expired' }
+  }
+  if (record.status === 'failed') {
+    return { variant: 'danger', label: 'Payment failed' }
+  }
+  if (
+    record.refund_status === 'pending' ||
+    record.refund_status === 'refunding'
+  ) {
+    return { variant: 'info', label: 'Refunding' }
+  }
+  if (record.refund_status === 'refunded') {
+    return { variant: 'success', label: 'Refunded' }
+  }
+  if (record.refund_status === 'rejected') {
+    return { variant: 'danger', label: 'Refund rejected' }
+  }
+  return { variant: 'success', label: 'Payment successful' }
+}
+
+/**
+ * Refund status badge configuration
+ */
+export const REFUND_STATUS_CONFIG: Record<
+  Exclude<RefundStatus, ''>,
+  StatusConfig
+> = {
+  pending: {
+    variant: 'warning',
+    label: 'Refund pending',
+  },
+  refunding: {
+    variant: 'info',
+    label: 'Refund processing',
+  },
+  refunded: {
+    variant: 'success',
+    label: 'Refunded',
+  },
+  rejected: {
+    variant: 'danger',
+    label: 'Refund rejected',
+  },
+}
+
+export function getRefundStatusConfig(
+  status: RefundStatus | undefined
+): StatusConfig | null {
+  if (!status) return null
+  return REFUND_STATUS_CONFIG[status] ?? null
+}
+
+/**
+ * Whether an order can be submitted for a full Alipay refund by its owner.
+ */
+export function isAlipayRefundable(record: TopupRecord): boolean {
+  return (
+    record.status === 'success' &&
+    record.payment_method === 'alipay_direct' &&
+    (!record.refund_status || record.refund_status === 'rejected')
+  )
+}
+
+/**
+ * Calculate the quota to deduct for a refund using system quotaPerUnit.
+ * Returns null when the configured value or result is invalid.
+ */
+export function calculateRefundQuota(
+  amount: number,
+  quotaPerUnit: number
+): number | null {
+  if (
+    !Number.isFinite(amount) ||
+    amount <= 0 ||
+    !Number.isFinite(quotaPerUnit) ||
+    quotaPerUnit <= 0
+  ) {
+    return null
+  }
+  const quota = Math.round(amount * quotaPerUnit)
+  if (!Number.isSafeInteger(quota) || quota <= 0) {
+    return null
+  }
+  return quota
 }
 
 /**

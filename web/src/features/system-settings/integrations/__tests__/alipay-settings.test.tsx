@@ -53,6 +53,7 @@ const defaults: PaymentValues = {
   AlipayNotifyURL: '',
   AlipayMinTopUp: 1,
   AlipayLatePaymentGraceHours: 24,
+  AlipayRefundBalanceThresholdPercent: 98,
   StripeApiSecret: '',
   StripeWebhookSecret: '',
   StripePriceId: '',
@@ -230,6 +231,33 @@ describe('Alipay direct settings', () => {
       expect(request.mock.calls.map((call) => call[1])).toContainEqual({
         key: 'AlipayLatePaymentGraceHours',
         value: 12,
+      })
+    )
+  })
+
+  it('validates and saves the refund balance threshold percent', async () => {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = await openAlipayTab()
+
+    const input = screen.getByRole('spinbutton', {
+      name: 'Refund balance threshold (%)',
+    })
+    await user.clear(input)
+    await user.type(input, '101')
+    await user.click(screen.getByRole('button', { name: 'Save all settings' }))
+    expect(
+      await screen.findByText('Enter a whole number between 1 and 100')
+    ).toBeVisible()
+    expect(request).not.toHaveBeenCalled()
+
+    fireEvent.change(input, { target: { value: '95' } })
+    await user.click(screen.getByRole('button', { name: 'Save all settings' }))
+    await waitFor(() =>
+      expect(request.mock.calls.map((call) => call[1])).toContainEqual({
+        key: 'AlipayRefundBalanceThresholdPercent',
+        value: 95,
       })
     )
   })

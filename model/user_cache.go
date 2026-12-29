@@ -175,8 +175,16 @@ func syncCreditUserQuotaCache(userId int, quota int, operation string) {
 	if quota <= 0 {
 		return
 	}
-	if err := cacheIncrUserQuota(userId, int64(quota)); err != nil {
-		common.SysLog(common.LogText("failed to sync %s credit to user quota cache: %s", operation, err.Error()))
+	syncUserQuotaCacheDelta(userId, quota, operation)
+}
+
+// syncUserQuotaCacheDelta 同步任意符号的额度增量到缓存；负值用于退款扣减。
+func syncUserQuotaCacheDelta(userId int, delta int, operation string) {
+	if delta == 0 {
+		return
+	}
+	if err := cacheIncrUserQuota(userId, int64(delta)); err != nil {
+		common.SysLog(common.LogText("failed to sync %s to user quota cache: %s", operation, err.Error()))
 	}
 }
 

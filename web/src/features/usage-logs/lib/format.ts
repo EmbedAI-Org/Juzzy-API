@@ -494,6 +494,12 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'user.passkey_delete': 'Deleted a passkey',
   'user.topup_complete': 'Completed top-up order for the user',
   'user.topup_force_complete': 'Force-completed top-up order {{trade_no}}',
+  'user.topup_refund_approve':
+    'Approved Alipay refund for order {{trade_no}} (paid amount {{amount}}, quota {{quota}})',
+  'user.topup_refund_force_approve':
+    'Force-approved Alipay refund for order {{trade_no}} (paid amount {{amount}}, quota {{quota}})',
+  'user.topup_refund_reject':
+    'Rejected Alipay refund for order {{trade_no}}: {{reason}}',
   'user.reset_passkey': 'Reset the user passkey',
   'user.oauth_unbind': 'Removed an OAuth binding for the user',
   // System settings

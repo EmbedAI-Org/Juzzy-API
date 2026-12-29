@@ -934,4 +934,15 @@ export const STATIC_I18N_KEYS = [
   'Channel priorities changed. Refresh and try again.',
   'Invalid channel priority move',
   'Channel priority is outside the sortable range',
+  // Alipay refund status labels and filters.
+  'Refund pending',
+  'Refund processing',
+  'Refunded',
+  'Refund rejected',
+  'All statuses',
+  // 钱包订单统一状态标签
+  'Pending payment',
+  'Refunding',
+  'Success',
+  'Payment failed',
 ] as const

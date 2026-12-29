@@ -16,10 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Search, Copy, Check, ChevronLeft, ChevronRight } from 'lucide-react'
+import {
+  Search,
+  Copy,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import { RiskAcknowledgementDialog } from '@/components/risk-acknowledgement-dialog'
 import { StatusBadge } from '@/components/status-badge'
@@ -46,15 +55,21 @@ import {
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { getSelf } from '@/lib/api'
 import { formatCurrencyFromUSD } from '@/lib/currency'
-import { formatNumber } from '@/lib/format'
+import { formatNumber, formatQuota } from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
 import {
-  getStatusConfig,
+  calculateRefundQuota,
+  getOrderDisplayStatus,
   getPaymentMethodName,
   formatTimestamp,
+  isAlipayRefundable,
 } from '../../lib/billing'
+import type { TopupRecord } from '../../types'
 
 interface BillingHistoryDialogProps {
   open: boolean
@@ -72,19 +87,32 @@ export function BillingHistoryDialog({
     page,
     pageSize,
     keyword,
+    refundStatusFilter,
     loading,
     completing,
+    applyingRefund,
     isAdmin,
     handlePageChange,
     handlePageSizeChange,
     handleSearch,
+    handleRefundStatusFilterChange,
     handleCompleteOrder,
+    handleApplyRefund,
   } = useBillingHistory()
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
   const [forceConfirmTradeNo, setForceConfirmTradeNo] = useState<string | null>(
     null
   )
+  const [refundPreparingTradeNo, setRefundPreparingTradeNo] = useState<
+    string | null
+  >(null)
+  const [refundConfirm, setRefundConfirm] = useState<{
+    tradeNo: string
+    money: number
+    refundQuota: number
+  } | null>(null)
+  const currencyConfig = useSystemConfigStore((state) => state.config.currency)
   const { copyToClipboard, copiedText } = useCopyToClipboard({ notify: false })
 
   const totalPages = Math.ceil(total / pageSize)
@@ -107,6 +135,60 @@ export function BillingHistoryDialog({
     }
   }
 
+  const handleRequestRefund = async (record: TopupRecord) => {
+    if (refundPreparingTradeNo || applyingRefund) return
+    const refundQuota = calculateRefundQuota(
+      record.amount,
+      currencyConfig.quotaPerUnit
+    )
+    if (refundQuota === null) {
+      toast.error(t('System quota configuration is invalid'))
+      return
+    }
+    setRefundPreparingTradeNo(record.trade_no)
+    try {
+      const response = await getSelf()
+      if (!response?.success || !response.data) {
+        handleServerError(response, t('Failed to fetch latest balance'))
+        return
+      }
+      const currentQuota = Number((response.data as { quota?: unknown }).quota)
+      if (!Number.isFinite(currentQuota)) {
+        toast.error(t('Failed to fetch latest balance'))
+        return
+      }
+      if (currentQuota < refundQuota) {
+        toast.error(
+          t(
+            'Insufficient balance. Current balance: {{current_balance}}, required quota: {{required_quota}}',
+            {
+              current_balance: formatQuota(currentQuota),
+              required_quota: formatQuota(refundQuota),
+            }
+          )
+        )
+        return
+      }
+      setRefundConfirm({
+        tradeNo: record.trade_no,
+        money: record.money,
+        refundQuota,
+      })
+    } catch (error) {
+      handleServerError(error, t('Failed to fetch latest balance'))
+    } finally {
+      setRefundPreparingTradeNo(null)
+    }
+  }
+
+  const handleConfirmRefund = async () => {
+    if (!refundConfirm) return
+    const success = await handleApplyRefund(refundConfirm.tradeNo)
+    if (success) {
+      setRefundConfirm(null)
+    }
+  }
+
   return (
     <>
       <Dialog
@@ -122,8 +204,8 @@ export function BillingHistoryDialog({
       >
         <div className='min-h-0 space-y-3'>
           {/* Search and Filter Bar */}
-          <div className='flex items-center gap-2'>
-            <div className='relative flex-1'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <div className='relative min-w-[180px] flex-1'>
               <Search className='text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2' />
               <Input
                 placeholder={t('Search by order number...')}
@@ -132,6 +214,35 @@ export function BillingHistoryDialog({
                 className='h-9 pl-10'
               />
             </div>
+            {!isAdmin && (
+              <Select
+                items={[
+                  { value: 'all', label: t('All orders') },
+                  { value: 'any', label: t('Refund orders') },
+                ]}
+                value={refundStatusFilter || 'all'}
+                onValueChange={(value) => {
+                  if (value === 'all') {
+                    handleRefundStatusFilterChange('')
+                  } else if (value === 'any') {
+                    handleRefundStatusFilterChange('any')
+                  }
+                }}
+              >
+                <SelectTrigger
+                  className='h-9 w-[140px]'
+                  aria-label={t('Filter')}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectGroup>
+                    <SelectItem value='all'>{t('All orders')}</SelectItem>
+                    <SelectItem value='any'>{t('Refund orders')}</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            )}
             <Select
               items={[
                 { value: '10', label: t('10 / page') },
@@ -191,7 +302,7 @@ export function BillingHistoryDialog({
                   {t('No billing records found')}
                 </p>
                 <p className='mt-1 text-xs'>
-                  {keyword
+                  {keyword || (!isAdmin && refundStatusFilter)
                     ? t('Try adjusting your search')
                     : t('Your transaction history will appear here')}
                 </p>
@@ -200,7 +311,7 @@ export function BillingHistoryDialog({
             {!loading && records.length > 0 && (
               <div className='space-y-3'>
                 {records.map((record) => {
-                  const statusConfig = getStatusConfig(record.status)
+                  const orderStatus = getOrderDisplayStatus(record)
                   return (
                     <div
                       key={record.id}
@@ -238,12 +349,16 @@ export function BillingHistoryDialog({
                             {formatTimestamp(record.create_time)}
                           </div>
                         </div>
-                        <StatusBadge
-                          label={t(statusConfig.label)}
-                          variant={statusConfig.variant}
-                          showDot
-                          copyable={false}
-                        />
+                        <div className='flex flex-wrap items-center justify-end gap-2'>
+                          <StatusBadge
+                            label={t('Status: {{status}}', {
+                              status: t(orderStatus.label),
+                            })}
+                            variant={orderStatus.variant}
+                            showDot
+                            copyable={false}
+                          />
+                        </div>
                       </div>
 
                       {/* Details Grid */}
@@ -278,34 +393,63 @@ export function BillingHistoryDialog({
                         </div>
                       </div>
 
+                      {record.refund_status === 'rejected' &&
+                        record.refund_reject_reason && (
+                          <div className='border-destructive/30 bg-destructive/5 mt-3 rounded-md border p-3 text-sm'>
+                            <span className='text-muted-foreground'>
+                              {t('Reject Reason')}:{' '}
+                            </span>
+                            <span>{record.refund_reject_reason}</span>
+                          </div>
+                        )}
+
+                      {!isAdmin && isAlipayRefundable(record) && (
+                        <div className='mt-4 flex justify-end'>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            onClick={() => void handleRequestRefund(record)}
+                            disabled={
+                              !!refundPreparingTradeNo || applyingRefund
+                            }
+                          >
+                            {(refundPreparingTradeNo === record.trade_no ||
+                              applyingRefund) && (
+                              <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                            )}
+                            {t('Apply for refund')}
+                          </Button>
+                        </div>
+                      )}
+
                       {/* Admin Actions */}
                       {isAdmin &&
                         (record.status === 'pending' ||
                           (record.status === 'expired' &&
                             record.payment_method === 'alipay_direct')) && (
-                        <div className='mt-4 flex justify-end gap-2'>
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            onClick={() => setConfirmTradeNo(record.trade_no)}
-                            disabled={completing}
-                          >
-                            {t('Complete Order')}
-                          </Button>
-                          {record.payment_method === 'alipay_direct' && (
+                          <div className='mt-4 flex justify-end gap-2'>
                             <Button
                               size='sm'
-                              variant='destructive'
-                              onClick={() =>
-                                setForceConfirmTradeNo(record.trade_no)
-                              }
+                              variant='outline'
+                              onClick={() => setConfirmTradeNo(record.trade_no)}
                               disabled={completing}
                             >
-                              {t('Force Complete')}
+                              {t('Complete Order')}
                             </Button>
-                          )}
-                        </div>
-                      )}
+                            {record.payment_method === 'alipay_direct' && (
+                              <Button
+                                size='sm'
+                                variant='destructive'
+                                onClick={() =>
+                                  setForceConfirmTradeNo(record.trade_no)
+                                }
+                                disabled={completing}
+                              >
+                                {t('Force Complete')}
+                              </Button>
+                            )}
+                          </div>
+                        )}
                     </div>
                   )
                 })}
@@ -327,6 +471,7 @@ export function BillingHistoryDialog({
                   onClick={() => handlePageChange(page - 1)}
                   disabled={page <= 1}
                   className='h-8 w-8 p-0'
+                  aria-label={t('Previous page')}
                 >
                   <ChevronLeft className='h-4 w-4' />
                 </Button>
@@ -341,6 +486,7 @@ export function BillingHistoryDialog({
                   onClick={() => handlePageChange(page + 1)}
                   disabled={page >= totalPages}
                   className='h-8 w-8 p-0'
+                  aria-label={t('Next page')}
                 >
                   <ChevronRight className='h-4 w-4' />
                 </Button>
@@ -393,9 +539,48 @@ export function BillingHistoryDialog({
             'I confirmed in the Alipay merchant console that this order was paid in full and understand that force completion bypasses the automatic Alipay payment check.'
           ),
         ]}
-        confirmText={completing ? t('Processing...') : t('Confirm Force Complete')}
+        confirmText={
+          completing ? t('Processing...') : t('Confirm Force Complete')
+        }
         isLoading={completing}
         onConfirm={() => void handleConfirmForceComplete()}
+      />
+
+      <ConfirmDialog
+        open={!!refundConfirm}
+        onOpenChange={(open) => {
+          if (!open && !applyingRefund) setRefundConfirm(null)
+        }}
+        title={t('Confirm Refund Request')}
+        desc={
+          refundConfirm ? (
+            <div className='space-y-2'>
+              <p>
+                {t(
+                  'You will receive a refund to your Alipay account. The corresponding quota will be deducted from your balance.'
+                )}
+              </p>
+              <div className='flex items-center justify-between gap-4'>
+                <span>{t('Refund amount')}</span>
+                <span className='font-semibold'>
+                  {formatNumber(refundConfirm.money)}
+                </span>
+              </div>
+              <div className='flex items-center justify-between gap-4'>
+                <span>{t('Quota to Deduct')}</span>
+                <span className='font-semibold'>
+                  {formatQuota(refundConfirm.refundQuota)}
+                </span>
+              </div>
+            </div>
+          ) : (
+            ''
+          )
+        }
+        confirmText={t('Confirm Refund Request')}
+        isLoading={applyingRefund}
+        disabled={applyingRefund}
+        handleConfirm={() => void handleConfirmRefund()}
       />
     </>
   )

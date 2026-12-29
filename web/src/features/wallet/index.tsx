@@ -20,6 +20,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
+import { useIsAdmin } from '@/hooks/use-admin'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
@@ -28,6 +29,7 @@ import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
+import { RefundManagementDialog } from './components/dialogs/refund-management-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
@@ -43,6 +45,7 @@ import {
   useWaffoPancakePayment,
   useAlipayPayment,
 } from './hooks'
+import { useRefundPendingCount } from './hooks/use-refund-pending-count'
 import {
   getDefaultPaymentType,
   getMinTopupAmount,
@@ -76,6 +79,7 @@ export function Wallet(props: WalletProps) {
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false)
   const [billingDialogOpen, setBillingDialogOpen] = useState(false)
+  const [refundDialogOpen, setRefundDialogOpen] = useState(false)
   const [redemptionCode, setRedemptionCode] = useState('')
   const [creemDialogOpen, setCreemDialogOpen] = useState(false)
   const [selectedCreemProduct, setSelectedCreemProduct] =
@@ -85,6 +89,14 @@ export function Wallet(props: WalletProps) {
   const { status } = useStatus()
   const { currency } = useSystemConfig()
   const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
+  const isAdmin = useIsAdmin()
+  const { pendingRefundCount, refreshPendingRefundCount } =
+    useRefundPendingCount(isAdmin)
+
+  const handleOpenRefundManagement = useCallback(() => {
+    setRefundDialogOpen(true)
+    void refreshPendingRefundCount()
+  }, [refreshPendingRefundCount])
 
   // Calculate effective exchange rate - when display type is USD, use rate of 1
   const effectiveUsdExchangeRate = useMemo(() => {
@@ -346,6 +358,10 @@ export function Wallet(props: WalletProps) {
                   priceRatio={(status?.price as number) || 1}
                   usdExchangeRate={effectiveUsdExchangeRate}
                   onOpenBilling={() => setBillingDialogOpen(true)}
+                  onOpenRefundManagement={
+                    isAdmin ? handleOpenRefundManagement : undefined
+                  }
+                  pendingRefundCount={isAdmin ? pendingRefundCount : undefined}
                   creemProducts={topupInfo?.creem_products}
                   enableCreemTopup={topupInfo?.enable_creem_topup}
                   onCreemProductSelect={handleCreemProductSelect}
@@ -407,6 +423,14 @@ export function Wallet(props: WalletProps) {
         open={billingDialogOpen}
         onOpenChange={setBillingDialogOpen}
       />
+
+      {isAdmin && (
+        <RefundManagementDialog
+          open={refundDialogOpen}
+          onOpenChange={setRefundDialogOpen}
+          onChanged={() => void refreshPendingRefundCount()}
+        />
+      )}
 
       <CreemConfirmDialog
         open={creemDialogOpen}

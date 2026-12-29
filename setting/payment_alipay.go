@@ -27,6 +27,8 @@ var (
 	// AlipayLatePaymentGraceHours 订单创建后多少小时内允许本地 expired 订单按支付宝
 	// 成功结果自动补入账；0 表示关闭迟到支付自动入账。
 	AlipayLatePaymentGraceHours = 24
+	// AlipayRefundBalanceThresholdPercent 普通同意退款所需的余额判定百分比（1-100）。
+	AlipayRefundBalanceThresholdPercent = 98
 )
 
 // ResolveAlipayNotifyURL returns the configured notify URL, or derives it
@@ -88,6 +90,11 @@ func ValidateAlipayOption(key, value string) error {
 		v, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil || v < 0 || v > 24*30 {
 			return common.NewMessage("Alipay late payment grace hours must be an integer between 0 and 720")
+		}
+	case "AlipayRefundBalanceThresholdPercent":
+		v, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || v < 1 || v > 100 {
+			return common.NewMessage("Alipay refund balance threshold percent must be an integer between 1 and 100")
 		}
 	case "AlipayNotifyURL":
 		v := strings.TrimSpace(value)

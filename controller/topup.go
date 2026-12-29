@@ -582,6 +582,11 @@ func GetUserTopUps(c *gin.Context) {
 	userId := c.GetInt("id")
 	pageInfo := common.GetPageQuery(c)
 	keyword := c.Query("keyword")
+	refundStatus := strings.TrimSpace(c.Query("refund_status"))
+	if refundStatus != "" && refundStatus != "any" {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
 
 	var (
 		topups []*model.TopUp
@@ -589,9 +594,9 @@ func GetUserTopUps(c *gin.Context) {
 		err    error
 	)
 	if keyword != "" {
-		topups, total, err = model.SearchUserTopUps(userId, keyword, pageInfo)
+		topups, total, err = model.SearchUserTopUps(userId, keyword, pageInfo, refundStatus)
 	} else {
-		topups, total, err = model.GetUserTopUps(userId, pageInfo)
+		topups, total, err = model.GetUserTopUps(userId, pageInfo, refundStatus)
 	}
 	if err != nil {
 		common.ApiError(c, err)

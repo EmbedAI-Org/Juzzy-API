@@ -260,7 +260,17 @@ export interface UserWalletData {
 /**
  * Topup record status
  */
-export type TopupStatus = 'success' | 'pending' | 'expired'
+export type TopupStatus = 'success' | 'pending' | 'expired' | 'failed'
+
+/**
+ * Alipay top-up refund status
+ */
+export type RefundStatus =
+  | ''
+  | 'pending'
+  | 'refunding'
+  | 'refunded'
+  | 'rejected'
 
 /**
  * Topup billing record
@@ -284,6 +294,23 @@ export interface TopupRecord {
   complete_time?: number
   /** Payment status */
   status: TopupStatus
+  /** Refund status */
+  refund_status: RefundStatus
+  /** Refund rejection reason */
+  refund_reject_reason: string
+  /** Refund application timestamp */
+  refund_apply_time: number
+  /** Refund completion timestamp */
+  refund_time: number
+}
+
+/**
+ * Admin refund request record with current user information
+ */
+export interface RefundRequestRecord extends TopupRecord {
+  username: string
+  email: string
+  user_quota: number
 }
 
 /**
@@ -295,9 +322,43 @@ export interface BillingHistoryResponse {
 }
 
 /**
+ * Admin refund request list response data
+ */
+export interface RefundRequestListData {
+  items: RefundRequestRecord[]
+  total: number
+}
+
+export type RefundRequestListResponse = ApiResponse<RefundRequestListData>
+export type RefundPendingCountResponse = ApiResponse<number>
+
+/**
  * Complete order request (admin only)
  */
 export interface CompleteOrderRequest {
   trade_no: string
   force?: boolean
 }
+
+export interface ApplyRefundRequest {
+  trade_no: string
+}
+
+export interface ApproveRefundRequest {
+  trade_no: string
+  force?: boolean
+}
+
+export interface RejectRefundRequest {
+  trade_no: string
+  reason: string
+}
+
+export interface RefundActionData {
+  trade_no: string
+  refund_status: RefundStatus
+  refund_quota?: number
+  already_refunded?: boolean
+}
+
+export type RefundActionResponse = ApiResponse<RefundActionData>

@@ -105,6 +105,9 @@ func TestTopUpReconcileIndexDatabaseMatrix(t *testing.T) {
 					}
 
 					require.True(t, migrator.HasIndex(&TopUp{}, indexName))
+					for _, column := range []string{"refund_status", "refund_reject_reason", "refund_apply_time", "refund_time"} {
+						require.True(t, migrator.HasColumn(&TopUp{}, column), "missing column %s", column)
+					}
 					var columns []string
 					if dialect == "postgres" {
 						require.NoError(t, db.Raw(`
@@ -149,6 +152,10 @@ ORDER BY index_column.ordinal_position
 						assert.Equal(t, PaymentProviderAlipay, row.PaymentProvider)
 						assert.Equal(t, common.TopUpStatusPending, row.Status)
 						assert.Equal(t, int64(100), row.CreateTime)
+						assert.Empty(t, row.RefundStatus)
+						assert.Empty(t, row.RefundRejectReason)
+						assert.Zero(t, row.RefundApplyTime)
+						assert.Zero(t, row.RefundTime)
 
 						duplicate := row
 						duplicate.Id = 0

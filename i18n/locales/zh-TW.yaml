@@ -99,3 +99,7 @@ channel.upstream_update_failed_channels: "失敗管道 ID（顯示 {{.Shown}}/{{
 channel.upstream_update_more_omitted: "（其餘 {{.Count}} 個已省略）"
 
 channel.notify_scheduled_subject: "渠道「{{.Name}}」(#{{.Id}}) 外掛通知"
+
+# Alipay refund request notices sent to administrators
+topup.refund_request_subject: "新的支付寶退款申請"
+topup.refund_request_content: "使用者 {{.Username}}（ID：{{.UserId}}）申請退款支付寶訂單 {{.TradeNo}}。實付金額：{{.Amount}}；應扣額度：{{.Quota}}。"

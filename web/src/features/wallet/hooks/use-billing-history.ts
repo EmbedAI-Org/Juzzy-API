@@ -23,11 +23,13 @@ import { toast } from 'sonner'
 import { useIsAdmin } from '@/hooks/use-admin'
 import { useDebounce } from '@/hooks/use-debounce'
 import { handleServerError } from '@/lib/handle-server-error'
+import { getServerMessage } from '@/lib/server-error-message'
 
 import {
   getUserBillingHistory,
   getAllBillingHistory,
   completeOrder,
+  applyRefund,
   isApiSuccess,
 } from '../api'
 import type { TopupRecord } from '../types'
@@ -53,9 +55,11 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const [pageSize, setPageSize] = useState(initialPageSize)
   const [keyword, setKeyword] = useState('')
   const debouncedKeyword = useDebounce(keyword)
+  const [refundStatusFilter, setRefundStatusFilter] = useState<'' | 'any'>('')
   const requestIdRef = useRef(0)
   const [loading, setLoading] = useState(false)
   const [completing, setCompleting] = useState(false)
+  const [applyingRefund, setApplyingRefund] = useState(false)
 
   /**
    * Fetch billing history
@@ -66,7 +70,12 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     try {
       const response = isAdmin
         ? await getAllBillingHistory(page, pageSize, debouncedKeyword)
-        : await getUserBillingHistory(page, pageSize, debouncedKeyword)
+        : await getUserBillingHistory(
+            page,
+            pageSize,
+            debouncedKeyword,
+            refundStatusFilter
+          )
 
       if (requestId !== requestIdRef.current) return
 
@@ -88,7 +97,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
         setLoading(false)
       }
     }
-  }, [debouncedKeyword, isAdmin, page, pageSize])
+  }, [debouncedKeyword, isAdmin, page, pageSize, refundStatusFilter])
 
   /**
    * Complete a pending order (admin only)
@@ -125,6 +134,36 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   )
 
   /**
+   * Submit a refund application for the current user
+   */
+  const handleApplyRefund = useCallback(
+    async (tradeNo: string) => {
+      setApplyingRefund(true)
+      try {
+        const response = await applyRefund({ trade_no: tradeNo })
+        if (isApiSuccess(response)) {
+          toast.success(
+            getServerMessage(response) ?? i18next.t('Refund request submitted')
+          )
+          await fetchBillingHistory()
+          return true
+        }
+        handleServerError(
+          response,
+          i18next.t('Failed to submit refund request')
+        )
+        return false
+      } catch (error) {
+        handleServerError(error, i18next.t('Failed to submit refund request'))
+        return false
+      } finally {
+        setApplyingRefund(false)
+      }
+    },
+    [fetchBillingHistory]
+  )
+
+  /**
    * Change page
    */
   const handlePageChange = useCallback((newPage: number) => {
@@ -148,6 +187,18 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     setPage(1) // Reset to first page when searching
   }, [])
 
+  /**
+   * Filter only refund-related orders
+   */
+  const handleRefundStatusFilterChange = useCallback(
+    (nextFilter: '' | 'any') => {
+      requestIdRef.current += 1
+      setRefundStatusFilter(nextFilter)
+      setPage(1)
+    },
+    []
+  )
+
   // Fetch data after the search draft has settled.
   useEffect(() => {
     if (keyword !== debouncedKeyword) return
@@ -161,13 +212,17 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     page,
     pageSize,
     keyword,
+    refundStatusFilter,
     loading,
     completing,
+    applyingRefund,
     isAdmin,
     handlePageChange,
     handlePageSizeChange,
     handleSearch,
+    handleRefundStatusFilterChange,
     handleCompleteOrder,
+    handleApplyRefund,
     refresh: fetchBillingHistory,
   }
 }

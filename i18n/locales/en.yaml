@@ -98,3 +98,7 @@ channel.upstream_update_failed_channels: "Failed channel IDs (showing {{.Shown}}
 channel.upstream_update_more_omitted: " ({{.Count}} more omitted)"
 
 channel.notify_scheduled_subject: "Channel \"{{.Name}}\" (#{{.Id}}) plugin notification"
+
+# Alipay refund request notices sent to administrators
+topup.refund_request_subject: "New Alipay refund request"
+topup.refund_request_content: "User {{.Username}} (ID: {{.UserId}}) requested a refund for Alipay order {{.TradeNo}}. Paid amount: {{.Amount}}; quota to deduct: {{.Quota}}."

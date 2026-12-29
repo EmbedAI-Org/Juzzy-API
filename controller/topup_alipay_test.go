@@ -39,17 +39,18 @@ const testAlipayAppID = "2021000000000001"
 func restoreAlipaySettings(t *testing.T) {
 	t.Helper()
 	orig := struct {
-		enabled        bool
-		sandbox        bool
-		appID          string
-		privateKey     string
-		appCert        string
-		rootCert       string
-		publicCert     string
-		notifyURL      string
-		minTopUp       int
-		lateGraceHours int
-		provider       func() *alipayv3.ClientV3
+		enabled                bool
+		sandbox                bool
+		appID                  string
+		privateKey             string
+		appCert                string
+		rootCert               string
+		publicCert             string
+		notifyURL              string
+		minTopUp               int
+		lateGraceHours         int
+		refundThresholdPercent int
+		provider               func() *alipayv3.ClientV3
 	}{
 		setting.AlipayEnabled,
 		setting.AlipaySandbox,
@@ -61,6 +62,7 @@ func restoreAlipaySettings(t *testing.T) {
 		setting.AlipayNotifyURL,
 		setting.AlipayMinTopUp,
 		setting.AlipayLatePaymentGraceHours,
+		setting.AlipayRefundBalanceThresholdPercent,
 		alipayClientProvider,
 	}
 	t.Cleanup(func() {
@@ -74,6 +76,7 @@ func restoreAlipaySettings(t *testing.T) {
 		setting.AlipayNotifyURL = orig.notifyURL
 		setting.AlipayMinTopUp = orig.minTopUp
 		setting.AlipayLatePaymentGraceHours = orig.lateGraceHours
+		setting.AlipayRefundBalanceThresholdPercent = orig.refundThresholdPercent
 		alipayClientProvider = orig.provider
 		alipayStatusQueryTimes = sync.Map{}
 		alipayExpiredRecheckDone = sync.Map{}
@@ -101,7 +104,7 @@ func setupAlipayTestDB(t *testing.T) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.Log{}, &model.SubscriptionPlan{}, &model.SubscriptionOrder{}, &model.UserSubscription{}, &model.UserSession{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.Log{}, &model.AuditLog{}, &model.SubscriptionPlan{}, &model.SubscriptionOrder{}, &model.UserSubscription{}, &model.UserSession{}))
 
 	model.DB = db
 	model.LOG_DB = db
@@ -124,6 +127,7 @@ func setupAlipayEnabledForTest(t *testing.T) {
 	setting.AlipayNotifyURL = ""
 	setting.AlipayMinTopUp = 1
 	setting.AlipayLatePaymentGraceHours = 24
+	setting.AlipayRefundBalanceThresholdPercent = 98
 }
 
 func generateAlipayTestCert(t *testing.T) (certPEM string, priv *rsa.PrivateKey) {
