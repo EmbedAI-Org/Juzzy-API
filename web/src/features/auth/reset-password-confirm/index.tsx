@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useNavigate } from '@tanstack/react-router'
-import { CheckIcon, CopyIcon } from 'lucide-react'
+import { CheckCircle2Icon } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -28,8 +28,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useCountdown } from '@/hooks/use-countdown'
 import { api } from '@/lib/api'
-import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import { handleServerError } from '@/lib/handle-server-error'
+import { accountPasswordSchema } from '@/lib/password-policy'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { createServerError } from '@/lib/server-error-message'
 
@@ -48,9 +48,10 @@ export function ResetPasswordConfirm({
 }: ResetPasswordConfirmProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const [newPassword, setNewPassword] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [loading, setLoading] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [completed, setCompleted] = useState(false)
   const {
     secondsLeft,
     isActive,
@@ -65,26 +66,30 @@ export function ResetPasswordConfirm({
       return
     }
 
+    if (!accountPasswordSchema.safeParse(password).success) {
+      toast.error(t('Password must contain between 8 and 128 characters.'))
+      return
+    }
+
+    if (password !== confirmPassword) {
+      toast.error(t("Passwords don't match."))
+      return
+    }
+
     startCountdown()
     setLoading(true)
     try {
-      const res = await api.post('/api/user/reset', { email, token }, {
-        skipBusinessError: true,
-      } as Record<string, unknown>)
+      const res = await api.post(
+        '/api/user/reset',
+        { email, token, password },
+        {
+          skipBusinessError: true,
+        } as Record<string, unknown>
+      )
 
       if (res?.data?.success) {
-        const password = res.data.data
-        setNewPassword(password)
-        const copySuccess = await copyToClipboard(password)
-        if (copySuccess) {
-          toast.success(
-            t('Password reset and copied to clipboard: {{password}}', {
-              password,
-            })
-          )
-        } else {
-          toast.success(t('Password reset: {{password}}', { password }))
-        }
+        setCompleted(true)
+        toast.success(t('auth.resetPasswordConfirm.success'))
       } else {
         handleServerError(createServerError(res.data, t('Request failed')))
       }
@@ -92,21 +97,6 @@ export function ResetPasswordConfirm({
       handleServerError(AuthOperationError.from(error))
     } finally {
       setLoading(false)
-    }
-  }
-
-  async function handleCopy() {
-    if (!newPassword) return
-
-    const copySuccess = await copyToClipboard(newPassword)
-    if (copySuccess) {
-      setCopied(true)
-      toast.success(
-        t('Password copied to clipboard: {{password}}', {
-          password: newPassword,
-        })
-      )
-      setTimeout(() => setCopied(false), 2000)
     }
   }
 
@@ -118,7 +108,7 @@ export function ResetPasswordConfirm({
             {t('Reset password')}
           </h2>
           <p className='text-muted-foreground text-left text-sm sm:text-base'>
-            {newPassword
+            {completed
               ? t('auth.resetPasswordConfirm.success')
               : t('auth.resetPasswordConfirm.description')}
           </p>
@@ -144,65 +134,67 @@ export function ResetPasswordConfirm({
             />
           </div>
 
-          {newPassword && (
-            <div className='space-y-2'>
-              <Label htmlFor='password'>{t('New password')}</Label>
-              <div className='flex gap-2'>
+          {completed ? (
+            <div className='space-y-4'>
+              <div className='text-primary flex items-center gap-2 text-sm'>
+                <CheckCircle2Icon className='h-4 w-4' />
+                <span>{t('auth.resetPasswordConfirm.success')}</span>
+              </div>
+              <Button
+                className='w-full'
+                onClick={() => navigate({ to: '/sign-in', replace: true })}
+              >
+                {t('auth.resetPasswordConfirm.backToLogin')}
+              </Button>
+            </div>
+          ) : (
+            <>
+              <div className='space-y-2'>
+                <Label htmlFor='password'>{t('New password')}</Label>
                 <Input
                   id='password'
-                  value={newPassword}
-                  disabled
-                  className='font-mono'
+                  type='password'
+                  autoComplete='new-password'
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  disabled={loading || !isValidResetLink}
                 />
-                <Button
-                  type='button'
-                  size='icon'
-                  variant='outline'
-                  onClick={handleCopy}
-                >
-                  {copied ? (
-                    <CheckIcon className='h-4 w-4' />
-                  ) : (
-                    <CopyIcon className='h-4 w-4' />
-                  )}
-                </Button>
               </div>
-              <p className='text-muted-foreground text-xs'>
-                {t('Password has been copied to clipboard')}
-              </p>
-            </div>
-          )}
 
-          <Button
-            className='w-full'
-            onClick={
-              newPassword
-                ? () => navigate({ to: '/sign-in', replace: true })
-                : handleSubmit
-            }
-            disabled={
-              newPassword ? false : loading || isActive || !isValidResetLink
-            }
-          >
-            {newPassword && t('auth.resetPasswordConfirm.backToLogin')}
-            {!newPassword &&
-              isActive &&
-              t('auth.resetPasswordConfirm.retry', {
-                seconds: secondsLeft,
-              })}
-            {!newPassword &&
-              !isActive &&
-              t('auth.resetPasswordConfirm.confirm')}
-          </Button>
+              <div className='space-y-2'>
+                <Label htmlFor='confirm-password'>
+                  {t('Confirm password')}
+                </Label>
+                <Input
+                  id='confirm-password'
+                  type='password'
+                  autoComplete='new-password'
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  disabled={loading || !isValidResetLink}
+                />
+              </div>
 
-          {!newPassword && (
-            <Button
-              variant='link'
-              className='w-full'
-              onClick={() => navigate({ to: '/sign-in', replace: true })}
-            >
-              {t('Back to login')}
-            </Button>
+              <Button
+                className='w-full'
+                onClick={handleSubmit}
+                disabled={loading || isActive || !isValidResetLink}
+              >
+                {isActive
+                  ? t('auth.resetPasswordConfirm.retry', {
+                      seconds: secondsLeft,
+                    })
+                  : t('auth.resetPasswordConfirm.confirm')}
+              </Button>
+
+              <Button
+                variant='link'
+                className='w-full'
+                onClick={() => navigate({ to: '/sign-in', replace: true })}
+              >
+                {t('Back to login')}
+              </Button>
+            </>
           )}
         </div>
       </div>

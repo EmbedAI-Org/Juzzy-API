@@ -56,9 +56,26 @@ func normalizeAccessTokenName(name string) (string, bool) {
 	return name, count > 0 && count <= 64
 }
 
+// requireAccessTokenManagement rejects personal accounts from PAT management;
+// stage 02 only allows Root/admin/tenant owner accounts to use PATs.
+func requireAccessTokenManagement(c *gin.Context) bool {
+	if c.GetInt("role") >= common.RoleAdminUser {
+		return true
+	}
+	tenantID := middleware.EntryTenantID(c)
+	if tenantID > 0 && model.IsTenantManagementMember(tenantID, c.GetInt("id")) {
+		return true
+	}
+	writeAccessTokenError(c, http.StatusForbidden, "ACCESS_TOKEN_MANAGEMENT_ONLY", "Access tokens are only available to management accounts")
+	return false
+}
+
 func ListAccessTokens(c *gin.Context) {
 	identity, ok := requireBrowserSession(c)
 	if !ok {
+		return
+	}
+	if !requireAccessTokenManagement(c) {
 		return
 	}
 	tokens, err := model.ListUserAccessTokens(identity.UserID)
@@ -96,8 +113,11 @@ func GetAccessTokenCatalog(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !requireAccessTokenManagement(c) {
+		return
+	}
 	common.ApiSuccess(c, gin.H{
-		"groups":              service.AccessTokenCatalog(identity.UserID, c.GetInt("role")),
+		"groups":              service.AccessTokenCatalog(middleware.EntryTenantID(c), identity.UserID, c.GetInt("role")),
 		"max_tokens":          service.AccessTokenMaxPerUser,
 		"default_expiry_days": service.AccessTokenDefaultExpiryDays,
 	})
@@ -119,6 +139,9 @@ func CreateAccessToken(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !requireAccessTokenManagement(c) {
+		return
+	}
 	var req accessTokenCreateRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
 		writeAccessTokenError(c, http.StatusBadRequest, "INVALID_REQUEST", "Invalid request body.")
@@ -134,7 +157,7 @@ func CreateAccessToken(c *gin.Context) {
 		writeAccessTokenError(c, http.StatusBadRequest, "ACCESS_TOKEN_EXPIRY_INVALID", "Access token expiry must be at least one hour from now.")
 		return
 	}
-	scopes, err := service.NormalizeAccessTokenScopes(identity.UserID, c.GetInt("role"), req.Scopes)
+	scopes, err := service.NormalizeAccessTokenScopes(middleware.EntryTenantID(c), identity.UserID, c.GetInt("role"), req.Scopes)
 	switch {
 	case errors.Is(err, service.ErrAccessTokenScopeForbidden):
 		writeAccessTokenError(c, http.StatusBadRequest, "ACCESS_TOKEN_SCOPE_FORBIDDEN", "You cannot grant one or more of these permissions.")
@@ -220,7 +243,7 @@ func UpdateAccessToken(c *gin.Context) {
 			writeSecurityOperationError(c, err)
 			return
 		}
-		scopes, err = service.NormalizeAccessTokenScopes(identity.UserID, c.GetInt("role"), req.Scopes)
+		scopes, err = service.NormalizeAccessTokenScopes(middleware.EntryTenantID(c), identity.UserID, c.GetInt("role"), req.Scopes)
 		switch {
 		case errors.Is(err, service.ErrAccessTokenScopeForbidden):
 			writeAccessTokenError(c, http.StatusBadRequest, "ACCESS_TOKEN_SCOPE_FORBIDDEN", "You cannot grant one or more of these permissions.")

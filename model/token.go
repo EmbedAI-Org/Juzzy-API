@@ -247,10 +247,11 @@ func ValidateUserToken(key string) (token *Token, err error) {
 	}
 	token, err = GetTokenByKey(key, false)
 	if err == nil {
-		// Phase 01 serves only the platform tenant. Cached and database tokens
-		// must also agree with their owner's tenant before any status/quota check.
+		// Tenant agreement between the key and its owner is verified here;
+		// middleware additionally enforces the entry tenant from the request
+		// host so a key can never be used on another tenant's domain.
 		owner, ownerErr := GetUserCache(token.UserId)
-		if token.TenantId <= 0 || token.TenantId != ResolvePlatformTenantId() || ownerErr != nil || owner.TenantId != token.TenantId {
+		if token.TenantId <= 0 || ownerErr != nil || owner.TenantId != token.TenantId {
 			return token, ErrTokenInvalid
 		}
 		if token.Status == common.TokenStatusExhausted ||

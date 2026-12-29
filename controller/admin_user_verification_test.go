@@ -324,7 +324,9 @@ func TestAdminUserBindingProofDistinguishesBuiltInAndCustomBindings(t *testing.T
 
 func TestAdminUserVerificationPolicy(t *testing.T) {
 	t.Run("requires an administrator", func(t *testing.T) {
-		_, identity := setupSecurityEnrollmentTest(t)
+		user, identity := setupSecurityEnrollmentTest(t)
+		require.NoError(t, model.DB.Model(user).Update("role", common.RoleCommonUser).Error)
+		require.NoError(t, model.PublishUserAuthCache(user.Id))
 		_, err := service.GetVerificationRequirements(identity, service.VerificationScopeAdminUserDelete)
 		assert.ErrorIs(t, err, service.ErrVerificationForbidden)
 	})

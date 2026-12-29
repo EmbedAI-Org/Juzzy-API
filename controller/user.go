@@ -78,9 +78,14 @@ func Login(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	entryTenant := middleware.EntryTenantID(c)
+	if entryTenant <= 0 {
+		entryTenant = model.ResolvePlatformTenantId()
+	}
 	user := model.User{
 		Username: username,
 		Password: password,
+		TenantId: entryTenant,
 	}
 	err = user.ValidateAndFill()
 	if err != nil {
@@ -208,6 +213,7 @@ func writeLoginResponse(c *gin.Context, user *model.User, bundle *service.AuthBu
 			"access_token":      bundle.AccessToken,
 			"token_type":        bundle.TokenType,
 			"access_expires_at": bundle.AccessExpiresAt,
+			"csrf_token":        bundle.CSRFToken,
 			"session":           bundle.Session,
 			"user":              buildSelfUserData(user),
 		},
@@ -231,37 +237,43 @@ func Register(c *gin.Context) {
 	}
 	user.Username = strings.TrimSpace(user.Username)
 	user.Email = model.NormalizeEmail(user.Email)
-	if user.Username == "" {
+	if user.Username == "" || user.Email == "" {
 		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if err := common.Validate.Var(user.Email, "required,email"); err != nil {
+		common.ApiErrorT(c, "Invalid input {{error}}", map[string]any{"error": err.Error()})
 		return
 	}
 	if err := common.Validate.Struct(&user); err != nil {
 		common.ApiErrorT(c, "Invalid input {{error}}", map[string]any{"error": err.Error()})
 		return
 	}
-	if common.EmailVerificationEnabled {
-		if user.Email == "" || user.VerificationCode == "" {
-			common.ApiErrorT(c, "Email verification is enabled, please enter email address and verification code")
-			return
-		}
-		if !common.VerifyCodeWithKey(user.Email, user.VerificationCode, common.EmailVerificationPurpose) {
-			common.ApiErrorT(c, "Verification code is incorrect or has expired")
-			return
-		}
-		if err := model.EnsureEmailAvailable(user.Email, 0); err != nil {
-			if errors.Is(err, model.ErrEmailAlreadyTaken) {
-				common.ApiErrorT(c, "Email address is already in use")
-				return
-			}
-			common.ApiErrorT(c, "Database error, please contact the administrator")
-			return
-		}
+	entryTenant := middleware.EntryTenantID(c)
+	if entryTenant <= 0 {
+		entryTenant = model.ResolvePlatformTenantId()
 	}
-	emailForExistCheck := ""
-	if common.EmailVerificationEnabled {
-		emailForExistCheck = user.Email
+	if err := model.ValidateUserIdentityAllowed(user.Username, user.Email); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
 	}
-	exist, err := model.CheckUserExistOrDeleted(user.Username, emailForExistCheck)
+	if common.EmailVerificationEnabled && user.VerificationCode == "" {
+		common.ApiErrorT(c, "Email verification is enabled, please enter email address and verification code")
+		return
+	}
+	if common.EmailVerificationEnabled && !common.VerifyCodeWithKey(verificationKeyForTenant(entryTenant, user.Email), user.VerificationCode, common.EmailVerificationPurpose) {
+		common.ApiErrorT(c, "Verification code is incorrect or has expired")
+		return
+	}
+	if err := model.EnsureEmailAvailableInTenant(entryTenant, user.Email, 0); err != nil {
+		if errors.Is(err, model.ErrEmailAlreadyTaken) {
+			common.ApiErrorT(c, "Email address is already in use")
+			return
+		}
+		common.ApiErrorT(c, "Database error, please contact the administrator")
+		return
+	}
+	exist, err := model.CheckUserExistOrDeletedInTenant(entryTenant, user.Username, user.Email)
 	if err != nil {
 		common.ApiErrorT(c, "Database error, please contact the administrator")
 		common.SysLog(common.LogText("CheckUserExistOrDeleted error: %v", err))
@@ -274,15 +286,14 @@ func Register(c *gin.Context) {
 	affCode := user.AffCode // this code is the inviter's code, not the user's own code
 	inviterId, _ := model.GetUserIdByAffCode(affCode)
 	cleanUser := model.User{
+		TenantId:    entryTenant,
 		Username:    user.Username,
 		Password:    user.Password,
 		DisplayName: user.Username,
 		InviterId:   inviterId,
 		Role:        common.RoleCommonUser, // 明确设置角色为普通用户
 	}
-	if common.EmailVerificationEnabled {
-		cleanUser.Email = user.Email
-	}
+	cleanUser.Email = user.Email
 	if err := cleanUser.Insert(inviterId); err != nil {
 		if errors.Is(err, model.ErrEmailAlreadyTaken) {
 			common.ApiErrorT(c, "Email address is already in use")
@@ -294,7 +305,7 @@ func Register(c *gin.Context) {
 
 	// 获取插入后的用户ID
 	var insertedUser model.User
-	if err := model.DB.Where("username = ?", cleanUser.Username).First(&insertedUser).Error; err != nil {
+	if err := model.DB.Where("tenant_id = ? AND username = ?", entryTenant, cleanUser.Username).First(&insertedUser).Error; err != nil {
 		common.ApiErrorT(c, "User registration failed or user ID retrieval failed")
 		return
 	}
@@ -338,7 +349,7 @@ func Register(c *gin.Context) {
 func GetAllUsers(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	sortOptions := model.NewUserSortOptions(c.Query("sort_by"), c.Query("sort_order"))
-	users, total, err := model.GetAllUsers(pageInfo, sortOptions)
+	users, total, err := model.GetAllUsersInTenant(currentTenantID(c), pageInfo, sortOptions)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -368,7 +379,7 @@ func SearchUsers(c *gin.Context) {
 	}
 	pageInfo := common.GetPageQuery(c)
 	sortOptions := model.NewUserSortOptions(c.Query("sort_by"), c.Query("sort_order"))
-	users, total, err := model.SearchUsers(keyword, group, role, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
+	users, total, err := model.SearchUsersInTenant(currentTenantID(c), keyword, group, role, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -384,15 +395,35 @@ func canManageTargetRole(myRole int, targetRole int) bool {
 	return myRole == common.RoleRootUser || myRole > targetRole
 }
 
+// loadTenantManagedUser loads a user only when the account belongs to the
+// current entry tenant. Cross-tenant records are indistinguishable from
+// missing users on management routes.
+func loadTenantManagedUser(c *gin.Context, id int, selectAll bool) (*model.User, bool) {
+	user, err := model.GetUserById(id, selectAll)
+	if err == nil {
+		if tenantID := currentTenantID(c); tenantID > 0 && user.TenantId != tenantID {
+			err = gorm.ErrRecordNotFound
+		}
+	}
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			common.ApiErrorT(c, "User does not exist")
+		} else {
+			common.ApiError(c, err)
+		}
+		return nil, false
+	}
+	return user, true
+}
+
 func GetUser(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	user, err := model.GetUserById(id, false)
-	if err != nil {
-		common.ApiError(c, err)
+	user, ok := loadTenantManagedUser(c, id, false)
+	if !ok {
 		return
 	}
 	myRole := c.GetInt("role")
@@ -400,7 +431,7 @@ func GetUser(c *gin.Context) {
 		common.ApiErrorT(c, "No permission to access users of same or higher level")
 		return
 	}
-	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
+	user.AdminPermissions = authz.Capabilities(user.TenantId, user.Id, user.Role)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -477,7 +508,7 @@ func GetSelf(c *gin.Context) {
 	// row role, but use it for capabilities so GetSelf and login/refresh remain
 	// consistent with the authorization decision made for this request.
 	permissions := calculateUserPermissions(userRole)
-	permissions["admin_permissions"] = authz.Capabilities(id, userRole)
+	permissions["admin_permissions"] = authz.Capabilities(middleware.EntryTenantID(c), id, userRole)
 	responseData["permissions"] = permissions
 
 	c.JSON(http.StatusOK, gin.H{
@@ -494,34 +525,35 @@ func GetSelf(c *gin.Context) {
 func buildSelfUserData(user *model.User) map[string]any {
 	userSetting := user.GetSetting()
 	permissions := calculateUserPermissions(user.Role)
-	permissions["admin_permissions"] = authz.Capabilities(user.Id, user.Role)
+	permissions["admin_permissions"] = authz.Capabilities(user.TenantId, user.Id, user.Role)
 	return map[string]any{
-		"id":                user.Id,
-		"username":          user.Username,
-		"display_name":      user.DisplayName,
-		"has_password":      user.HasPassword,
-		"role":              user.Role,
-		"status":            user.Status,
-		"email":             user.Email,
-		"github_id":         user.GitHubId,
-		"discord_id":        user.DiscordId,
-		"oidc_id":           user.OidcId,
-		"wechat_id":         user.WeChatId,
-		"telegram_id":       user.TelegramId,
-		"group":             user.Group,
-		"quota":             user.Quota,
-		"used_quota":        user.UsedQuota,
-		"request_count":     user.RequestCount,
-		"aff_code":          user.AffCode,
-		"aff_count":         user.AffCount,
-		"aff_quota":         user.AffQuota,
-		"aff_history_quota": user.AffHistoryQuota,
-		"inviter_id":        user.InviterId,
-		"linux_do_id":       user.LinuxDOId,
-		"setting":           user.Setting,
-		"stripe_customer":   user.StripeCustomer,
-		"sidebar_modules":   userSetting.SidebarModules, // 正确提取sidebar_modules字段
-		"permissions":       permissions,
+		"id":                    user.Id,
+		"is_management_account": user.Role >= common.RoleAdminUser || model.IsTenantManagementMember(user.TenantId, user.Id),
+		"username":              user.Username,
+		"display_name":          user.DisplayName,
+		"has_password":          user.HasPassword,
+		"role":                  user.Role,
+		"status":                user.Status,
+		"email":                 user.Email,
+		"github_id":             user.GitHubId,
+		"discord_id":            user.DiscordId,
+		"oidc_id":               user.OidcId,
+		"wechat_id":             user.WeChatId,
+		"telegram_id":           user.TelegramId,
+		"group":                 user.Group,
+		"quota":                 user.Quota,
+		"used_quota":            user.UsedQuota,
+		"request_count":         user.RequestCount,
+		"aff_code":              user.AffCode,
+		"aff_count":             user.AffCount,
+		"aff_quota":             user.AffQuota,
+		"aff_history_quota":     user.AffHistoryQuota,
+		"inviter_id":            user.InviterId,
+		"linux_do_id":           user.LinuxDOId,
+		"setting":               user.Setting,
+		"stripe_customer":       user.StripeCustomer,
+		"sidebar_modules":       userSetting.SidebarModules, // 正确提取sidebar_modules字段
+		"permissions":           permissions,
 	}
 }
 
@@ -665,9 +697,8 @@ func UpdateUser(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid input {{error}}", map[string]any{"error": err.Error()})
 		return
 	}
-	originUser, err := model.GetUserById(updatedUser.Id, false)
-	if err != nil {
-		common.ApiError(c, err)
+	originUser, ok := loadTenantManagedUser(c, updatedUser.Id, false)
+	if !ok {
 		return
 	}
 	if updatedUser.Role != common.RoleGuestUser && updatedUser.Role != originUser.Role {
@@ -746,9 +777,8 @@ func AdminClearUserBinding(c *gin.Context) {
 		return
 	}
 
-	user, err := model.GetUserById(id, false)
-	if err != nil {
-		common.ApiError(c, err)
+	user, ok := loadTenantManagedUser(c, id, false)
+	if !ok {
 		return
 	}
 
@@ -897,7 +927,7 @@ func UpdateSelf(c *gin.Context) {
 			return
 		}
 		succeeded = true
-		notificationFailed = service.NotifyAccountSecurityChange(service.AccountMailLanguage(c, current.Id), current.Email, i18n.MsgSecurityEventPasswordUpdated) != nil
+		notificationFailed = service.NotifyAccountSecurityChangeForUser(current.Id, service.AccountMailLanguage(c, current.Id), current.Email, i18n.MsgSecurityEventPasswordUpdated) != nil
 		if err := model.PublishUserAuthCache(cleanUser.Id); err != nil {
 			writeSecurityOperationError(c, err)
 			return
@@ -932,9 +962,8 @@ func DeleteUser(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	originUser, err := model.GetUserById(id, false)
-	if err != nil {
-		common.ApiError(c, err)
+	originUser, ok := loadTenantManagedUser(c, id, false)
+	if !ok {
 		return
 	}
 	myRole := c.GetInt("role")
@@ -975,25 +1004,65 @@ func DeleteSelf(c *gin.Context) {
 		}
 		recordUserSecurityAudit(c, c.GetInt("id"), "user.account_delete", params)
 	}()
-	if middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: service.VerificationScopeAccountDelete}) == nil {
+	authorization := middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: service.VerificationScopeAccountDelete})
+	if authorization == nil {
 		return
 	}
 	identity, _ := middleware.GetStepUpIdentity(c)
-	var err error
-	if revokedAccessTokens, err = model.DeleteUserForSession(identity); err != nil {
-		if errors.Is(err, model.ErrCannotDeleteRootUser) {
+	entryTenant := middleware.EntryTenantID(c)
+	if entryTenant <= 0 {
+		entryTenant = model.ResolvePlatformTenantId()
+	}
+	caller := model.AccountDeletionCaller{
+		TenantID:                entryTenant,
+		UserID:                  identity.UserID,
+		OperatorID:              identity.UserID,
+		IsRoot:                  c.GetInt("role") >= common.RoleRootUser,
+		AuthProofRef:            fmt.Sprintf("security_proof:%d", authorization.ProofID),
+		AuthProofExpiresAt:      common.GetTimestamp() + int64(service.SecurityProofTTL.Seconds()),
+		RecentlyReauthenticated: true,
+	}
+	request, err := model.RequestAccountDeletion(caller)
+	if err != nil {
+		if errors.Is(err, model.ErrAccountDeletionForbidden) {
 			common.ApiErrorT(c, "Cannot delete super administrator account")
 			return
 		}
 		writeSecurityOperationError(c, err)
 		return
 	}
+	var finalized *model.AccountDeletionRequest
+	var deleteErr error
+	if err := model.DB.Transaction(func(tx *gorm.DB) error {
+		var txErr error
+		finalized, txErr = model.FinalizeAccountDeletionTx(tx, request.Id, caller)
+		return txErr
+	}); err != nil {
+		deleteErr = err
+	}
+	if errors.Is(deleteErr, model.ErrAccountDeletionHasFunds) {
+		c.JSON(http.StatusConflict, gin.H{
+			"success": false,
+			"code":    "ACCOUNT_DELETION_CLEARING",
+			"message": "Account has billing history; deletion is pending settlement",
+		})
+		return
+	}
+	if deleteErr != nil {
+		writeSecurityOperationError(c, deleteErr)
+		return
+	}
+	if finalized != nil {
+		revokedAccessTokens = 0
+	}
 	succeeded = true
 	service.ClearRefreshCookie(c)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
-		"data":    gin.H{},
+		"data": gin.H{
+			"status": finalized.Status,
+		},
 	})
 }
 
@@ -1032,6 +1101,7 @@ func CreateUser(c *gin.Context) {
 	}
 	// Even for admin users, we cannot fully trust them!
 	cleanUser := model.User{
+		TenantId:    currentTenantID(c),
 		Username:    user.Username,
 		Password:    user.Password,
 		DisplayName: user.DisplayName,
@@ -1070,7 +1140,7 @@ func CreateUser(c *gin.Context) {
 func updateAdminPermissionsForUserInTx(c *gin.Context, tx *gorm.DB, userID int, userRole int, permissions map[string]map[string]bool) (bool, error) {
 	if permissions == nil {
 		if userRole < common.RoleAdminUser && c.GetInt("role") == common.RoleRootUser {
-			return true, authz.ClearUserAuthorizationInTx(tx, userID)
+			return true, authz.ClearUserAuthorizationInTx(tx, currentTenantID(c), userID)
 		}
 		return false, nil
 	}
@@ -1078,9 +1148,9 @@ func updateAdminPermissionsForUserInTx(c *gin.Context, tx *gorm.DB, userID int, 
 		return false, fmt.Errorf("only root can update admin permissions")
 	}
 	if userRole < common.RoleAdminUser {
-		return true, authz.ClearUserAuthorizationInTx(tx, userID)
+		return true, authz.ClearUserAuthorizationInTx(tx, middleware.EntryTenantID(c), userID)
 	}
-	return true, authz.SetUserPermissionsInTx(tx, userID, permissions)
+	return true, authz.SetUserPermissionsInTx(tx, middleware.EntryTenantID(c), userID, permissions)
 }
 
 type ManageRequest struct {
@@ -1106,8 +1176,12 @@ func ManageUser(c *gin.Context) {
 	user := model.User{
 		Id: req.Id,
 	}
-	// Fill attributes
-	model.DB.Unscoped().Where(&user).First(&user)
+	// Fill attributes within the current tenant only.
+	query := model.DB.Unscoped().Where("id = ?", req.Id)
+	if tenantID := currentTenantID(c); tenantID > 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	query.First(&user)
 	if user.Id == 0 {
 		common.ApiErrorT(c, "User does not exist")
 		return
@@ -1191,7 +1265,7 @@ func ManageUser(c *gin.Context) {
 			if err := user.UpdateWithTx(tx, false); err != nil {
 				return err
 			}
-			return authz.ClearUserAuthorizationInTx(tx, user.Id)
+			return authz.ClearUserAuthorizationInTx(tx, currentTenantID(c), user.Id)
 		}); err != nil {
 			common.ApiError(c, err)
 			return

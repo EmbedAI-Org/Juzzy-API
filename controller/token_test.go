@@ -745,7 +745,8 @@ func TestAPITokenAuditDatabaseMatrix(t *testing.T) {
 				db, _ := newAuditTestDatabase(t, database.name, dsn)
 				model.DB = db
 				common.SetDatabaseTypes(database.typ, database.typ)
-				require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.Token{}))
+				require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}, &model.UserSession{}, &model.Token{}))
+				require.NoError(t, db.Create(&model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}).Error)
 				// Initialize production column quoting as well as the existing audit table.
 				require.NoError(t, model.InitLogDB())
 				if separateLog {
@@ -774,7 +775,7 @@ func TestAPITokenAuditDatabaseMatrix(t *testing.T) {
 func verifyAPITokenAudit(t *testing.T) {
 	t.Helper()
 	pat := "api-token-audit-pat-secret"
-	user := &model.User{Username: "token-owner", Password: "placeholder", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AccessToken: &pat, AffCode: "token-owner"}
+	user := &model.User{Username: "token-owner", Password: "placeholder", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AccessToken: &pat, AffCode: "token-owner"}
 	require.NoError(t, model.DB.Create(user).Error)
 	other := &model.User{Username: "other-owner", Password: "placeholder", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "other-owner"}
 	require.NoError(t, model.DB.Create(other).Error)
@@ -910,7 +911,7 @@ func verifyAPITokenAudit(t *testing.T) {
 			}
 			assert.Equal(t, user.Id, operation.UserId)
 			assert.Equal(t, user.Username, operation.Username)
-			assert.Equal(t, common.RoleCommonUser, operation.ActorRole)
+			assert.Equal(t, common.RoleAdminUser, operation.ActorRole)
 			assert.Equal(t, "192.0.2.12", operation.Ip)
 			assert.Equal(t, "api-token-audit-client", operation.UserAgent)
 			assert.Equal(t, tc.method, operation.Method)

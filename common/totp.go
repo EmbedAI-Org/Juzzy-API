@@ -2,11 +2,13 @@ package common
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
@@ -24,7 +26,16 @@ const (
 
 // GenerateTOTPSecret 生成TOTP密钥和配置
 func GenerateTOTPSecret(accountName string) (*otp.Key, error) {
-	issuer := Get2FAIssuer()
+	return GenerateTOTPSecretForBrand(accountName, Get2FAIssuer())
+}
+
+// GenerateTOTPSecretForBrand creates a TOTP enrolment whose issuer label is the
+// current tenant brand instead of the deployment-wide default.
+func GenerateTOTPSecretForBrand(accountName, brand string) (*otp.Key, error) {
+	issuer := strings.TrimSpace(brand)
+	if issuer == "" {
+		issuer = Get2FAIssuer()
+	}
 	return totp.Generate(totp.GenerateOpts{
 		Issuer:      issuer,
 		AccountName: accountName,
@@ -36,14 +47,30 @@ func GenerateTOTPSecret(accountName string) (*otp.Key, error) {
 
 // ValidateTOTPCode 验证TOTP验证码
 func ValidateTOTPCode(secret, code string) bool {
-	// 清理验证码格式
+	valid, _ := ValidateTOTPCodeStep(secret, code, time.Now())
+	return valid
+}
+
+// ValidateTOTPCodeStep verifies a TOTP code within the standard +/- one step
+// window and returns the matched 30-second time-step counter so callers can
+// atomically reject replays of the same step.
+func ValidateTOTPCodeStep(secret, code string, now time.Time) (bool, int64) {
 	cleanCode := strings.ReplaceAll(code, " ", "")
 	if len(cleanCode) != 6 {
-		return false
+		return false, 0
 	}
-
-	// 验证验证码
-	return totp.Validate(cleanCode, secret)
+	step := now.Unix() / 30
+	for delta := int64(-1); delta <= 1; delta++ {
+		candidate := step + delta
+		codeAtStep, err := totp.GenerateCode(secret, time.Unix(candidate*30, 0))
+		if err != nil || len(codeAtStep) != len(cleanCode) {
+			continue
+		}
+		if subtle.ConstantTimeCompare([]byte(codeAtStep), []byte(cleanCode)) == 1 {
+			return true, candidate
+		}
+	}
+	return false, 0
 }
 
 // GenerateBackupCodes 生成备用恢复码
@@ -144,7 +171,15 @@ func ValidateNumericCode(code string) (string, error) {
 
 // GenerateQRCodeData 生成二维码数据
 func GenerateQRCodeData(secret, username string) string {
-	issuer := Get2FAIssuer()
+	return GenerateQRCodeDataForBrand(secret, username, Get2FAIssuer())
+}
+
+// GenerateQRCodeDataForBrand renders an otpauth URI with the tenant's issuer.
+func GenerateQRCodeDataForBrand(secret, username, brand string) string {
+	issuer := strings.TrimSpace(brand)
+	if issuer == "" {
+		issuer = Get2FAIssuer()
+	}
 	accountName := fmt.Sprintf("%s (%s)", username, issuer)
 	return fmt.Sprintf("otpauth://totp/%s:%s?secret=%s&issuer=%s&digits=6&period=30",
 		issuer, accountName, secret, issuer)

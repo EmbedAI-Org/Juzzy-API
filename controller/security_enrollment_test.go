@@ -76,7 +76,7 @@ func setupSecurityEnrollmentTest(t *testing.T) (*model.User, service.AuthIdentit
 	var version string
 	require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
 	t.Logf("database: %s %s", dialect, version)
-	require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}, &model.UserSession{}, &model.TwoFA{}, &model.TwoFABackupCode{}, &model.PasskeyCredential{}, &model.AuthFlow{}, &model.UserOAuthBinding{}, &model.Option{}, &model.UserAccessToken{}))
+	require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}, &model.UserSession{}, &model.TwoFA{}, &model.TwoFABackupCode{}, &model.PasskeyCredential{}, &model.AuthFlow{}, &model.UserOAuthBinding{}, &model.Option{}, &model.UserAccessToken{}, &model.AccountDeletionRequest{}, &model.AccountDeletionWriteoff{}, &model.DomainTransfer{}, &model.TopUp{}, &model.ExternalIdentityClaim{}, &model.Token{}))
 	platform := model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}
 	require.NoError(t, db.Create(&platform).Error)
 	require.NoError(t, logDB.AutoMigrate(&model.AuditLog{}))
@@ -107,7 +107,7 @@ func setupSecurityEnrollmentTest(t *testing.T) (*model.User, service.AuthIdentit
 	})
 	password, err := common.Password2Hash("enrollment-password")
 	require.NoError(t, err)
-	user := &model.User{Username: "enrollment-user", Password: password, Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1}
+	user := &model.User{Username: "enrollment-user", Email: "enrollment@example.com", Password: password, Role: common.RoleAdminUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1}
 	require.NoError(t, db.Create(user).Error)
 	require.NoError(t, model.PublishUserAuthCache(user.Id))
 	bundle, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "enrollment-test")
@@ -124,7 +124,7 @@ func securityEnrollmentRequest(method, path, body, proof string, identity servic
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Request.Header.Set("X-Security-Proof", proof)
 	c.Set("id", identity.UserID)
-	c.Set("role", common.RoleCommonUser)
+	c.Set("role", common.RoleAdminUser)
 	c.Set("session_id", identity.SessionID)
 	c.Set("auth_version", identity.UserAuthVersion)
 	c.Set("session_version", identity.SessionVersion)

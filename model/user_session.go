@@ -18,7 +18,9 @@ const (
 	UserSessionStatusRevoking = "revoking"
 	UserSessionStatusRevoked  = "revoked"
 
-	userSessionCacheSchema      = 1
+	userSessionCacheSchema      = 2
+	CSRFTokenTTLSeconds         = 30 * 60
+	CSRFTokenHeader             = "X-CSRF-Token"
 	userSessionListLimit        = 100
 	userSessionRevokeBatchSize  = 500
 	userSessionCleanupScanLimit = 1000
@@ -42,6 +44,9 @@ var (
 type UserSession struct {
 	SID                 string `json:"sid" gorm:"column:sid;type:varchar(64);primaryKey"`
 	UserID              int    `json:"user_id" gorm:"column:user_id;not null;index:idx_user_sessions_user_status_expiry,priority:1;index:idx_user_sessions_user_created,priority:1"`
+	TenantId            int64  `json:"tenant_id" gorm:"type:bigint;not null;default:0;index"`
+	CsrfTokenHash       string `json:"-" gorm:"type:varchar(64)"`
+	CsrfTokenExpiresAt  int64  `json:"-" gorm:"type:bigint;not null;default:0"`
 	Version             int64  `json:"version" gorm:"type:bigint;not null;default:1"`
 	UserAuthVersion     int64  `json:"user_auth_version" gorm:"type:bigint;not null"`
 	Status              string `json:"status" gorm:"type:varchar(16);not null;index:idx_user_sessions_user_status_expiry,priority:2;index:idx_user_sessions_status_revoked,priority:1"`
@@ -70,6 +75,7 @@ func (session *UserSession) AfterFind(_ *gorm.DB) error {
 type userSessionCacheEntry struct {
 	SID             string
 	UserID          int
+	TenantId        int64
 	Version         int64
 	UserAuthVersion int64
 	Status          string
@@ -90,6 +96,7 @@ func (session *UserSession) cacheEntry() *userSessionCacheEntry {
 	return &userSessionCacheEntry{
 		SID:             session.SID,
 		UserID:          session.UserID,
+		TenantId:        session.TenantId,
 		Version:         session.Version,
 		UserAuthVersion: session.UserAuthVersion,
 		Status:          session.Status,
@@ -109,6 +116,7 @@ func (entry *userSessionCacheEntry) session() *UserSession {
 	return &UserSession{
 		SID:             entry.SID,
 		UserID:          entry.UserID,
+		TenantId:        entry.TenantId,
 		Version:         entry.Version,
 		UserAuthVersion: entry.UserAuthVersion,
 		Status:          entry.Status,
@@ -159,6 +167,16 @@ func createUserSessionWithTx(tx *gorm.DB, session *UserSession) error {
 	}
 	if session.CreatedAt == 0 {
 		session.CreatedAt = now
+	}
+	if session.TenantId <= 0 {
+		var tenantID int64
+		if err := tx.Model(&User{}).Where("id = ?", session.UserID).Pluck("tenant_id", &tenantID).Error; err != nil {
+			return err
+		}
+		session.TenantId = tenantID
+	}
+	if session.TenantId <= 0 {
+		return ErrTenantOwnershipMismatch
 	}
 	return tx.Create(session).Error
 }
@@ -346,7 +364,7 @@ redis.call('HSET', KEYS[1],
   'LoginMethod', ARGV[6], 'IP', ARGV[7], 'UserAgent', ARGV[8],
   'CreatedAt', ARGV[9], 'LastActiveAt', ARGV[10], 'ExpiresAt', ARGV[11],
   'RevokedAt', ARGV[12], 'RevokedReason', ARGV[13], 'CacheSchema', ARGV[14],
-  'CacheExpiresAt', ARGV[16], 'CacheMAC', ARGV[17])
+  'CacheExpiresAt', ARGV[16], 'CacheMAC', ARGV[17], 'TenantId', ARGV[18])
 if ARGV[5] == 'active' then
   redis.call('PEXPIREAT', KEYS[1], ARGV[15])
 else
@@ -357,7 +375,7 @@ return 1`
 		entry.SID, entry.UserID, entry.Version, entry.UserAuthVersion, entry.Status,
 		entry.LoginMethod, entry.IP, entry.UserAgent, entry.CreatedAt, entry.LastActiveAt,
 		entry.ExpiresAt, entry.RevokedAt, entry.RevokedReason, entry.CacheSchema, redisExpiration,
-		entry.CacheExpiresAt, mac,
+		entry.CacheExpiresAt, mac, entry.TenantId,
 	).Int()
 	if err != nil {
 		return err
@@ -883,4 +901,73 @@ func deleteRevokedUserSessionsBefore(revokedBefore, issuanceCutoff int64) error 
 			}
 		}
 	}
+}
+
+// HashCSRFToken derives the stored digest for a session synchronizer token.
+func HashCSRFToken(token string) string {
+	return common.GenerateHMACWithKey([]byte("csrf-token:"+common.SessionSecret), token)
+}
+
+// SetUserSessionCSRFToken stores a freshly generated synchronizer token digest
+// on an existing session.
+func SetUserSessionCSRFToken(userID int, sid, tokenHash string, expiresAt int64) error {
+	if userID <= 0 || sid == "" || tokenHash == "" {
+		return ErrUserSessionInvalid
+	}
+	result := DB.Model(&UserSession{}).
+		Where("sid = ? AND user_id = ? AND status = ?", sid, userID, UserSessionStatusActive).
+		Updates(map[string]any{
+			"csrf_token_hash":       tokenHash,
+			"csrf_token_expires_at": expiresAt,
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrUserSessionInactive
+	}
+	return nil
+}
+
+// ConsumeUserSessionCSRFToken atomically verifies the presented token digest
+// and rotates it to nextTokenHash so a captured token cannot be replayed. The
+// update is conditional on the stored hash so concurrent requests succeed at
+// most once.
+func ConsumeUserSessionCSRFToken(userID int, sid, presentedHash, nextHash string, now, nextExpiresAt int64) (bool, error) {
+	if userID <= 0 || sid == "" || presentedHash == "" {
+		return false, nil
+	}
+	updates := map[string]any{
+		"csrf_token_hash":       nil,
+		"csrf_token_expires_at": 0,
+	}
+	if nextHash != "" {
+		updates["csrf_token_hash"] = nextHash
+		updates["csrf_token_expires_at"] = nextExpiresAt
+	}
+	result := DB.Model(&UserSession{}).
+		Where("sid = ? AND user_id = ? AND status = ? AND csrf_token_hash = ? AND csrf_token_expires_at > ?",
+			sid, userID, UserSessionStatusActive, presentedHash, now).
+		Updates(updates)
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected == 1, nil
+}
+
+// ValidateUserSessionCSRFToken checks a presented token digest without
+// rotating it.
+func ValidateUserSessionCSRFToken(userID int, sid, presentedHash string, now int64) (bool, error) {
+	if userID <= 0 || sid == "" || presentedHash == "" {
+		return false, nil
+	}
+	var count int64
+	err := DB.Model(&UserSession{}).
+		Where("sid = ? AND user_id = ? AND status = ? AND csrf_token_hash = ? AND csrf_token_expires_at > ?",
+			sid, userID, UserSessionStatusActive, presentedHash, now).
+		Count(&count).Error
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }

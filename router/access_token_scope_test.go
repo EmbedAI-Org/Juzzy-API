@@ -182,7 +182,7 @@ func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 }
 
 func TestAccessTokenCatalogCoversEveryPermission(t *testing.T) {
-	catalog := service.AccessTokenCatalog(1, common.RoleRootUser)
+	catalog := service.AccessTokenCatalog(0, 1, common.RoleRootUser)
 	scopes := map[string]bool{}
 	resources := map[string]int{}
 	for _, group := range catalog {

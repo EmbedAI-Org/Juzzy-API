@@ -57,6 +57,7 @@ export interface AuthTokenRotation {
   access_token: string
   token_type: string
   access_expires_at: number
+  csrf_token?: string
   session: LoginSession
 }
 
@@ -77,6 +78,32 @@ const authClient = axios.create({
 })
 
 const refreshRaceDelays = [80, 200, 500] as const
+const AUTH_CSRF_STORAGE_KEY = 'new-api:csrf-token'
+
+function rememberCSRFToken(token: string | undefined): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (token) window.localStorage.setItem(AUTH_CSRF_STORAGE_KEY, token)
+    else window.localStorage.removeItem(AUTH_CSRF_STORAGE_KEY)
+  } catch {
+    // Storage can be unavailable in private mode.
+  }
+}
+
+export function currentCSRFToken(): string | null {
+  const token = useAuthStore.getState().auth.csrfToken
+  if (token) return token
+  if (typeof window === 'undefined') return null
+  try {
+    return window.localStorage.getItem(AUTH_CSRF_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function clearCSRFToken(): void {
+  rememberCSRFToken(undefined)
+}
 let refreshPromise: Promise<RefreshOutcome> | null = null
 let authEpoch = 0
 
@@ -154,6 +181,7 @@ export function applyAuthBundle(
   const previousSID = useAuthStore.getState().auth.session?.sid
   authEpoch += 1
   useAuthStore.getState().auth.setBundle(bundle)
+  if (bundle.csrf_token) rememberCSRFToken(bundle.csrf_token)
   if (synchronizeTabs && previousSID !== bundle.session.sid) {
     publishAuthSessionEvent('authenticated', bundle.session.sid)
   }
@@ -177,6 +205,7 @@ export function applyAuthRotation(value: unknown): void {
       access_token: value.access_token,
       token_type: value.token_type,
       access_expires_at: value.access_expires_at,
+      csrf_token: value.csrf_token ?? currentCSRFToken() ?? undefined,
       session: value.session,
       user: auth.user,
     },
@@ -191,6 +220,7 @@ export function clearAuthentication(
   const sid = useAuthStore.getState().auth.session?.sid
   authEpoch += 1
   useAuthStore.getState().auth.reset(bootstrapState)
+  clearCSRFToken()
   if (synchronizeTabs && sid) {
     publishAuthSessionEvent('signed_out', sid)
   }
@@ -281,7 +311,12 @@ async function requestRefresh(
       '/api/user/auth/refresh',
       undefined,
       {
-        headers: expectedSID ? { 'X-Auth-Session': expectedSID } : undefined,
+        headers: {
+          ...(expectedSID ? { 'X-Auth-Session': expectedSID } : {}),
+          ...(currentCSRFToken()
+            ? { 'X-CSRF-Token': currentCSRFToken() as string }
+            : {}),
+        },
       }
     )
     return { status: response.status, data: response.data }

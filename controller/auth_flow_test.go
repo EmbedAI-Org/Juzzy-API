@@ -315,7 +315,7 @@ func TestSecurityLoginFactorStateDoesNotAddPasswordLoginQueries(t *testing.T) {
 	assert.False(t, state.HasTwoFA)
 	assert.Equal(t, 1, queries, "factor availability must be one database round trip")
 	queries = 0
-	response := securityEnrollmentRequest("POST", "/api/user/login", `{"username":"enrollment-user","password":"enrollment-password"}`, "", service.AuthIdentity{}, Login)
+	response := securityEnrollmentRequest("POST", "/api/user/login", `{"username":"enrollment@example.com","password":"enrollment-password"}`, "", service.AuthIdentity{}, Login)
 	assert.Contains(t, response.Body.String(), `"require_verification":true`)
 	assert.Equal(t, 2, queries, "only the existing credential lookup and the replacement factor-state lookup run before the challenge")
 }
@@ -583,7 +583,7 @@ func TestSecurityLoginRequiresConfiguredFactors(t *testing.T) {
 			system_setting.GetPasskeySettings().Enabled = !test.disabled
 			before, err := model.CountActiveUserSessions(user.Id, time.Now().Unix())
 			require.NoError(t, err)
-			response := securityEnrollmentRequest(http.MethodPost, "/api/user/login", `{"username":"enrollment-user","password":"enrollment-password"}`, "", service.AuthIdentity{}, Login)
+			response := securityEnrollmentRequest(http.MethodPost, "/api/user/login", `{"username":"enrollment@example.com","password":"enrollment-password"}`, "", service.AuthIdentity{}, Login)
 			var result struct {
 				Success bool `json:"success"`
 				Data    struct {

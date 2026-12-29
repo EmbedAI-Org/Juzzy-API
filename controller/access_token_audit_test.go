@@ -216,7 +216,7 @@ func TestAccessTokenLifecycleAndLateRequests(t *testing.T) {
 	assert.Equal(t, model.LegacyAccessTokenRetireAt(), listed.Data.Legacy.RetireAt)
 
 	// A token id only resolves among the caller's own tokens.
-	other := &model.User{Username: "audit-other", Password: "placeholder", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "audit-other"}
+	other := &model.User{Username: "audit-other", Password: "placeholder", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "audit-other"}
 	require.NoError(t, model.DB.Create(other).Error)
 	otherRaw, otherToken := createScopedAccessToken(t, other.Id, 0, "profile:read")
 	otherProof := issueAccessTokenRevokeProof(t, identity, service.AccessTokenRevokeContext{TokenID: otherToken.Id})
@@ -326,8 +326,8 @@ func TestAccessTokenScopeDictionaryIgnoresTheViewersGrants(t *testing.T) {
 	}
 
 	response = accessTokenRequest(router, "GET", "/api/user/access_tokens/catalog", browser, "", "")
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	assert.NotContains(t, response.Body.String(), `"resource":"user"`, "the grant catalog stays filtered")
+	require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), `"code":"ACCESS_TOKEN_MANAGEMENT_ONLY"`)
 }
 
 func TestAccessTokenCreationChecksGrantBeforeConsumingProof(t *testing.T) {
@@ -344,7 +344,7 @@ func TestAccessTokenCreationChecksGrantBeforeConsumingProof(t *testing.T) {
 		proofScopes      []string
 		proofExpiry      int64
 	}{
-		{"common user cannot grant user management", `{"name":"ci","scopes":["user:write"],"expires_at":0}`, "ACCESS_TOKEN_SCOPE_FORBIDDEN", common.RoleCommonUser, http.StatusBadRequest, []string{"user:write"}, 0},
+		{"common user cannot manage access tokens", `{"name":"ci","scopes":["user:write"],"expires_at":0}`, "ACCESS_TOKEN_MANAGEMENT_ONLY", common.RoleCommonUser, http.StatusForbidden, []string{"user:write"}, 0},
 		{"administrator cannot grant a permission they lack", `{"name":"ci","scopes":["channel:sensitive_write"],"expires_at":0}`, "ACCESS_TOKEN_SCOPE_FORBIDDEN", common.RoleAdminUser, http.StatusBadRequest, []string{"channel:sensitive_write"}, 0},
 		{"unknown scope", `{"name":"ci","scopes":["profile:admin"],"expires_at":0}`, "ACCESS_TOKEN_SCOPE_INVALID", common.RoleAdminUser, http.StatusBadRequest, []string{"profile:admin"}, 0},
 		{"empty grant", `{"name":"ci","scopes":[],"expires_at":0}`, "ACCESS_TOKEN_SCOPE_INVALID", common.RoleAdminUser, http.StatusBadRequest, []string{"profile:read"}, 0},
@@ -429,7 +429,7 @@ func TestAccessTokenUpdateRenamesFreelyAndChangesGrantOnlyWithProof(t *testing.T
 	identity, browser := createAccessTokenTestSession(t, user.Id, "update-session")
 	raw, token := createScopedAccessToken(t, user.Id, 0, "profile:read")
 	tokenPath := fmt.Sprintf("/api/user/access_tokens/%d", token.Id)
-	other := &model.User{Username: "audit-other", Password: "placeholder", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "audit-other"}
+	other := &model.User{Username: "audit-other", Password: "placeholder", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "audit-other"}
 	require.NoError(t, model.DB.Create(other).Error)
 	_, otherToken := createScopedAccessToken(t, other.Id, 0, "profile:read")
 
@@ -606,7 +606,7 @@ func TestAuditIsolationVisibilityAndFailureContracts(t *testing.T) {
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload), "audit metadata must be a JSON object, not an encoded string")
 	require.Len(t, payload.Data.Items, 1)
 	assert.Contains(t, payload.Data.Items[0].Other, "op")
-	require.NoError(t, authz.SetUserPermissions(user.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: true}}))
+	require.NoError(t, authz.SetUserPermissions(0, user.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: true}}))
 	response = auditRequest(router, "GET", "/api/audit?category=security", pat)
 	assert.Contains(t, response.Body.String(), "admin_info")
 	assert.NotContains(t, response.Body.String(), "root-only")
@@ -656,7 +656,7 @@ func TestAuditRoleVisibilityAndPermissions(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, auditRequest(router, "GET", "/api/audit", credential).Code)
 	}
 	require.NoError(t, model.DB.Transaction(func(tx *gorm.DB) error {
-		return authz.SetUserPermissionsInTx(tx, admin.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: true}})
+		return authz.SetUserPermissionsInTx(tx, 0, admin.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: true}})
 	}))
 	require.NoError(t, authz.ReloadPolicy())
 	for _, credential := range []string{pat, jwt} {
@@ -690,7 +690,7 @@ func TestAuditRoleVisibilityAndPermissions(t *testing.T) {
 	rootAll := auditRequest(router, "GET", "/api/audit?category=security", rootToken)
 	assert.Contains(t, rootAll.Body.String(), `"total":7`)
 	assert.Contains(t, rootAll.Body.String(), "root-only")
-	require.NoError(t, authz.SetUserPermissions(admin.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: false}}))
+	require.NoError(t, authz.SetUserPermissions(0, admin.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: false}}))
 	for _, credential := range []string{pat, jwt} {
 		assert.Equal(t, http.StatusForbidden, auditRequest(router, "GET", "/api/audit", credential).Code)
 		assert.Equal(t, http.StatusOK, auditRequest(router, "GET", "/api/audit/self", credential).Code)
@@ -1149,21 +1149,21 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 					verifyAuditRoleStorage(t)
 					verifyAuditJSONStorage(t)
 					require.NoError(t, authz.Init(model.DB))
-					assert.False(t, authz.Can(1, common.RoleAdminUser, authz.AuditRead))
+					assert.False(t, authz.Can(0, 1, common.RoleAdminUser, authz.AuditRead))
 					require.NoError(t, model.DB.Transaction(func(tx *gorm.DB) error {
-						return authz.SetUserPermissionsInTx(tx, 1, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: true}})
+						return authz.SetUserPermissionsInTx(tx, 0, 1, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: true}})
 					}))
 					require.NoError(t, authz.ReloadPolicy())
-					assert.True(t, authz.Can(1, common.RoleAdminUser, authz.AuditRead))
+					assert.True(t, authz.Can(0, 1, common.RoleAdminUser, authz.AuditRead))
 					require.NoError(t, authz.Init(model.DB))
 					require.NoError(t, authz.Init(model.DB))
-					assert.True(t, authz.Can(1, common.RoleAdminUser, authz.AuditRead))
+					assert.True(t, authz.Can(0, 1, common.RoleAdminUser, authz.AuditRead))
 					require.NoError(t, model.DB.Transaction(func(tx *gorm.DB) error {
-						return authz.SetUserPermissionsInTx(tx, 1, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: false}})
+						return authz.SetUserPermissionsInTx(tx, 0, 1, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: false}})
 					}))
 					require.NoError(t, authz.ReloadPolicy())
-					assert.False(t, authz.Can(1, common.RoleAdminUser, authz.AuditRead))
-					assert.True(t, authz.Can(1, common.RoleRootUser, authz.AuditRead))
+					assert.False(t, authz.Can(0, 1, common.RoleAdminUser, authz.AuditRead))
+					assert.True(t, authz.Can(0, 1, common.RoleRootUser, authz.AuditRead))
 				})
 			}
 		})

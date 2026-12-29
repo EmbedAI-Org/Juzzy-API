@@ -52,7 +52,8 @@ func performHeaderNavRequest(t *testing.T, handler gin.HandlerFunc, authenticate
 		previousDB, previousRedis := model.DB, common.RedisEnabled
 		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 		require.NoError(t, err)
-		require.NoError(t, db.AutoMigrate(&model.User{}, &model.Option{}))
+		require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}, &model.Option{}))
+		require.NoError(t, db.Create(&model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}).Error)
 		model.DB = db
 		common.RedisEnabled = false
 		require.NoError(t, model.EnsureLegacyAccessTokenRetireAt(time.Now().Unix()))
@@ -64,7 +65,7 @@ func performHeaderNavRequest(t *testing.T, handler gin.HandlerFunc, authenticate
 		user := model.User{
 			Username:    "tester",
 			Password:    "unused-password-hash",
-			Role:        common.RoleCommonUser,
+			Role:        common.RoleAdminUser,
 			Status:      common.UserStatusEnabled,
 			Group:       "default",
 			AuthVersion: 1,

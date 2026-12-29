@@ -60,8 +60,8 @@ func getWaffoCurrency() string {
 	return "USD"
 }
 
-func buildWaffoTopUpGoodsInfo(amount int64) *order.GoodsInfo {
-	appName := strings.TrimSpace(common.SystemName)
+func buildWaffoTopUpGoodsInfo(amount int64, brand string) *order.GoodsInfo {
+	appName := strings.TrimSpace(brand)
 	if appName == "" {
 		appName = "New API"
 	}
@@ -251,13 +251,13 @@ func RequestWaffoPay(c *gin.Context) {
 	if setting.WaffoNotifyUrl != "" {
 		notifyUrl = setting.WaffoNotifyUrl
 	}
-	returnUrl := paymentReturnPath("/wallet?show_history=true")
+	returnUrl := paymentReturnPathForContext(c, "/wallet?show_history=true")
 	if setting.WaffoReturnUrl != "" {
 		returnUrl = setting.WaffoReturnUrl
 	}
 
 	currency := getWaffoCurrency()
-	goodsInfo := buildWaffoTopUpGoodsInfo(req.Amount)
+	goodsInfo := buildWaffoTopUpGoodsInfo(req.Amount, tenantBrandName(c))
 	createParams := &order.CreateOrderParams{
 		PaymentRequestID: paymentRequestId,
 		MerchantOrderID:  merchantOrderId,

@@ -18,7 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import axios from 'axios'
 
-import { api, refreshAuthentication, type RefreshOutcome } from '@/lib/api'
+import {
+  api,
+  currentCSRFToken,
+  refreshAuthentication,
+  type RefreshOutcome,
+} from '@/lib/api'
 import { AuthOperationError } from '@/lib/secure-verification'
 import {
   getServerErrorMessageKey,
@@ -133,8 +138,12 @@ export async function logout(): Promise<ApiResponse> {
   return executeLogout({
     getExpectedSID: () => useAuthStore.getState().auth.session?.sid,
     request: async (sid) => {
+      const csrf = currentCSRFToken()
+      const headers: Record<string, string> = {}
+      if (sid) headers['X-Auth-Session'] = sid
+      if (csrf) headers['X-CSRF-Token'] = csrf
       const res = await api.post('/api/user/auth/logout', undefined, {
-        headers: sid ? { 'X-Auth-Session': sid } : undefined,
+        headers,
         skipAuthRefresh: true,
         skipErrorHandler: true,
       })

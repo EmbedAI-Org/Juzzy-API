@@ -26,6 +26,7 @@ export {
   bootstrapAuthentication,
   clearAuthenticatedClientState,
   clearAuthentication,
+  currentCSRFToken,
   getCommonHeaders,
   getFreshAuthHeaders,
   isAuthBundle,

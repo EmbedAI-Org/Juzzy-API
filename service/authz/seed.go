@@ -41,8 +41,13 @@ func resetBuiltInRolePolicies(db *gorm.DB) error {
 	}
 	// Scoped legacy rules must survive baseline reseeding so the adapter can
 	// retain their restrictions instead of replacing them with global grants.
-	return db.Where("ptype = ? AND v0 IN ?", "p", subjects).
-		Where("(v4 = ? OR v4 IS NULL) AND (v5 = ? OR v5 IS NULL)", "", "").
+	if err := db.Where("ptype = ? AND v0 IN ?", "p", subjects).
+		Delete(&model.CasbinRule{}).Error; err != nil {
+		return err
+	}
+	scope := TenantPolicyScope(model.GetPlatformTenantId())
+	return db.Where("ptype = ? AND v0 = ? AND v1 IN ?", "p", scope, subjects).
+		Where("(v5 = ? OR v5 IS NULL)", "").
 		Delete(&model.CasbinRule{}).Error
 }
 
@@ -51,13 +56,13 @@ func seedDefaultPolicies() error {
 	if e == nil {
 		return fmt.Errorf("authz enforcer is not initialized")
 	}
-
+	scope := TenantPolicyScope(model.GetPlatformTenantId())
 	for _, spec := range builtInRoles {
 		if spec.Superuser {
 			continue
 		}
 		for _, permission := range PermissionsForRole(spec.Key) {
-			if _, err := e.AddPolicy(RoleSubject(spec.Key), permission.Resource, permission.Action, EffectAllow); err != nil {
+			if _, err := e.AddPolicy(scope, RoleSubject(spec.Key), permission.Resource, permission.Action, EffectAllow); err != nil {
 				return err
 			}
 		}

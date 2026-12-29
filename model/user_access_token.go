@@ -41,6 +41,7 @@ var legacyAccessTokenRetireAt atomic.Int64
 type UserAccessToken struct {
 	Id         int    `json:"id"`
 	UserId     int    `json:"-" gorm:"index"`
+	TenantId   int64  `json:"tenant_id" gorm:"type:bigint;not null;default:0;index"`
 	Name       string `json:"name" gorm:"type:varchar(64)"`
 	TokenHash  string `json:"token_ref" gorm:"type:varchar(64);uniqueIndex"`
 	TokenHint  string `json:"token_hint" gorm:"type:varchar(8)"`
@@ -123,9 +124,13 @@ func CreateUserAccessToken(userID int, token *UserAccessToken, limit int) error 
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var user User
-		if err := lockForUpdate(tx).Select("id").First(&user, userID).Error; err != nil {
+		if err := lockForUpdate(tx).Select("id", "tenant_id").First(&user, userID).Error; err != nil {
 			return err
 		}
+		if token.TenantId != 0 && token.TenantId != user.TenantId {
+			return ErrTenantOwnershipMismatch
+		}
+		token.TenantId = user.TenantId
 		var count int64
 		if err := tx.Model(&UserAccessToken{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
 			return err

@@ -22,7 +22,7 @@ func RefreshAuth(c *gin.Context) {
 		writeAuthSessionError(c, service.ErrRefreshTokenInvalid)
 		return
 	}
-	bundle, user, err := service.RefreshLoginSession(rawRefreshToken, c.GetHeader("X-Auth-Session"), c.ClientIP(), c.Request.UserAgent())
+	bundle, user, err := service.RefreshLoginSessionWithCSRF(rawRefreshToken, c.GetHeader("X-Auth-Session"), c.GetHeader(model.CSRFTokenHeader), c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
 		if errors.Is(err, service.ErrRefreshTokenInvalid) || errors.Is(err, service.ErrLoginSessionRevoked) {
 			service.ClearRefreshCookie(c)
@@ -38,6 +38,7 @@ func RefreshAuth(c *gin.Context) {
 			"access_token":      bundle.AccessToken,
 			"token_type":        bundle.TokenType,
 			"access_expires_at": bundle.AccessExpiresAt,
+			"csrf_token":        bundle.CSRFToken,
 			"user":              buildSelfUserData(user),
 			"session":           bundle.Session,
 		},
@@ -84,6 +85,10 @@ func AuthLogout(c *gin.Context) {
 	if cookieErr != nil || rawRefreshToken == "" {
 		service.ClearRefreshCookie(c)
 		c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
+		return
+	}
+	if _, err := service.ValidateRefreshCSRFToken(rawRefreshToken, expectedSID, c.GetHeader(model.CSRFTokenHeader)); err != nil {
+		writeAuthSessionError(c, err)
 		return
 	}
 	if err := service.RevokeByRefreshToken(rawRefreshToken, expectedSID, "logout"); err != nil {
@@ -189,6 +194,7 @@ func authRotationData(bundle *service.AuthBundle) gin.H {
 		"access_token":      bundle.AccessToken,
 		"token_type":        bundle.TokenType,
 		"access_expires_at": bundle.AccessExpiresAt,
+		"csrf_token":        bundle.CSRFToken,
 		"session":           bundle.Session,
 	}
 }

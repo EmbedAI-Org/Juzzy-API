@@ -17,21 +17,29 @@ type overridePolicy struct {
 	Effect   string
 }
 
-func SetUserPermissions(userID int, permissions PermissionsMap) error {
+func overrideSubject(tenantID int64, userID int) string {
+	if tenantID > 0 {
+		return TenantUserSubject(tenantID, userID)
+	}
+	return UserSubject(userID)
+}
+
+func SetUserPermissions(tenantID int64, userID int, permissions PermissionsMap) error {
 	e := currentEnforcer()
 	if e == nil {
 		return fmt.Errorf("authz enforcer is not initialized")
 	}
-
+	scope := TenantPolicyScope(tenantID)
+	subject := overrideSubject(tenantID, userID)
 	for resource, actions := range permissions {
 		if !isKnownResource(resource) {
 			continue
 		}
-		if _, err := e.RemoveFilteredPolicy(0, UserSubject(userID), resource); err != nil {
+		if _, err := e.RemoveFilteredPolicy(0, scope, subject, resource); err != nil {
 			return err
 		}
-		for _, policy := range userOverridePolicies(e, resource, actions) {
-			if _, err := e.AddPolicy(UserSubject(userID), policy.Resource, policy.Action, policy.Effect); err != nil {
+		for _, policy := range userOverridePolicies(e, nil, tenantID, userID, resource, actions) {
+			if _, err := e.AddPolicy(scope, subject, policy.Resource, policy.Action, policy.Effect); err != nil {
 				return err
 			}
 		}
@@ -39,26 +47,27 @@ func SetUserPermissions(userID int, permissions PermissionsMap) error {
 	return nil
 }
 
-func SetUserPermissionsInTx(tx *gorm.DB, userID int, permissions PermissionsMap) error {
+func SetUserPermissionsInTx(tx *gorm.DB, tenantID int64, userID int, permissions PermissionsMap) error {
 	e := currentEnforcer()
 	if e == nil {
 		return fmt.Errorf("authz enforcer is not initialized")
 	}
-
+	scope := TenantPolicyScope(tenantID)
+	subject := overrideSubject(tenantID, userID)
 	for resource, actions := range permissions {
 		if !isKnownResource(resource) {
 			continue
 		}
-		if err := tx.Where("ptype = ? AND v0 = ? AND v1 = ?", "p", UserSubject(userID), resource).Delete(&model.CasbinRule{}).Error; err != nil {
+		if err := tx.Where("ptype = ? AND v0 = ? AND v1 = ? AND v2 = ?", "p", scope, subject, resource).Delete(&model.CasbinRule{}).Error; err != nil {
 			return err
 		}
-		policies := userOverridePolicies(e, resource, actions)
+		policies := userOverridePolicies(e, tx, tenantID, userID, resource, actions)
 		if len(policies) == 0 {
 			continue
 		}
 		rules := make([]model.CasbinRule, 0, len(policies))
 		for _, policy := range policies {
-			rules = append(rules, newRule("p", []string{UserSubject(userID), policy.Resource, policy.Action, policy.Effect}))
+			rules = append(rules, newRule("p", []string{scope, subject, policy.Resource, policy.Action, policy.Effect}))
 		}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rules).Error; err != nil {
 			return err
@@ -67,62 +76,66 @@ func SetUserPermissionsInTx(tx *gorm.DB, userID int, permissions PermissionsMap)
 	return nil
 }
 
-func ClearUserPermissions(userID int) error {
+func ClearUserPermissions(tenantID int64, userID int) error {
 	e := currentEnforcer()
 	if e == nil {
 		return fmt.Errorf("authz enforcer is not initialized")
 	}
-
+	scope := TenantPolicyScope(tenantID)
+	subject := overrideSubject(tenantID, userID)
 	for _, resource := range registry {
-		if _, err := e.RemoveFilteredPolicy(0, UserSubject(userID), resource.Resource); err != nil {
+		if _, err := e.RemoveFilteredPolicy(0, scope, subject, resource.Resource); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func ClearUserPermissionsInTx(tx *gorm.DB, userID int) error {
+func ClearUserPermissionsInTx(tx *gorm.DB, tenantID int64, userID int) error {
+	scope := TenantPolicyScope(tenantID)
+	subject := overrideSubject(tenantID, userID)
 	for _, resource := range registry {
-		if err := tx.Where("ptype = ? AND v0 = ? AND v1 = ?", "p", UserSubject(userID), resource.Resource).Delete(&model.CasbinRule{}).Error; err != nil {
+		if err := tx.Where("ptype = ? AND v0 = ? AND v1 = ? AND v2 = ?", "p", scope, subject, resource.Resource).Delete(&model.CasbinRule{}).Error; err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func ClearUserAuthorization(userID int) error {
-	return ClearUserPermissions(userID)
+func ClearUserAuthorization(tenantID int64, userID int) error {
+	return ClearUserPermissions(tenantID, userID)
 }
 
-func ClearUserAuthorizationInTx(tx *gorm.DB, userID int) error {
-	return ClearUserPermissionsInTx(tx, userID)
+func ClearUserAuthorizationInTx(tx *gorm.DB, tenantID int64, userID int) error {
+	return ClearUserPermissionsInTx(tx, tenantID, userID)
 }
 
 // ExplicitUserPermissions returns the effective permission matrix for the
-// managed role plus any per-user overrides.
-func ExplicitUserPermissions(userID int) PermissionsMap {
-	return Capabilities(userID, common.RoleAdminUser)
+// managed role plus any per-user overrides in the tenant.
+func ExplicitUserPermissions(tenantID int64, userID int) PermissionsMap {
+	return Capabilities(tenantID, userID, common.RoleAdminUser)
 }
 
 // ExplicitUserOverrides returns only the per-user override entries.
-func ExplicitUserOverrides(userID int) PermissionsMap {
+func ExplicitUserOverrides(tenantID int64, userID int) PermissionsMap {
 	e := currentEnforcer()
 	if e == nil {
 		return PermissionsMap{}
 	}
-
+	scope := TenantPolicyScope(tenantID)
+	subject := overrideSubject(tenantID, userID)
 	result := PermissionsMap{}
 	for _, resource := range registry {
-		policies, err := e.GetFilteredPolicy(0, UserSubject(userID), resource.Resource)
+		policies, err := e.GetFilteredPolicy(0, scope, subject, resource.Resource)
 		if err != nil {
 			return PermissionsMap{}
 		}
 		actions := make(map[string]bool, len(policies))
 		for _, policy := range policies {
-			if len(policy) >= 3 && isKnownPermission(Permission{Resource: policy[1], Action: policy[2]}) {
+			if len(policy) >= 5 && isKnownPermission(Permission{Resource: policy[2], Action: policy[3]}) {
 				effect := policyEffect(policy)
 				if effect == EffectAllow || effect == EffectDeny {
-					actions[policy[2]] = effect == EffectAllow
+					actions[policy[3]] = effect == EffectAllow
 				}
 			}
 		}
@@ -133,9 +146,39 @@ func ExplicitUserOverrides(userID int) PermissionsMap {
 	return result
 }
 
-// userOverridePolicies returns the override entries that differ from the managed
-// role baseline; entries matching the baseline are omitted.
-func userOverridePolicies(e *casbin.SyncedEnforcer, resource string, actions map[string]bool) []overridePolicy {
+// userRoleBaselineAllows reports whether the user's role baseline (system
+// managed role plus tenant member role) grants the permission without any
+// per-user override. Overrides are stored only when they change that baseline.
+func userRoleBaselineAllows(e *casbin.SyncedEnforcer, tx *gorm.DB, tenantID int64, userID int, permission Permission) bool {
+	scope := TenantPolicyScope(tenantID)
+	baseline := roleBaselineAllows(e, scope, RoleSubject(managedRoleKey), permission)
+	if tenantID <= 0 || userID <= 0 {
+		return baseline
+	}
+	db := tx
+	if db == nil {
+		db = model.DB
+	}
+	memberRole := lookupTenantMemberRole(db, tenantID, userID)
+	switch memberRole {
+	case "":
+		return baseline
+	case BuiltInRoleOwner:
+		if effect, ok := explicitSubjectEffect(e, scope, TenantRoleSubject(tenantID, memberRole), permission); ok {
+			return effect == EffectAllow
+		}
+		return baseline || ownerBaselineAllows(permission)
+	default:
+		if effect, ok := explicitSubjectEffect(e, scope, TenantRoleSubject(tenantID, memberRole), permission); ok {
+			return effect == EffectAllow
+		}
+		return baseline
+	}
+}
+
+// userOverridePolicies returns the override entries that differ from the
+// user's effective role baseline; entries matching the baseline are omitted.
+func userOverridePolicies(e *casbin.SyncedEnforcer, tx *gorm.DB, tenantID int64, userID int, resource string, actions map[string]bool) []overridePolicy {
 	overrides := make([]overridePolicy, 0, len(actions))
 	for _, action := range catalogActions(resource) {
 		desired, ok := actions[action.Action]
@@ -143,7 +186,7 @@ func userOverridePolicies(e *casbin.SyncedEnforcer, resource string, actions map
 			continue
 		}
 		permission := Permission{Resource: resource, Action: action.Action}
-		if desired == roleBaselineAllows(e, managedRoleKey, permission) {
+		if desired == userRoleBaselineAllows(e, tx, tenantID, userID, permission) {
 			continue
 		}
 		effect := EffectDeny
