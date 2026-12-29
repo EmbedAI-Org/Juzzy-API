@@ -28,6 +28,7 @@ var (
 	ErrLoginSessionMismatch = errors.New("login session does not match the expected session")
 	ErrRefreshTokenInvalid  = errors.New("refresh token is invalid")
 	ErrRefreshRace          = errors.New("refresh token was already rotated")
+	ErrCSRFInvalid          = errors.New("csrf token is missing or invalid")
 )
 
 type LoginSessionView struct {
@@ -45,6 +46,7 @@ type AuthBundle struct {
 	AccessToken     string           `json:"access_token"`
 	TokenType       string           `json:"token_type"`
 	AccessExpiresAt int64            `json:"access_expires_at"`
+	CSRFToken       string           `json:"csrf_token"`
 	Session         LoginSessionView `json:"session"`
 	RefreshToken    string           `json:"-"`
 }
@@ -90,10 +92,17 @@ func createLoginSession(userID int, expectedAuthVersion int64, loginMethod, ip, 
 	if err != nil {
 		return nil, err
 	}
+	session.TenantId = user.TenantId
+	csrfToken, err := common.GenerateRandomCharsKey(48)
+	if err != nil {
+		return nil, err
+	}
+	session.CsrfTokenHash = model.HashCSRFToken(csrfToken)
+	session.CsrfTokenExpiresAt = now + model.CSRFTokenTTLSeconds
 	if err := model.CreateUserSession(session); err != nil {
 		return nil, err
 	}
-	bundle, err := issueAuthBundle(session, session.SID+"."+refreshSecret, true)
+	bundle, err := buildAuthBundle(session, session.SID+"."+refreshSecret, true, csrfToken)
 	if err != nil {
 		_, _ = model.RevokeUserSession(userID, session.SID, "token_issue_failed")
 		return nil, err
@@ -107,9 +116,14 @@ func newLoginSession(userID int, authVersion int64, loginMethod, ip, userAgent s
 		return nil, "", err
 	}
 	now := time.Now().Unix()
+	var tenantID int64
+	if user, err := model.GetUserCache(userID); err == nil && user != nil {
+		tenantID = user.TenantId
+	}
 	session := &model.UserSession{
 		SID:             uuid.NewString(),
 		UserID:          userID,
+		TenantId:        tenantID,
 		Version:         1,
 		UserAuthVersion: authVersion,
 		Status:          model.UserSessionStatusActive,
@@ -144,6 +158,9 @@ func ValidateLoginSession(identity AuthIdentity) (*model.UserSession, *model.Use
 		return nil, nil, err
 	}
 	if user.Status != common.UserStatusEnabled || user.AuthVersion != identity.UserAuthVersion {
+		return nil, nil, ErrLoginSessionRevoked
+	}
+	if session.TenantId > 0 && user.TenantId > 0 && session.TenantId != user.TenantId {
 		return nil, nil, ErrLoginSessionRevoked
 	}
 	return session, user, nil
@@ -232,6 +249,49 @@ func advanceCurrentSessionToVersion(identity AuthIdentity, nextUserAuthVersion i
 }
 
 func RefreshLoginSession(rawRefreshToken, expectedSID, ip, userAgent string) (*AuthBundle, *model.User, error) {
+	return refreshLoginSession(rawRefreshToken, expectedSID, "", ip, userAgent, false)
+}
+
+// RefreshLoginSessionWithCSRF additionally requires the session synchronizer
+// token supplied in X-CSRF-Token before rotating the refresh token.
+func RefreshLoginSessionWithCSRF(rawRefreshToken, expectedSID, csrfToken, ip, userAgent string) (*AuthBundle, *model.User, error) {
+	return refreshLoginSession(rawRefreshToken, expectedSID, csrfToken, ip, userAgent, true)
+}
+
+// ValidateRefreshCSRFToken verifies a synchronizer token against the session
+// identified by the refresh cookie without rotating the refresh token.
+func ValidateRefreshCSRFToken(rawRefreshToken, expectedSID, csrfToken string) (*model.UserSession, error) {
+	sid, _, ok := splitRefreshToken(rawRefreshToken)
+	if !ok {
+		return nil, ErrRefreshTokenInvalid
+	}
+	if expectedSID = strings.TrimSpace(expectedSID); expectedSID != "" && expectedSID != sid {
+		return nil, ErrLoginSessionMismatch
+	}
+	session, err := model.GetUserSessionCached(sid)
+	if err != nil {
+		if errors.Is(err, model.ErrUserSessionInactive) {
+			return nil, ErrLoginSessionRevoked
+		}
+		return nil, ErrRefreshTokenInvalid
+	}
+	if session.Status != model.UserSessionStatusActive || session.RevokedAt != 0 || session.ExpiresAt <= time.Now().Unix() {
+		return nil, ErrLoginSessionRevoked
+	}
+	if strings.TrimSpace(csrfToken) == "" {
+		return nil, ErrCSRFInvalid
+	}
+	valid, err := model.ValidateUserSessionCSRFToken(session.UserID, session.SID, model.HashCSRFToken(strings.TrimSpace(csrfToken)), time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	if !valid {
+		return nil, ErrCSRFInvalid
+	}
+	return session, nil
+}
+
+func refreshLoginSession(rawRefreshToken, expectedSID, csrfToken, ip, userAgent string, requireCSRF bool) (*AuthBundle, *model.User, error) {
 	sid, secret, ok := splitRefreshToken(rawRefreshToken)
 	if !ok {
 		return nil, nil, ErrRefreshTokenInvalid
@@ -248,6 +308,18 @@ func RefreshLoginSession(rawRefreshToken, expectedSID, ip, userAgent string) (*A
 	}
 	if session.Status != model.UserSessionStatusActive || session.RevokedAt != 0 || session.ExpiresAt <= time.Now().Unix() {
 		return nil, nil, ErrLoginSessionRevoked
+	}
+	if requireCSRF {
+		if strings.TrimSpace(csrfToken) == "" {
+			return nil, nil, ErrCSRFInvalid
+		}
+		valid, csrfErr := model.ValidateUserSessionCSRFToken(session.UserID, session.SID, model.HashCSRFToken(strings.TrimSpace(csrfToken)), time.Now().Unix())
+		if csrfErr != nil {
+			return nil, nil, csrfErr
+		}
+		if !valid {
+			return nil, nil, ErrCSRFInvalid
+		}
 	}
 	userCache, err := model.GetUserCache(session.UserID)
 	if err != nil {
@@ -401,6 +473,20 @@ func clearSessionHintCookie(c *gin.Context) {
 }
 
 func issueAuthBundle(session *model.UserSession, rawRefreshToken string, current bool) (*AuthBundle, error) {
+	csrfToken, err := common.GenerateRandomCharsKey(48)
+	if err != nil {
+		return nil, err
+	}
+	csrfExpiresAt := time.Now().Unix() + model.CSRFTokenTTLSeconds
+	if err := model.SetUserSessionCSRFToken(session.UserID, session.SID, model.HashCSRFToken(csrfToken), csrfExpiresAt); err != nil {
+		return nil, err
+	}
+	session.CsrfTokenHash = model.HashCSRFToken(csrfToken)
+	session.CsrfTokenExpiresAt = csrfExpiresAt
+	return buildAuthBundle(session, rawRefreshToken, current, csrfToken)
+}
+
+func buildAuthBundle(session *model.UserSession, rawRefreshToken string, current bool, csrfToken string) (*AuthBundle, error) {
 	identity := AuthIdentity{
 		UserID:          session.UserID,
 		SessionID:       session.SID,
@@ -415,6 +501,7 @@ func issueAuthBundle(session *model.UserSession, rawRefreshToken string, current
 		AccessToken:     accessToken,
 		TokenType:       "Bearer",
 		AccessExpiresAt: accessExpiresAt,
+		CSRFToken:       csrfToken,
 		Session:         sessionView(session, current),
 		RefreshToken:    rawRefreshToken,
 	}, nil
@@ -468,14 +555,16 @@ func authSessionErrorCode(err error) (int, string) {
 		return http.StatusTooManyRequests, "AUTH_SESSION_ISSUANCE_LIMIT"
 	case errors.Is(err, ErrLoginSessionMismatch):
 		return http.StatusConflict, "AUTH_SESSION_MISMATCH"
-	case errors.Is(err, ErrRefreshRace):
-		return http.StatusConflict, "AUTH_REFRESH_RACE"
 	case errors.Is(err, ErrAuthTokenExpired):
 		return http.StatusUnauthorized, "AUTH_TOKEN_EXPIRED"
 	case errors.Is(err, ErrLoginSessionRevoked):
 		return http.StatusUnauthorized, "AUTH_SESSION_REVOKED"
+	case errors.Is(err, ErrRefreshRace):
+		return http.StatusConflict, "AUTH_REFRESH_RACE"
 	case errors.Is(err, ErrRefreshTokenInvalid), errors.Is(err, ErrAuthTokenInvalid):
 		return http.StatusUnauthorized, "AUTH_UNAUTHORIZED"
+	case errors.Is(err, ErrCSRFInvalid):
+		return http.StatusForbidden, "AUTH_CSRF_INVALID"
 	default:
 		return http.StatusInternalServerError, "AUTH_INTERNAL_ERROR"
 	}

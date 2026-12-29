@@ -394,7 +394,7 @@ func TestExactAccountEmailLookup(t *testing.T) {
 			previous := DB
 			DB = db
 			t.Cleanup(func() { DB = previous; assert.NoError(t, sqlDB.Close()) })
-			require.NoError(t, db.Exec("CREATE TEMPORARY TABLE users (id integer primary key, tenant_id integer, username varchar(20), email "+emailType+", normalized_email "+emailType+", password varchar(256), status integer, deleted_at timestamp null)").Error)
+			require.NoError(t, db.Exec("CREATE TEMPORARY TABLE users (id integer primary key, tenant_id integer, username varchar(20), role integer default 0, email "+emailType+", normalized_email "+emailType+", password varchar(256), status integer, deleted_at timestamp null)").Error)
 			password := "test-lookup-password"
 			hash, err := common.HashAccountPassword(password)
 			require.NoError(t, err)
@@ -405,18 +405,18 @@ func TestExactAccountEmailLookup(t *testing.T) {
 			}
 			lookup := User{Email: address}
 			require.ErrorIs(t, lookup.FillUserByEmail(), ErrEmailNotFound)
-			require.NoError(t, db.Exec("INSERT INTO users (id, username, email, normalized_email, tenant_id, password, status) VALUES (3, ?, ?, ?, ?, ?, ?)", "member", address, address, 1, hash, common.UserStatusEnabled).Error)
+			require.NoError(t, db.Exec("INSERT INTO users (id, username, email, normalized_email, tenant_id, role, password, status) VALUES (3, ?, ?, ?, ?, ?, ?, ?)", "member", address, address, 1, common.RoleCommonUser, hash, common.UserStatusEnabled).Error)
 			require.NoError(t, lookup.FillUserByEmail())
 			assert.EqualValues(t, 3, lookup.Id)
-			for _, identifier := range []string{"member", "CAFE" + domain} {
-				login := User{Username: identifier, Password: password}
-				require.NoError(t, login.ValidateAndFill())
-				assert.EqualValues(t, 3, login.Id)
-			}
+			login := User{Username: "CAFE" + domain, Password: password}
+			require.NoError(t, login.ValidateAndFill())
+			assert.EqualValues(t, 3, login.Id)
+			usernameLogin := User{Username: "member", Password: password}
+			require.ErrorIs(t, usernameLogin.ValidateAndFill(), ErrInvalidCredentials, "non-root accounts must use email login")
 			require.NoError(t, db.Exec("INSERT INTO users (id, email, normalized_email, tenant_id) VALUES (4, ?, ?, ?)", address, address, 1).Error)
 			require.ErrorIs(t, lookup.FillUserByEmail(), ErrEmailAmbiguous)
-			login := User{Username: address, Password: password}
-			require.ErrorIs(t, login.ValidateAndFill(), ErrInvalidCredentials)
+			emailLogin := User{Username: address, Password: password}
+			require.ErrorIs(t, emailLogin.ValidateAndFill(), ErrInvalidCredentials)
 		})
 	}
 }

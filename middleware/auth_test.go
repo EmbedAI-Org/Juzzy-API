@@ -85,7 +85,7 @@ func tamperDashboardToken(token string) string {
 func createMiddlewarePATUser(t *testing.T, username, token string) *model.User {
 	t.Helper()
 	user := &model.User{
-		Username: username, Password: "password-placeholder", Role: common.RoleCommonUser,
+		Username: username, Password: "password-placeholder", Role: common.RoleAdminUser,
 		Status: common.UserStatusEnabled, Group: "default", AccessToken: &token, AuthVersion: 1,
 		AffCode: "middleware-aff-" + username,
 	}
@@ -194,6 +194,25 @@ func TestDashboardAuthRejectsRedisRoleTampering(t *testing.T) {
 				t.Run(credential.name, func(t *testing.T) {
 					cacheKey := fmt.Sprintf("user:%d", user.Id)
 					require.NoError(t, redisClient.HSet(t.Context(), cacheKey, "Role", role).Err())
+					if role < common.RoleAdminUser && credential.name != "login JWT" {
+						// Personal access tokens (including legacy ones) are
+						// management-only and must stay denied even if an
+						// attacker tampers with the cached role.
+						for _, path := range []string{"/api/perf-metrics", "/api/user/", "/api/user/self"} {
+							response := middlewareBearerRequest(router, path, credential.raw)
+							assert.Equal(t, http.StatusForbidden, response.Code, path+": "+response.Body.String())
+						}
+						response := middlewareBearerRequest(router, "/api/pricing", credential.raw)
+						require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+						var body struct {
+							ID   int `json:"id"`
+							Role int `json:"role"`
+						}
+						require.NoError(t, common.Unmarshal(response.Body.Bytes(), &body))
+						assert.Equal(t, 0, body.ID)
+						assert.Equal(t, 0, body.Role)
+						return
+					}
 					response := middlewareBearerRequest(router, "/api/perf-metrics", credential.raw)
 					require.Equal(t, rootStatus, response.Code, response.Body.String())
 					response = middlewareBearerRequest(router, "/api/user/", credential.raw)
@@ -502,7 +521,7 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 
 	// The token grant never widens the account: revoking the Casbin permission
 	// rejects a token that still carries the scope.
-	require.NoError(t, authz.SetUserPermissions(admin.Id, authz.PermissionsMap{authz.ResourceChannel: {authz.ActionRead: false}}))
+	require.NoError(t, authz.SetUserPermissions(0, admin.Id, authz.PermissionsMap{authz.ResourceChannel: {authz.ActionRead: false}}))
 	response := middlewareBearerRequest(router, "/api/channel/", channel)
 	assert.Equal(t, http.StatusForbidden, response.Code)
 	assert.NotContains(t, response.Body.String(), "ACCESS_TOKEN_SCOPE_DENIED")

@@ -45,13 +45,25 @@ func AccountMailLanguage(c *gin.Context, userId int) string {
 // eventKey names the change; the notice is written in lang (see
 // AccountMailLanguage).
 func NotifyAccountSecurityChange(lang, email, eventKey string, eventArgs ...map[string]any) error {
+	return NotifyAccountSecurityChangeWithBrand(common.SystemName, lang, email, eventKey, eventArgs...)
+}
+
+// NotifyAccountSecurityChangeForUser brands the notice with the tenant that
+// owns userID.
+func NotifyAccountSecurityChangeForUser(userID int, lang, email, eventKey string, eventArgs ...map[string]any) error {
+	return NotifyAccountSecurityChangeWithBrand(TenantBrandNameForUser(userID), lang, email, eventKey, eventArgs...)
+}
+
+// NotifyAccountSecurityChangeWithBrand brands the notice with the tenant's
+// user-visible platform name.
+func NotifyAccountSecurityChangeWithBrand(brand, lang, email, eventKey string, eventArgs ...map[string]any) error {
 	if email == "" {
 		return nil
 	}
 	event := html.EscapeString(i18n.Translate(lang, eventKey, eventArgs...))
-	subject := i18n.Translate(lang, i18n.MsgEmailSecurityNoticeSubject, map[string]any{"SystemName": common.SystemName})
+	subject := i18n.Translate(lang, i18n.MsgEmailSecurityNoticeSubject, map[string]any{"SystemName": brand})
 	content := fmt.Sprintf("<p>%s</p><p>%s</p>",
 		i18n.Translate(lang, i18n.MsgEmailSecurityNoticeChanged, map[string]any{"Event": event}),
 		i18n.Translate(lang, i18n.MsgEmailSecurityNoticeAdvice))
-	return common.SendEmail(subject, email, content)
+	return common.SendEmailWithBrand(brand, subject, email, content)
 }

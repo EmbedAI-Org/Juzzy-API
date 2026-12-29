@@ -23,6 +23,11 @@ import (
 	"gorm.io/gorm"
 )
 
+var (
+	errTenantCredentialMismatch = errors.New("credential belongs to another tenant")
+	errAccessTokenNotManagement = errors.New("access token requires a management account")
+)
+
 const (
 	authIdentityContextKey        = "auth_identity"
 	accessTokenLookupContextKey   = "access_token_lookup"
@@ -55,6 +60,10 @@ func authHelper(c *gin.Context, minRole int) {
 	}
 	user, identity, useAccessToken, err := authenticateDashboardRequest(c)
 	if err != nil {
+		writeDashboardAuthError(c, err)
+		return
+	}
+	if err := enforceTenantConsistency(c, user, 0); err != nil {
 		writeDashboardAuthError(c, err)
 		return
 	}
@@ -104,6 +113,11 @@ func TryUserAuth() func(c *gin.Context) {
 		if errors.Is(err, model.ErrLegacyAccessTokenRetired) {
 			// After the deadline no opaque value is looked up, so a retired
 			// token is indistinguishable from any unknown value: anonymous.
+			credentialKind, err = dashboardCredentialUnmatched, nil
+		}
+		if errors.Is(err, errTenantCredentialMismatch) || errors.Is(err, errAccessTokenNotManagement) {
+			// Optional authentication leaves credentials that do not apply to
+			// this tenant or account anonymous instead of failing the request.
 			credentialKind, err = dashboardCredentialUnmatched, nil
 		}
 		if err != nil {
@@ -212,8 +226,11 @@ func classifyDashboardCredential(c *gin.Context) (*model.UserBase, service.AuthI
 		if err != nil {
 			return nil, service.AuthIdentity{}, dashboardCredentialInternal, err
 		}
-		_, user, err := service.ValidateLoginSession(identity)
+		session, user, err := service.ValidateLoginSession(identity)
 		if err != nil {
+			return nil, service.AuthIdentity{}, dashboardCredentialInternal, err
+		}
+		if err := enforceTenantConsistency(c, user, session.TenantId); err != nil {
 			return nil, service.AuthIdentity{}, dashboardCredentialInternal, err
 		}
 		return user, identity, dashboardCredentialInternal, nil
@@ -261,6 +278,16 @@ func lookupAccessToken(c *gin.Context, raw string) *accessTokenLookup {
 			return lookup
 		}
 		lookup.user, lookup.err = model.GetUserCache(legacyUser.Id)
+		if lookup.err == nil {
+			if err := enforceTenantConsistency(c, lookup.user, 0); err != nil {
+				lookup.err = err
+				return lookup
+			}
+			if !isManagementAccount(c, lookup.user) {
+				lookup.err = errAccessTokenNotManagement
+				return lookup
+			}
+		}
 		return lookup
 	}
 	token, err := model.FindUserAccessTokenByHash(ref)
@@ -270,6 +297,16 @@ func lookupAccessToken(c *gin.Context, raw string) *accessTokenLookup {
 	}
 	lookup.token = token
 	lookup.user, lookup.err = model.GetUserCache(token.UserId)
+	if lookup.err == nil {
+		if err := enforceTenantConsistency(c, lookup.user, token.TenantId); err != nil {
+			lookup.err = err
+			return lookup
+		}
+		if !isManagementAccount(c, lookup.user) {
+			lookup.err = errAccessTokenNotManagement
+			return lookup
+		}
+	}
 	if lookup.err == nil && token.Expired(common.GetTimestamp()) {
 		// Keep the owner so the rejected attempt is still audited.
 		lookup.err = model.ErrAccessTokenExpired
@@ -403,6 +440,14 @@ func writeDashboardAuthError(c *gin.Context, err error) {
 		abortWithWebMessage(c, http.StatusUnauthorized, "AUTH_UNAUTHORIZED", common.NewMessage("Unauthorized, invalid access token"))
 		return
 	}
+	if errors.Is(err, errTenantCredentialMismatch) {
+		abortWithWebMessage(c, http.StatusForbidden, "AUTH_TENANT_MISMATCH", common.NewMessage("Unauthorized, credential does not belong to this tenant"))
+		return
+	}
+	if errors.Is(err, errAccessTokenNotManagement) {
+		abortWithWebMessage(c, http.StatusForbidden, "ACCESS_TOKEN_MANAGEMENT_ONLY", common.NewMessage("Access tokens are only available to management accounts"))
+		return
+	}
 	common.SysLog(common.LogText("dashboard authentication error: %s", err.Error()))
 	abortWithWebMessage(c, http.StatusInternalServerError, "AUTH_INTERNAL_ERROR", common.NewMessage("Database error, please contact the administrator"))
 }
@@ -411,7 +456,7 @@ func RequirePermission(permission authz.Permission) func(c *gin.Context) {
 	return func(c *gin.Context) {
 		role := c.GetInt("role")
 		userID := c.GetInt("id")
-		if authz.Can(userID, role, permission) {
+		if authz.Can(EntryTenantID(c), userID, role, permission) {
 			c.Next()
 			return
 		}
@@ -438,8 +483,12 @@ func TokenOrUserAuth() func(c *gin.Context) {
 				writeDashboardAuthError(c, err)
 				return
 			}
-			_, user, err := service.ValidateLoginSession(identity)
+			session, user, err := service.ValidateLoginSession(identity)
 			if err != nil {
+				writeDashboardAuthError(c, err)
+				return
+			}
+			if err := enforceTenantConsistency(c, user, session.TenantId); err != nil {
 				writeDashboardAuthError(c, err)
 				return
 			}
@@ -482,6 +531,11 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			c.Abort()
 			return
 		}
+		if err := enforceTenantConsistency(c, nil, token.TenantId); err != nil {
+			common.ApiErrorStatus(c, http.StatusUnauthorized, errors.New(common.TranslateMessage(c, i18n.MsgTokenInvalid)))
+			c.Abort()
+			return
+		}
 
 		// TokenAuthReadOnly must keep allowing other token states to query read-only
 		// data, such as token usage logs; only explicitly disabled tokens are denied.
@@ -520,6 +574,11 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 		}
 		if userCache.Status != common.UserStatusEnabled {
 			common.ApiErrorStatus(c, http.StatusForbidden, errors.New(common.TranslateMessage(c, i18n.MsgAuthUserBanned)))
+			c.Abort()
+			return
+		}
+		if err := enforceTenantConsistency(c, userCache, token.TenantId); err != nil {
+			common.ApiErrorStatus(c, http.StatusUnauthorized, errors.New(common.TranslateMessage(c, i18n.MsgTokenInvalid)))
 			c.Abort()
 			return
 		}
@@ -620,6 +679,10 @@ func TokenAuth() func(c *gin.Context) {
 			common.SysLog(common.LogText("TokenAuth GetUserCache error for user %d: %v", token.UserId, err))
 			abortWithOpenAiMessage(c, http.StatusInternalServerError,
 				common.TranslateMessage(c, i18n.MsgDatabaseError))
+			return
+		}
+		if err := enforceTenantConsistency(c, userCache, token.TenantId); err != nil {
+			abortWithOpenAiMessage(c, http.StatusUnauthorized, common.TranslateMessage(c, i18n.MsgTokenInvalid))
 			return
 		}
 		userEnabled := userCache.Status == common.UserStatusEnabled
@@ -731,4 +794,63 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 		}
 	}
 	return nil
+}
+
+// enforceTenantConsistency verifies that the entry tenant, the authenticated
+// user's owning tenant and the credential's tenant binding (session, PAT or API
+// key) all agree. Zero values are treated as unset for backwards-compatible
+// unit fixtures; real requests always carry an entry tenant from
+// TenantResolver.
+func enforceTenantConsistency(c *gin.Context, user *model.UserBase, credentialTenantID int64) error {
+	entryTenant := EntryTenantID(c)
+	userTenant := int64(0)
+	if user != nil {
+		userTenant = user.TenantId
+	}
+	if user != nil && entryTenant > 0 && userTenant != entryTenant {
+		return errTenantCredentialMismatch
+	}
+	if credentialTenantID > 0 {
+		if entryTenant > 0 && credentialTenantID != entryTenant {
+			return errTenantCredentialMismatch
+		}
+		if user != nil && userTenant > 0 && credentialTenantID != userTenant {
+			return errTenantCredentialMismatch
+		}
+	}
+	return nil
+}
+
+// RequireManagementAccount restricts routes that only management accounts may
+// use (management TOTP and similar enrolment endpoints). Tenant owners and
+// admins count as management accounts even when their system role is common.
+func RequireManagementAccount() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		role := c.GetInt("role")
+		userID := c.GetInt("id")
+		if role >= common.RoleAdminUser {
+			c.Next()
+			return
+		}
+		tenantID := EntryTenantID(c)
+		if tenantID > 0 && model.IsTenantManagementMember(tenantID, userID) {
+			c.Next()
+			return
+		}
+		abortWithWebMessage(c, http.StatusForbidden, "MANAGEMENT_ONLY", common.NewMessage("This feature is only available to management accounts"))
+	}
+}
+
+func isManagementAccount(c *gin.Context, user *model.UserBase) bool {
+	if user == nil {
+		return false
+	}
+	if user.Role >= common.RoleAdminUser {
+		return true
+	}
+	tenantID := EntryTenantID(c)
+	if tenantID <= 0 {
+		tenantID = user.TenantId
+	}
+	return tenantID > 0 && model.IsTenantManagementMember(tenantID, user.Id)
 }

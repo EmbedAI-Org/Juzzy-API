@@ -12,16 +12,17 @@ import (
 
 // TwoFA 用户2FA设置表
 type TwoFA struct {
-	Id             int            `json:"id" gorm:"primaryKey"`
-	UserId         int            `json:"user_id" gorm:"unique;not null;index"`
-	Secret         string         `json:"-" gorm:"type:varchar(255);not null"` // TOTP密钥，不返回给前端
-	IsEnabled      bool           `json:"is_enabled"`
-	FailedAttempts int            `json:"failed_attempts" gorm:"default:0"`
-	LockedUntil    *time.Time     `json:"locked_until,omitempty"`
-	LastUsedAt     *time.Time     `json:"last_used_at,omitempty"`
-	CreatedAt      time.Time      `json:"created_at"`
-	UpdatedAt      time.Time      `json:"updated_at"`
-	DeletedAt      gorm.DeletedAt `json:"-" gorm:"index"`
+	Id               int            `json:"id" gorm:"primaryKey"`
+	UserId           int            `json:"user_id" gorm:"unique;not null;index"`
+	Secret           string         `json:"-" gorm:"type:varchar(255);not null"` // TOTP密钥，不返回给前端
+	IsEnabled        bool           `json:"is_enabled"`
+	FailedAttempts   int            `json:"failed_attempts" gorm:"default:0"`
+	LockedUntil      *time.Time     `json:"locked_until,omitempty"`
+	LastUsedAt       *time.Time     `json:"last_used_at,omitempty"`
+	LastAcceptedStep int64          `json:"-" gorm:"column:last_accepted_step;type:bigint;not null;default:0"`
+	CreatedAt        time.Time      `json:"created_at"`
+	UpdatedAt        time.Time      `json:"updated_at"`
+	DeletedAt        gorm.DeletedAt `json:"-" gorm:"index"`
 }
 
 // TwoFABackupCode 备用码使用记录表
@@ -280,25 +281,36 @@ func (t *TwoFA) ValidateTOTPAndUpdateUsage(code string) (bool, error) {
 		return false, fmt.Errorf("the account is locked, retry after %v", t.LockedUntil.Format("2006-01-02 15:04:05"))
 	}
 
-	// 验证TOTP码
-	if !common.ValidateTOTPCode(t.Secret, code) {
-		// 增加失败次数
+	// 验证TOTP码并确定所属时间步，防止同一时间步在多节点并发或重放时重复通过。
+	now := time.Now()
+	valid, step := common.ValidateTOTPCodeStep(t.Secret, code, now)
+	if !valid {
 		if err := t.IncrementFailedAttempts(); err != nil {
 			return false, err
 		}
 		return false, nil
 	}
 
-	// 验证成功，重置失败次数并更新最后使用时间
-	now := time.Now()
+	// 原子推进 last_accepted_step：只有严格大于已接受时间步才成功，
+	// 因此同一时间步在多节点并发时最多成功一次。
+	result := DB.Model(&TwoFA{}).
+		Where("id = ? AND last_accepted_step < ?", t.Id, step).
+		Updates(map[string]any{
+			"last_accepted_step": step,
+			"failed_attempts":    0,
+			"locked_until":       nil,
+			"last_used_at":       now,
+		})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return false, nil
+	}
 	t.FailedAttempts = 0
 	t.LockedUntil = nil
 	t.LastUsedAt = &now
-
-	if err := t.updateUsageState(); err != nil {
-		return false, err
-	}
-
+	t.LastAcceptedStep = step
 	return true, nil
 }
 

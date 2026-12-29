@@ -81,7 +81,9 @@ func TestGetStatusDoesNotExposePasskeyOrigins(t *testing.T) {
 			require.True(t, payload.Success)
 			assert.NotContains(t, payload.Data, "passkey_origins")
 			assert.NotContains(t, response.Body.String(), "private.example.com")
-			assert.Equal(t, true, payload.Data["passkey_login"])
+			assert.Equal(t, false, payload.Data["passkey_login"])
+			assert.Equal(t, "", payload.Data["passkey_rp_id"])
+			assert.Empty(t, payload.Data["passkey_rp_ids"])
 			assert.Equal(t, origins, settings.Origins)
 		})
 	}

@@ -1,14 +1,17 @@
 package authz
 
-import "slices"
+import (
+	"slices"
 
-import "github.com/casbin/casbin/v2"
+	"github.com/casbin/casbin/v2"
+)
 
-// Can reports whether the subject may perform the permission. A superuser role
-// short-circuits to allow. Otherwise a per-user override wins, then the union of
-// the subject's role baselines applies.
-func Can(userID int, systemRole int, permission Permission) bool {
-	roles := resolveSubjectRoles(userID, systemRole)
+// Can reports whether the subject may perform the permission within tenantID.
+// A superuser role short-circuits to allow. Otherwise a tenant-scoped per-user
+// override wins, then the union of the subject's tenant role baselines applies.
+func Can(tenantID int64, userID int, systemRole int, permission Permission) bool {
+	scope := TenantPolicyScope(tenantID)
+	roles := resolveSubjectRoles(tenantID, userID, systemRole)
 	if len(roles) == 0 {
 		return false
 	}
@@ -23,24 +26,51 @@ func Can(userID int, systemRole int, permission Permission) bool {
 	if e == nil {
 		return false
 	}
-	if effect, ok := explicitSubjectEffect(e, UserSubject(userID), permission); ok {
+	userSubject := UserSubject(userID)
+	if tenantID > 0 {
+		userSubject = TenantUserSubject(tenantID, userID)
+	}
+	if effect, ok := explicitSubjectEffect(e, scope, userSubject, permission); ok {
 		return effect == EffectAllow
 	}
 	for _, role := range roles {
-		if roleBaselineAllows(e, role, permission) {
+		if role == BuiltInRoleOwner {
+			if effect, ok := explicitSubjectEffect(e, scope, TenantRoleSubject(tenantID, role), permission); ok {
+				if effect == EffectDeny {
+					return false
+				}
+				if effect == EffectAllow {
+					return true
+				}
+			}
+			if ownerBaselineAllows(permission) {
+				return true
+			}
+			continue
+		}
+		if effect, ok := explicitSubjectEffect(e, scope, TenantRoleSubject(tenantID, role), permission); ok {
+			if effect == EffectDeny {
+				return false
+			}
+			if effect == EffectAllow {
+				return true
+			}
+		}
+		if roleBaselineAllows(e, scope, RoleSubject(role), permission) {
 			return true
 		}
 	}
 	return false
 }
 
-// Capabilities returns the full resource/action matrix the subject is allowed.
-func Capabilities(userID int, systemRole int) PermissionsMap {
+// Capabilities returns the full resource/action matrix the subject is allowed
+// inside tenantID.
+func Capabilities(tenantID int64, userID int, systemRole int) PermissionsMap {
 	result := make(PermissionsMap, len(registry))
 	for _, resource := range registry {
 		actions := make(map[string]bool, len(resource.Actions))
 		for _, action := range resource.Actions {
-			actions[action.Action] = Can(userID, systemRole, Permission{
+			actions[action.Action] = Can(tenantID, userID, systemRole, Permission{
 				Resource: resource.Resource,
 				Action:   action.Action,
 			})
@@ -50,13 +80,24 @@ func Capabilities(userID int, systemRole int) PermissionsMap {
 	return result
 }
 
-func roleBaselineAllows(e *casbin.SyncedEnforcer, roleKey string, permission Permission) bool {
-	effect, ok := explicitSubjectEffect(e, RoleSubject(roleKey), permission)
+func roleBaselineAllows(e *casbin.SyncedEnforcer, scope string, subject string, permission Permission) bool {
+	effect, ok := explicitSubjectEffect(e, scope, subject, permission)
 	return ok && effect == EffectAllow
 }
 
-func explicitSubjectEffect(e *casbin.SyncedEnforcer, subject string, permission Permission) (string, bool) {
-	policies, err := e.GetFilteredPolicy(0, subject, permission.Resource, permission.Action)
+// ownerBaselineAllows grants a tenant owner the management baseline defined
+// by the registry (the same actions an admin receives).
+func ownerBaselineAllows(permission Permission) bool {
+	for _, allowed := range PermissionsForRole(BuiltInRoleAdmin) {
+		if allowed.Resource == permission.Resource && allowed.Action == permission.Action {
+			return true
+		}
+	}
+	return false
+}
+
+func explicitSubjectEffect(e *casbin.SyncedEnforcer, scope, subject string, permission Permission) (string, bool) {
+	policies, err := e.GetFilteredPolicy(0, scope, subject, permission.Resource, permission.Action)
 	if err != nil {
 		return "", false
 	}
@@ -76,8 +117,9 @@ func explicitSubjectEffect(e *casbin.SyncedEnforcer, subject string, permission 
 }
 
 func policyEffect(policy []string) string {
-	if len(policy) < 4 || policy[3] == "" {
+	// policy layout: [tenant, subject, resource, action, effect]
+	if len(policy) < 5 || policy[4] == "" {
 		return EffectAllow
 	}
-	return policy[3]
+	return policy[4]
 }

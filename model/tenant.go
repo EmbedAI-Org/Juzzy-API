@@ -117,3 +117,17 @@ func unixTimePtr(value time.Time) *int64 {
 	unix := value.Unix()
 	return &unix
 }
+
+// IsTenantManagementMember reports whether userID holds an owner/admin role in
+// tenantID. Such members are allowed to manage tenant-scoped PATs and use
+// management-only authentication features.
+func IsTenantManagementMember(tenantID int64, userID int) bool {
+	if tenantID <= 0 || userID <= 0 || DB == nil {
+		return false
+	}
+	var member TenantMember
+	if err := DB.Where("tenant_id = ? AND user_id = ?", tenantID, userID).First(&member).Error; err != nil {
+		return false
+	}
+	return member.Role == "owner" || member.Role == "admin"
+}

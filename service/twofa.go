@@ -24,7 +24,8 @@ func StartTwoFASetup(identity AuthIdentity, authorization *model.AuthFlowAuthori
 	if err != nil {
 		return nil, err
 	}
-	key, err := common.GenerateTOTPSecret(user.Username)
+	brand := TenantBrandNameForUser(identity.UserID)
+	key, err := common.GenerateTOTPSecretForBrand(user.Username, brand)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +38,7 @@ func StartTwoFASetup(identity AuthIdentity, authorization *model.AuthFlowAuthori
 	if err != nil {
 		return nil, err
 	}
-	return &TwoFASetup{Secret: key.Secret(), QRCodeData: common.GenerateQRCodeData(key.Secret(), user.Username), BackupCodes: codes, FlowToken: flowToken, ExpiresAt: expiresAt.Unix()}, nil
+	return &TwoFASetup{Secret: key.Secret(), QRCodeData: common.GenerateQRCodeDataForBrand(key.Secret(), user.Username, brand), BackupCodes: codes, FlowToken: flowToken, ExpiresAt: expiresAt.Unix()}, nil
 }
 
 func FinishTwoFASetup(identity AuthIdentity, flowToken, code string) error {

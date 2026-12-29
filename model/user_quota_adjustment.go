@@ -23,6 +23,13 @@ type UserQuotaAdjustment struct {
 }
 
 func AdjustUserQuota(userID, operatorRole int, mode string, value int64) (*UserQuotaAdjustment, error) {
+	return AdjustUserQuotaInTenant(0, userID, operatorRole, mode, value)
+}
+
+// AdjustUserQuotaInTenant applies a manual quota adjustment only when the
+// target belongs to tenantID. A zero tenantID keeps the single-tenant callers
+// working while production requests supply the resolved entry tenant.
+func AdjustUserQuotaInTenant(tenantID int64, userID, operatorRole int, mode string, value int64) (*UserQuotaAdjustment, error) {
 	if userID <= 0 || (mode != "add" && mode != "subtract" && mode != "override") {
 		return nil, ErrInvalidUserQuotaAdjustment
 	}
@@ -36,7 +43,11 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int64) (*UserQ
 	var adjustment UserQuotaAdjustment
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var user User
-		if err := lockForUpdate(tx).First(&user, userID).Error; err != nil {
+		query := lockForUpdate(tx)
+		if tenantID > 0 {
+			query = query.Where("tenant_id = ?", tenantID)
+		}
+		if err := query.First(&user, userID).Error; err != nil {
 			return err
 		}
 		if operatorRole != common.RoleRootUser && operatorRole <= user.Role {

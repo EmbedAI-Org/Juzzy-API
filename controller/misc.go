@@ -6,13 +6,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/oauth"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
@@ -46,7 +46,6 @@ func GetStatus(c *gin.Context) {
 	}
 
 	cs := console_setting.GetConsoleSetting()
-	passkeySetting := system_setting.PasskeySettingsSnapshot()
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
 
@@ -56,23 +55,23 @@ func GetStatus(c *gin.Context) {
 		"version":                     common.Version,
 		"start_time":                  common.StartTime,
 		"email_verification":          common.EmailVerificationEnabled,
-		"github_oauth":                common.GitHubOAuthEnabled,
-		"github_client_id":            common.GitHubClientId,
-		"discord_oauth":               system_setting.GetDiscordSettings().Enabled,
-		"discord_client_id":           system_setting.GetDiscordSettings().ClientId,
-		"linuxdo_oauth":               common.LinuxDOOAuthEnabled,
-		"linuxdo_client_id":           common.LinuxDOClientId,
-		"linuxdo_minimum_trust_level": common.LinuxDOMinimumTrustLevel,
-		"telegram_oauth":              common.TelegramOAuthEnabled,
-		"telegram_oauth_configured":   oauth.TelegramConfigurationError() == nil,
-		"telegram_bot_name":           common.TelegramBotName,
+		"github_oauth":                false,
+		"github_client_id":            "",
+		"discord_oauth":               false,
+		"discord_client_id":           "",
+		"linuxdo_oauth":               false,
+		"linuxdo_client_id":           "",
+		"linuxdo_minimum_trust_level": 0,
+		"telegram_oauth":              false,
+		"telegram_oauth_configured":   false,
+		"telegram_bot_name":           "",
 		"theme":                       "default",
-		"system_name":                 common.SystemName,
+		"system_name":                 tenantBrandName(c),
 		"logo":                        common.Logo,
 		"footer_html":                 common.Footer,
-		"wechat_qrcode":               common.WeChatAccountQRCodeImageURL,
-		"wechat_login":                common.WeChatAuthEnabled,
-		"server_address":              system_setting.ServerAddress,
+		"wechat_qrcode":               "",
+		"wechat_login":                false,
+		"server_address":              tenantPublicOrigin(c),
 		"turnstile_check":             common.TurnstileCheckEnabled,
 		"turnstile_site_key":          common.TurnstileSiteKey,
 		"docs_link":                   operation_setting.GetGeneralSetting().DocsLink,
@@ -113,17 +112,17 @@ func GetStatus(c *gin.Context) {
 		"HeaderNavModules":    common.OptionMap["HeaderNavModules"],
 		"SidebarModulesAdmin": common.OptionMap["SidebarModulesAdmin"],
 
-		"oidc_enabled":                system_setting.GetOIDCSettings().Enabled,
-		"oidc_client_id":              system_setting.GetOIDCSettings().ClientId,
-		"oidc_authorization_endpoint": system_setting.GetOIDCSettings().AuthorizationEndpoint,
-		"oidc_display_name":           system_setting.GetOIDCSettings().GetEffectiveDisplayName(),
-		"passkey_login":               passkeySetting.Enabled,
-		"passkey_display_name":        passkeySetting.RPDisplayName,
-		"passkey_rp_id":               passkeySetting.EffectiveRPID(),
-		"passkey_rp_ids":              passkeySetting.RelyingPartyIDs(),
-		"passkey_allow_insecure":      passkeySetting.AllowInsecureOrigin,
-		"passkey_user_verification":   passkeySetting.UserVerification,
-		"passkey_attachment":          passkeySetting.AttachmentPreference,
+		"oidc_enabled":                false,
+		"oidc_client_id":              "",
+		"oidc_authorization_endpoint": "",
+		"oidc_display_name":           "",
+		"passkey_login":               false,
+		"passkey_display_name":        "",
+		"passkey_rp_id":               "",
+		"passkey_rp_ids":              []string{},
+		"passkey_allow_insecure":      false,
+		"passkey_user_verification":   "",
+		"passkey_attachment":          "",
 		"setup":                       setupState.Status,
 		"user_agreement_enabled":      legalSetting.UserAgreement != "",
 		"privacy_policy_enabled":      legalSetting.PrivacyPolicy != "",
@@ -143,34 +142,6 @@ func GetStatus(c *gin.Context) {
 	}
 	if cs.FAQEnabled {
 		data["faq"] = console_setting.GetFAQ()
-	}
-
-	// Add enabled custom OAuth providers
-	customProviders := oauth.GetEnabledCustomProviders()
-	if len(customProviders) > 0 {
-		type CustomOAuthInfo struct {
-			Id                    int    `json:"id"`
-			Name                  string `json:"name"`
-			Slug                  string `json:"slug"`
-			Icon                  string `json:"icon"`
-			ClientId              string `json:"client_id"`
-			AuthorizationEndpoint string `json:"authorization_endpoint"`
-			Scopes                string `json:"scopes"`
-		}
-		providersInfo := make([]CustomOAuthInfo, 0, len(customProviders))
-		for _, p := range customProviders {
-			config := p.GetConfig()
-			providersInfo = append(providersInfo, CustomOAuthInfo{
-				Id:                    config.Id,
-				Name:                  config.Name,
-				Slug:                  config.Slug,
-				Icon:                  config.Icon,
-				ClientId:              config.ClientId,
-				AuthorizationEndpoint: config.AuthorizationEndpoint,
-				Scopes:                config.Scopes,
-			})
-		}
-		data["custom_oauth_providers"] = providersInfo
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -228,15 +199,16 @@ func SendEmailVerification(c *gin.Context) {
 		return
 	}
 
-	if model.IsEmailAlreadyTaken(email) {
+	tenantID := currentTenantID(c)
+	if model.IsEmailAlreadyTakenInTenant(tenantID, email) {
 		common.ApiErrorT(c, "Email address is already in use")
 		return
 	}
 	code := common.GenerateVerificationCode(6)
-	common.RegisterVerificationCodeWithKey(email, code, common.EmailVerificationPurpose)
+	common.RegisterVerificationCodeWithKey(verificationKeyForTenant(tenantID, email), code, common.EmailVerificationPurpose)
 	// The address may not belong to an account yet, so the mail follows the
 	// request language.
-	systemName := map[string]any{"SystemName": common.SystemName}
+	systemName := map[string]any{"SystemName": tenantBrandName(c)}
 	subject := i18n.T(c, i18n.MsgEmailVerificationSubject, systemName)
 	content := fmt.Sprintf("<p>%s</p>"+
 		"<p>%s</p>"+
@@ -244,7 +216,7 @@ func SendEmailVerification(c *gin.Context) {
 		i18n.T(c, i18n.MsgEmailVerificationGreeting, systemName),
 		i18n.T(c, i18n.MsgEmailVerificationCode, map[string]any{"Code": code}),
 		i18n.T(c, i18n.MsgEmailVerificationValidity, map[string]any{"Minutes": common.VerificationValidMinutes}))
-	err = common.SendEmail(subject, email, content)
+	err = common.SendEmailWithBrand(tenantBrandName(c), subject, email, content)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -256,23 +228,72 @@ func SendEmailVerification(c *gin.Context) {
 	return
 }
 
+func tenantPublicOrigin(c *gin.Context) string {
+	if ctx, ok := middleware.GetTenantContext(c); ok {
+		if origin, ok := middleware.TenantPublicOriginForRequest(c); ok && origin != "" {
+			return strings.TrimRight(origin, "/")
+		}
+		if !ctx.LocalPlatform {
+			return ""
+		}
+	}
+	return strings.TrimRight(system_setting.ServerAddress, "/")
+}
+func currentTenantID(c *gin.Context) int64 {
+	if tenantID := middleware.EntryTenantID(c); tenantID > 0 {
+		return tenantID
+	}
+	return model.ResolvePlatformTenantId()
+}
+
+func tenantBrandName(c *gin.Context) string {
+	if ctx, ok := middleware.GetTenantContext(c); ok && strings.TrimSpace(ctx.PlatformName) != "" {
+		return ctx.PlatformName
+	}
+	tenantID := currentTenantID(c)
+	if tenantID > 0 {
+		if tenant, err := model.GetTenantById(tenantID); err == nil && strings.TrimSpace(tenant.PlatformName) != "" {
+			return tenant.PlatformName
+		}
+	}
+	return common.SystemName
+}
+
+func verificationKeyForTenant(tenantID int64, email string) string {
+	email = model.NormalizeEmail(email)
+	return fmt.Sprintf("t%d:%s", tenantID, email)
+}
+
 func SendPasswordResetEmail(c *gin.Context) {
 	email := model.NormalizeEmail(c.Query("email"))
 	if err := common.Validate.Var(email, "required,email"); err != nil {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	if user, err := model.GetUniqueUserByEmail(email); err == nil && user.Status == common.UserStatusEnabled {
+	tenantID := currentTenantID(c)
+	user, err := model.GetUniqueUserByEmailInTenant(tenantID, email)
+	if err == nil && user.Status == common.UserStatusEnabled {
 		storedEmail := model.NormalizeEmail(user.Email)
-		if storedEmail != "" && storedEmail == email {
-			code := common.GenerateVerificationCode(0)
-			common.RegisterVerificationCodeWithKey(storedEmail, code, common.PasswordResetPurpose)
-			link := fmt.Sprintf("%s/user/reset?email=%s&token=%s", system_setting.ServerAddress, url.QueryEscape(storedEmail), url.QueryEscape(code))
+		minutes := common.VerificationValidMinutes
+		if storedEmail != "" && storedEmail == email && minutes > 0 {
+			token, flow, flowErr := model.CreateAuthFlow(model.AuthFlowCreate{
+				Purpose:   model.AuthFlowPurposePasswordReset,
+				UserId:    user.Id,
+				Payload:   storedEmail,
+				ExpiresAt: time.Now().Add(time.Duration(minutes) * time.Minute),
+			})
+			if flowErr != nil {
+				logger.LogWarn(c.Request.Context(), common.LogText("failed to create password reset flow for %s: %s", storedEmail, flowErr.Error()))
+				c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
+				return
+			}
+			base := tenantPublicOrigin(c)
+			link := fmt.Sprintf("%s/user/reset?email=%s&token=%s", base, url.QueryEscape(storedEmail), url.QueryEscape(token))
 			lang := user.GetSetting().Language
 			if lang == "" {
 				lang = i18n.StatedLang(c)
 			}
-			systemName := map[string]any{"SystemName": common.SystemName}
+			systemName := map[string]any{"SystemName": tenantBrandName(c)}
 			linkParams := map[string]any{"Link": link}
 			subject := i18n.Translate(lang, i18n.MsgEmailPasswordResetSubject, systemName)
 			content := fmt.Sprintf("<p>%s</p>"+
@@ -282,13 +303,12 @@ func SendPasswordResetEmail(c *gin.Context) {
 				i18n.Translate(lang, i18n.MsgEmailPasswordResetGreeting, systemName),
 				i18n.Translate(lang, i18n.MsgEmailPasswordResetLink, linkParams),
 				i18n.Translate(lang, i18n.MsgEmailPasswordResetLinkFallback, linkParams),
-				i18n.Translate(lang, i18n.MsgEmailPasswordResetValidity, map[string]any{"Minutes": common.VerificationValidMinutes}))
-			// Keep the mailbox spelling on file for delivery, including legacy mixed-case local parts.
-			err := common.SendEmail(subject, strings.TrimSpace(user.Email), content)
-			if err != nil {
-				// A newer delivery may already have replaced this code.
-				common.ConsumeCodeWithKey(storedEmail, code, common.PasswordResetPurpose)
-				logger.LogError(c.Request.Context(), common.LogText("failed to send password reset email to %s: %s", storedEmail, err.Error()))
+				i18n.Translate(lang, i18n.MsgEmailPasswordResetValidity, map[string]any{"Minutes": minutes}))
+			if sendErr := common.SendEmailWithBrand(tenantBrandName(c), subject, strings.TrimSpace(user.Email), content); sendErr != nil {
+				if _, consumeErr := model.ConsumeAuthFlow(token, model.AuthFlowMatch{Purpose: model.AuthFlowPurposePasswordReset, UserId: flow.UserId}); consumeErr != nil && !errors.Is(consumeErr, model.ErrAuthFlowConsumed) {
+					logger.LogWarn(c.Request.Context(), common.LogText("failed to revoke undelivered password reset flow: %s", consumeErr.Error()))
+				}
+				logger.LogError(c.Request.Context(), common.LogText("failed to send password reset email to %s: %s", storedEmail, sendErr.Error()))
 			}
 		}
 	} else if err != nil && !errors.Is(err, model.ErrEmailNotFound) {
@@ -301,8 +321,9 @@ func SendPasswordResetEmail(c *gin.Context) {
 }
 
 type PasswordResetRequest struct {
-	Email string `json:"email"`
-	Token string `json:"token"`
+	Email    string `json:"email"`
+	Token    string `json:"token"`
+	Password string `json:"password"`
 }
 
 func ResetPassword(c *gin.Context) {
@@ -313,28 +334,28 @@ func ResetPassword(c *gin.Context) {
 		return
 	}
 	req.Email = model.NormalizeEmail(req.Email)
-	if req.Email == "" || req.Token == "" {
+	if req.Email == "" || req.Token == "" || req.Password == "" {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	if !common.ConsumeCodeWithKey(req.Email, req.Token, common.PasswordResetPurpose) {
-		common.ApiErrorT(c, "Password reset link is invalid or has expired")
-		return
-	}
-	password := common.GenerateVerificationCode(12)
-	err = model.ResetUserPasswordByEmail(req.Email, password)
+	tenantID := currentTenantID(c)
+	err = model.ResetUserPasswordWithAuthFlow(tenantID, req.Email, req.Token, req.Password)
 	if err != nil {
-		if errors.Is(err, model.ErrEmailNotFound) || errors.Is(err, model.ErrEmailAmbiguous) || errors.Is(err, model.ErrUserNotActive) {
+		switch {
+		case errors.Is(err, common.ErrAccountPasswordLength):
+			common.ApiError(c, err)
+		case errors.Is(err, model.ErrEmailNotFound), errors.Is(err, model.ErrEmailAmbiguous),
+			errors.Is(err, model.ErrUserNotActive), errors.Is(err, model.ErrInvalidCredentials),
+			errors.Is(err, model.ErrAuthFlowInvalid), errors.Is(err, model.ErrAuthFlowExpired),
+			errors.Is(err, model.ErrAuthFlowConsumed):
 			common.ApiErrorT(c, "Password reset link is invalid or has expired")
-			return
+		default:
+			common.ApiError(c, err)
 		}
-		common.ApiError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
-		"data":    password,
 	})
-	return
 }

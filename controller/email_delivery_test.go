@@ -10,11 +10,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -254,21 +255,34 @@ func TestEmailKeyStatusIsDerivedAndReadOnly(t *testing.T) {
 	assert.Contains(t, response.Body.String(), "read-only")
 }
 
+func passwordResetContext(t *testing.T, tenantID int64, origin string) (*gin.Context, *httptest.ResponseRecorder) {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	middleware.SetTenantContext(c, middleware.TenantContext{
+		TenantID:     tenantID,
+		TenantType:   model.TenantTypePlatform,
+		PlatformName: "Gateway",
+		PublicOrigin: origin,
+	})
+	return c, recorder
+}
+
 func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}))
-	previousDB, previousRedis, previousServerAddress, previousValidMinutes := model.DB, common.RedisEnabled, system_setting.ServerAddress, common.VerificationValidMinutes
-	model.DB, common.RedisEnabled, system_setting.ServerAddress = db, false, "https://gateway.example"
+	require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}, &model.UserSession{}, &model.AuthFlow{}))
+	previousDB, previousRedis, previousValidMinutes := model.DB, common.RedisEnabled, common.VerificationValidMinutes
+	model.DB, common.RedisEnabled = db, false
+	common.VerificationValidMinutes = 10
 	t.Cleanup(func() {
 		model.DB = previousDB
 		common.RedisEnabled = previousRedis
-		system_setting.ServerAddress = previousServerAddress
 		common.VerificationValidMinutes = previousValidMinutes
-		common.DeleteKey("victim+tag@example.com", common.PasswordResetPurpose)
-		common.DeleteKey("victim+tag@exámple.com", common.PasswordResetPurpose)
 	})
+	platform := model.Tenant{Code: "platform", Type: model.TenantTypePlatform, Name: "Platform", PlatformName: "Gateway", Status: 1}
+	require.NoError(t, db.Create(&platform).Error)
 
 	originalHash, err := common.HashAccountPassword("OriginalPass123!")
 	require.NoError(t, err)
@@ -279,24 +293,25 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 		AffCode:     "vic1",
 		Status:      common.UserStatusEnabled,
 		AuthVersion: 1,
+		TenantId:    platform.Id,
 	}
 	require.NoError(t, db.Create(&victim).Error)
-	// Also ensure a look-alike email stored alongside does not confuse lookup.
 	require.NoError(t, db.Create(&model.User{
 		Username: "other",
 		Password: originalHash,
 		Email:    "victim+tag@exàmple.com",
 		AffCode:  "oth1",
 		Status:   common.UserStatusEnabled,
+		TenantId: platform.Id,
 	}).Error)
+	now := time.Now().Unix()
+	require.NoError(t, db.Create(&model.UserSession{SID: "old-session", UserID: victim.Id, TenantId: platform.Id, Version: 1, UserAuthVersion: 1, Status: model.UserSessionStatusActive, RefreshHash: "r", LastActiveAt: now, ExpiresAt: now + 3600}).Error)
 
-	type deliveredEmail struct {
+	var delivered []struct {
 		To   []string
 		HTML string
 	}
-	var delivered []deliveredEmail
 	failDelivery := false
-	var replacementCode string
 	configureEmailDelivery(t, map[string]string{
 		"EmailProvider": "resend",
 		"ResendApiKey":  "test-key",
@@ -308,30 +323,28 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 			HTML string   `json:"html"`
 		}
 		require.NoError(t, common.DecodeJson(request.Body, &body))
-		delivered = append(delivered, deliveredEmail{To: body.To, HTML: body.HTML})
+		delivered = append(delivered, struct {
+			To   []string
+			HTML string
+		}{To: body.To, HTML: body.HTML})
 		if failDelivery {
-			if replacementCode != "" {
-				common.RegisterVerificationCodeWithKey(model.NormalizeEmail(victim.Email), replacementCode, common.PasswordResetPurpose)
-			}
 			return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader(`{"message":"smtp down"}`)), Header: make(http.Header)}, nil
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"email-1"}`)), Header: make(http.Header)}, nil
 	})
 
-	tokenRe := regexp.MustCompile(`https://gateway\.example/user/reset\?email=([^&'"<\s]+)&token=([0-9a-f]+)`)
+	tokenRe := regexp.MustCompile(`https://gateway\.example/user/reset\?email=([^&'"<\s]+)&token=([A-Za-z0-9_-]+)`)
 
 	// 1. Accent look-alike address does not match victim and sends no mail.
-	resp := httptest.NewRecorder()
-	ctx, _ := gin.CreateTestContext(resp)
+	ctx, resp := passwordResetContext(t, platform.Id, "https://gateway.example")
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape("victim+tag@exámple.com"), nil)
 	SendPasswordResetEmail(ctx)
 	require.Equal(t, http.StatusOK, resp.Code)
 	assert.Contains(t, resp.Body.String(), `"success":true`)
 	assert.Empty(t, delivered)
 
-	// 2. Preserve the mailbox on file for delivery, but use the normalized key in the URL.
-	resp = httptest.NewRecorder()
-	ctx, _ = gin.CreateTestContext(resp)
+	// 2. Send the reset link using the tenant public origin.
+	ctx, resp = passwordResetContext(t, platform.Id, "https://gateway.example")
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape("VICTIM+TAG@EXAMPLE.COM"), nil)
 	SendPasswordResetEmail(ctx)
 	require.Equal(t, http.StatusOK, resp.Code)
@@ -343,65 +356,75 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	token := matches[2]
 
 	// 3. Redeeming with look-alike email fails even with the real token.
-	resp = httptest.NewRecorder()
-	ctx, _ = gin.CreateTestContext(resp)
-	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(`{"email":"victim+tag@exámple.com","token":"`+token+`"}`))
+	ctx, resp = passwordResetContext(t, platform.Id, "https://gateway.example")
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(`{"email":"victim+tag@exámple.com","token":"`+token+`","password":"NewPassword123!"}`))
 	ResetPassword(ctx)
 	assert.Contains(t, resp.Body.String(), `"success":false`)
 
-	// 4. Redeeming once with the real email resets the password and rotates auth version.
-	resp = httptest.NewRecorder()
-	ctx, _ = gin.CreateTestContext(resp)
-	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(`{"email":"Victim+Tag@Example.com","token":"`+token+`"}`))
+	// 4. Redeeming with a weak password is rejected and does not consume the token.
+	ctx, resp = passwordResetContext(t, platform.Id, "https://gateway.example")
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(`{"email":"victim+tag@example.com","token":"`+token+`","password":"short"}`))
 	ResetPassword(ctx)
-	require.Equal(t, http.StatusOK, resp.Code)
-	var resetResp struct {
-		Success bool   `json:"success"`
-		Data    string `json:"data"`
-	}
-	require.NoError(t, common.Unmarshal(resp.Body.Bytes(), &resetResp))
-	require.True(t, resetResp.Success)
-	require.NotEmpty(t, resetResp.Data)
+	assert.Contains(t, resp.Body.String(), `"success":false`)
+
+	// 5. Redeeming once with the real email resets the user-chosen password,
+	// rotates the auth version and revokes old sessions.
+	ctx, resp = passwordResetContext(t, platform.Id, "https://gateway.example")
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(`{"email":"Victim+Tag@Example.com","token":"`+token+`","password":"NewPassword123!"}`))
+	ResetPassword(ctx)
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	assert.NotContains(t, resp.Body.String(), "NewPassword123!")
 
 	var updated model.User
 	require.NoError(t, db.First(&updated, victim.Id).Error)
-	assert.True(t, common.ValidatePasswordAndHash(resetResp.Data, updated.Password))
+	assert.True(t, common.ValidatePasswordAndHash("NewPassword123!", updated.Password))
 	assert.False(t, common.ValidatePasswordAndHash("OriginalPass123!", updated.Password))
 	assert.Equal(t, int64(2), updated.AuthVersion)
+	var session model.UserSession
+	require.NoError(t, db.First(&session, "sid = ?", "old-session").Error)
+	assert.Equal(t, model.UserSessionStatusRevoked, session.Status)
 
-	// 5. Replaying the same token is rejected.
-	resp = httptest.NewRecorder()
-	ctx, _ = gin.CreateTestContext(resp)
-	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(`{"email":"victim+tag@example.com","token":"`+token+`"}`))
+	// 6. Replaying the same token is rejected.
+	ctx, resp = passwordResetContext(t, platform.Id, "https://gateway.example")
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(`{"email":"victim+tag@example.com","token":"`+token+`","password":"AnotherPass123!"}`))
 	ResetPassword(ctx)
 	assert.Contains(t, resp.Body.String(), `"success":false`)
 
-	// 6. Failed delivery revokes the generated token so no undelivered code remains active.
+	// 7. Failed delivery revokes the generated token so no undelivered token remains active.
 	failDelivery = true
-	resp = httptest.NewRecorder()
-	ctx, _ = gin.CreateTestContext(resp)
+	ctx, resp = passwordResetContext(t, platform.Id, "https://gateway.example")
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape("victim+tag@example.com"), nil)
 	SendPasswordResetEmail(ctx)
 	require.Len(t, delivered, 2)
 	failedMatches := tokenRe.FindStringSubmatch(delivered[1].HTML)
 	require.Len(t, failedMatches, 3)
-	assert.False(t, common.VerifyCodeWithKey("victim+tag@example.com", failedMatches[2], common.PasswordResetPurpose))
+	resetCtx, resetResp := passwordResetContext(t, platform.Id, "https://gateway.example")
+	resetCtx.Request = httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(`{"email":"victim+tag@example.com","token":"`+failedMatches[2]+`","password":"ThirdPass123!"}`))
+	ResetPassword(resetCtx)
+	assert.Contains(t, resetResp.Body.String(), `"success":false`)
 
-	// A late delivery failure must not revoke the code issued by a newer request.
-	replacementCode = common.GenerateVerificationCode(0)
-	ctx, _ = gin.CreateTestContext(httptest.NewRecorder())
-	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape(victim.Email), nil)
-	SendPasswordResetEmail(ctx)
-	require.Len(t, delivered, 3)
-	assert.True(t, common.ConsumeCodeWithKey(model.NormalizeEmail(victim.Email), replacementCode, common.PasswordResetPurpose))
+	// 8. Expired token is rejected.
+	expiredToken, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+		Purpose:   model.AuthFlowPurposePasswordReset,
+		UserId:    victim.Id,
+		Payload:   "victim+tag@example.com",
+		ExpiresAt: time.Now().Add(time.Minute),
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&model.AuthFlow{}).Where("user_id = ? AND purpose = ?", victim.Id, model.AuthFlowPurposePasswordReset).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	ctx, resp = passwordResetContext(t, platform.Id, "https://gateway.example")
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(`{"email":"victim+tag@example.com","token":"`+expiredToken+`","password":"FourthPass123!"}`))
+	ResetPassword(ctx)
+	assert.Contains(t, resp.Body.String(), `"success":false`)
 
-	// 7. Expired token is rejected and cleared.
-	failDelivery = false
-	common.VerificationValidMinutes = 0
-	common.RegisterVerificationCodeWithKey("victim+tag@example.com", "expired-token-value", common.PasswordResetPurpose)
-	resp = httptest.NewRecorder()
-	ctx, _ = gin.CreateTestContext(resp)
-	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(`{"email":"victim+tag@example.com","token":"expired-token-value"}`))
+	// 9. A reset token minted for one tenant cannot reset the same email in another tenant.
+	otherTenant := model.Tenant{Code: "other", Type: model.TenantTypeDistributor, Name: "Other", PlatformName: "Other", Status: 1}
+	require.NoError(t, db.Create(&otherTenant).Error)
+	require.NoError(t, db.Create(&model.User{Username: "victim-other", Password: originalHash, Email: victim.Email, AffCode: "oth2", Status: common.UserStatusEnabled, AuthVersion: 1, TenantId: otherTenant.Id}).Error)
+	otherToken, _, err := model.CreateAuthFlow(model.AuthFlowCreate{Purpose: model.AuthFlowPurposePasswordReset, UserId: victim.Id, Payload: "victim+tag@example.com", ExpiresAt: time.Now().Add(10 * time.Minute)})
+	require.NoError(t, err)
+	ctx, resp = passwordResetContext(t, otherTenant.Id, "https://other.example")
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(`{"email":"victim+tag@example.com","token":"`+otherToken+`","password":"FifthPass123!"}`))
 	ResetPassword(ctx)
 	assert.Contains(t, resp.Body.String(), `"success":false`)
 }

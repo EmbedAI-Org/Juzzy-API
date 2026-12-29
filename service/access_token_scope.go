@@ -122,7 +122,7 @@ func AccessTokenScopeOf(permission authz.Permission) string {
 // AccessTokenCatalog lists the scopes this user may grant right now, grouped
 // for display. Resources without a grantable action and empty groups are
 // omitted.
-func AccessTokenCatalog(userID, role int) []AccessTokenCatalogGroup {
+func AccessTokenCatalog(tenantID int64, userID, role int) []AccessTokenCatalogGroup {
 	resources := map[string][]AccessTokenResource{}
 	for _, resource := range accessTokenStaticResources {
 		if role < resource.minRole {
@@ -135,7 +135,7 @@ func AccessTokenCatalog(userID, role int) []AccessTokenCatalogGroup {
 		for _, definition := range authz.Catalog() {
 			resource := AccessTokenResource{Resource: definition.Resource, LabelKey: definition.LabelKey}
 			for _, action := range definition.Actions {
-				if authz.Can(userID, role, authz.Permission{Resource: definition.Resource, Action: action.Action}) {
+				if authz.Can(tenantID, userID, role, authz.Permission{Resource: definition.Resource, Action: action.Action}) {
 					resource.Actions = append(resource.Actions, action)
 				}
 			}
@@ -171,13 +171,13 @@ func AccessTokenScopeDictionary() []AccessTokenResource {
 
 // NormalizeAccessTokenScopes validates a requested grant against the catalog
 // the user sees and returns it trimmed, de-duplicated and sorted.
-func NormalizeAccessTokenScopes(userID, role int, scopes []string) ([]string, error) {
+func NormalizeAccessTokenScopes(tenantID int64, userID, role int, scopes []string) ([]string, error) {
 	normalized, ok := NormalizeAccessTokenScopeList(scopes)
 	if !ok {
 		return nil, ErrAccessTokenScopeInvalid
 	}
 	grantable := make(map[string]bool)
-	for _, group := range AccessTokenCatalog(userID, role) {
+	for _, group := range AccessTokenCatalog(tenantID, userID, role) {
 		for _, resource := range group.Resources {
 			for _, action := range resource.Actions {
 				grantable[resource.Resource+accessTokenScopeSeparator+action.Action] = true

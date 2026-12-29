@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -327,6 +328,13 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 
 // CheckUserExistOrDeleted check if user exist or deleted, if not exist, return false, nil, if deleted or exist, return true, nil
 func CheckUserExistOrDeleted(username string, email string) (bool, error) {
+	return CheckUserExistOrDeletedInTenant(ResolvePlatformTenantId(), username, email)
+}
+
+// CheckUserExistOrDeletedInTenant checks username/email collisions within one
+// tenant. Soft-deleted, disabled and anonymized identities still occupy the
+// unique constraints, so Unscoped is intentional.
+func CheckUserExistOrDeletedInTenant(tenantID int64, username string, email string) (bool, error) {
 	var user User
 
 	email = NormalizeEmail(email)
@@ -336,7 +344,7 @@ func CheckUserExistOrDeleted(username string, email string) (bool, error) {
 	} else {
 		query = query.Where("(username = ? OR normalized_email = ?)", username, email)
 	}
-	err := applyPlatformTenantScope(query).First(&user).Error
+	err := applyTenantScope(query, tenantID).First(&user).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// not exist, return false, nil
@@ -360,6 +368,13 @@ func emailQuery(tx *gorm.DB, email string) *gorm.DB {
 	return applyPlatformTenantScope(tx.Unscoped().Model(&User{}).Where("normalized_email = ?", NormalizeEmail(email)))
 }
 
+func emailQueryForTenant(tx *gorm.DB, tenantID int64, email string) *gorm.DB {
+	if tx == nil {
+		tx = DB
+	}
+	return applyTenantScope(tx.Unscoped().Model(&User{}).Where("normalized_email = ?", NormalizeEmail(email)), tenantID)
+}
+
 func CountUsersByEmail(email string) (int64, error) {
 	email = NormalizeEmail(email)
 	if email == "" {
@@ -371,11 +386,18 @@ func CountUsersByEmail(email string) (int64, error) {
 }
 
 func IsEmailAvailable(email string, excludeUserID int) (bool, error) {
+	return IsEmailAvailableInTenant(ResolvePlatformTenantId(), email, excludeUserID)
+}
+
+func IsEmailAvailableInTenant(tenantID int64, email string, excludeUserID int) (bool, error) {
 	email = NormalizeEmail(email)
 	if email == "" {
 		return true, nil
 	}
-	query := emailQuery(DB, email)
+	if IsReservedDeletionEmail(email) {
+		return false, nil
+	}
+	query := emailQueryForTenant(DB, tenantID, email)
 	if excludeUserID > 0 {
 		query = query.Where("id <> ?", excludeUserID)
 	}
@@ -387,7 +409,11 @@ func IsEmailAvailable(email string, excludeUserID int) (bool, error) {
 }
 
 func EnsureEmailAvailable(email string, excludeUserID int) error {
-	available, err := IsEmailAvailable(email, excludeUserID)
+	return EnsureEmailAvailableInTenant(ResolvePlatformTenantId(), email, excludeUserID)
+}
+
+func EnsureEmailAvailableInTenant(tenantID int64, email string, excludeUserID int) error {
+	available, err := IsEmailAvailableInTenant(tenantID, email, excludeUserID)
 	if err != nil {
 		return err
 	}
@@ -442,6 +468,10 @@ func GetMaxUserId() int {
 }
 
 func GetAllUsers(pageInfo *common.PageInfo, sortOptions ...UserSortOptions) (users []*User, total int64, err error) {
+	return GetAllUsersInTenant(ResolvePlatformTenantId(), pageInfo, sortOptions...)
+}
+
+func GetAllUsersInTenant(tenantID int64, pageInfo *common.PageInfo, sortOptions ...UserSortOptions) (users []*User, total int64, err error) {
 	// Start transaction
 	tx := DB.Begin()
 	if tx.Error != nil {
@@ -454,7 +484,7 @@ func GetAllUsers(pageInfo *common.PageInfo, sortOptions ...UserSortOptions) (use
 	}()
 
 	// Get total count within transaction
-	err = tx.Unscoped().Model(&User{}).Count(&total).Error
+	err = applyTenantScope(tx.Unscoped().Model(&User{}), tenantID).Count(&total).Error
 	if err != nil {
 		tx.Rollback()
 		return nil, 0, err
@@ -462,7 +492,7 @@ func GetAllUsers(pageInfo *common.PageInfo, sortOptions ...UserSortOptions) (use
 
 	// Get paginated users within same transaction
 	order := resolveUserSortOptions(sortOptions)
-	err = order.Apply(tx.Unscoped()).Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Omit("password", "access_token").Find(&users).Error
+	err = applyTenantScope(order.Apply(tx.Unscoped()), tenantID).Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Omit("password", "access_token").Find(&users).Error
 	if err != nil {
 		tx.Rollback()
 		return nil, 0, err
@@ -477,6 +507,10 @@ func GetAllUsers(pageInfo *common.PageInfo, sortOptions ...UserSortOptions) (use
 }
 
 func SearchUsers(keyword string, group string, role *int, status *int, startIdx int, num int, sortOptions ...UserSortOptions) ([]*User, int64, error) {
+	return SearchUsersInTenant(ResolvePlatformTenantId(), keyword, group, role, status, startIdx, num, sortOptions...)
+}
+
+func SearchUsersInTenant(tenantID int64, keyword string, group string, role *int, status *int, startIdx int, num int, sortOptions ...UserSortOptions) ([]*User, int64, error) {
 	var users []*User
 	var total int64
 	var err error
@@ -493,7 +527,7 @@ func SearchUsers(keyword string, group string, role *int, status *int, startIdx 
 	}()
 
 	// 构建基础查询
-	query := tx.Unscoped().Model(&User{})
+	query := applyTenantScope(tx.Unscoped().Model(&User{}), tenantID)
 
 	// 构建搜索条件
 	likeCondition := "username LIKE ? OR email LIKE ? OR display_name LIKE ?"
@@ -664,7 +698,10 @@ func (user *User) TransferAffQuotaToQuota(quota int64) error {
 
 func (user *User) prepareForInsert(tx *gorm.DB) error {
 	user.Email = NormalizeEmail(user.Email)
-	if err := ensureEmailAvailableWithTx(tx, user.Email, 0); err != nil {
+	if err := ValidateUserIdentityAllowed(user.Username, user.Email); err != nil {
+		return err
+	}
+	if err := ensureEmailAvailableInTenantWithTx(tx, user.TenantId, user.Email, 0); err != nil {
 		return err
 	}
 	if user.Password == "" {
@@ -695,11 +732,25 @@ func BindEmailToUser(user *User, email string) error {
 }
 
 func ensureEmailAvailableWithTx(tx *gorm.DB, email string, excludeUserID int) error {
+	tenantID := ResolvePlatformTenantId()
+	if excludeUserID > 0 {
+		var scopedTenantID int64
+		if err := tx.Unscoped().Model(&User{}).Where("id = ?", excludeUserID).Pluck("tenant_id", &scopedTenantID).Error; err == nil && scopedTenantID > 0 {
+			tenantID = scopedTenantID
+		}
+	}
+	return ensureEmailAvailableInTenantWithTx(tx, tenantID, email, excludeUserID)
+}
+
+func ensureEmailAvailableInTenantWithTx(tx *gorm.DB, tenantID int64, email string, excludeUserID int) error {
 	email = NormalizeEmail(email)
 	if email == "" {
 		return nil
 	}
-	query := emailQuery(tx, email)
+	if IsReservedDeletionEmail(email) {
+		return ErrEmailAlreadyTaken
+	}
+	query := emailQueryForTenant(tx, tenantID, email)
 	if excludeUserID > 0 {
 		query = query.Where("id <> ?", excludeUserID)
 	}
@@ -860,6 +911,14 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	if err = tx.First(&current, user.Id).Error; err != nil {
 		return err
 	}
+	if newUser.Username != "" && newUser.Username != current.Username {
+		if IsReservedDeletionUsername(newUser.Username) {
+			return errors.New("username is reserved")
+		}
+	}
+	if newUser.Email != "" && IsReservedDeletionEmail(newUser.Email) {
+		return ErrEmailAlreadyTaken
+	}
 	// Updates(struct) ignores zero values. Match that behavior when deciding
 	// whether this request actually changes authentication-sensitive state;
 	// partial self-profile updates intentionally leave role/status/group empty.
@@ -918,6 +977,9 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 	}
 
 	newUser := *user
+	if err := ValidateUserIdentityAllowed(newUser.Username, newUser.Email); err != nil {
+		return err
+	}
 	updates := map[string]any{
 		"username":     newUser.Username,
 		"display_name": newUser.DisplayName,
@@ -1105,11 +1167,18 @@ func (user *User) ValidateAndFill() (err error) {
 	if username == "" || password == "" {
 		return ErrUserEmptyCredentials
 	}
-	// Preserve username lookup semantics; email must identify one exact account.
-	err = applyPlatformTenantScope(DB.Where("username = ?", username)).First(user).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) && strings.Contains(username, "@") {
+	// Only email password login is allowed. The single exception is the
+	// initial Root account before it binds an email address, which may still
+	// sign in with its username.
+	entryTenantID := user.TenantId
+	if strings.Contains(username, "@") {
 		user.Email = username
 		err = user.FillUserByEmail()
+	} else {
+		err = applyTenantScope(DB.Where("username = ? AND role >= ? AND (email = '' OR email IS NULL)", username, common.RoleRootUser), entryTenantID).First(user).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			err = ErrEmailNotFound
+		}
 	}
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, ErrEmailNotFound) || errors.Is(err, ErrEmailAmbiguous) {
@@ -1139,7 +1208,7 @@ func (user *User) FillUserByEmail() error {
 	if user.Email == "" {
 		return common.NewMessage("Email is empty!")
 	}
-	matched, err := GetUniqueUserByEmail(user.Email)
+	matched, err := GetUniqueUserByEmailInTenant(user.TenantId, user.Email)
 	if err != nil {
 		return err
 	}
@@ -1195,13 +1264,27 @@ func IsEmailAlreadyTaken(email string) bool {
 	return err == nil && count > 0
 }
 
+func IsEmailAlreadyTakenInTenant(tenantID int64, email string) bool {
+	email = NormalizeEmail(email)
+	if email == "" || IsReservedDeletionEmail(email) {
+		return true
+	}
+	var count int64
+	err := emailQueryForTenant(DB, tenantID, email).Count(&count).Error
+	return err == nil && count > 0
+}
+
 func GetUniqueUserByEmail(email string) (*User, error) {
+	return GetUniqueUserByEmailInTenant(ResolvePlatformTenantId(), email)
+}
+
+func GetUniqueUserByEmailInTenant(tenantID int64, email string) (*User, error) {
 	email = NormalizeEmail(email)
 	if email == "" {
 		return nil, ErrEmailNotFound
 	}
 	var candidates []User
-	if err := emailQuery(DB, email).Where("users.deleted_at IS NULL").Find(&candidates).Error; err != nil {
+	if err := emailQueryForTenant(DB, tenantID, email).Where("users.deleted_at IS NULL").Find(&candidates).Error; err != nil {
 		return nil, err
 	}
 	// Compare normalized emails in Go so accent-insensitive database collations
@@ -1277,6 +1360,65 @@ func ResetUserPasswordByEmail(email string, password string) error {
 		}
 		return nil
 	}); err != nil {
+		return err
+	}
+	if err := PublishUserAuthCache(user.Id); err != nil {
+		return err
+	}
+	_, err = RevokeAllUserSessions(user.Id, "password_reset")
+	return err
+}
+
+// ResetUserPasswordWithAuthFlow consumes a tenant-scoped one-time reset
+// token and sets the user's new password atomically. The flow consumption,
+// password update and auth-version bump share one transaction so a token
+// cannot be replayed across nodes.
+func ResetUserPasswordWithAuthFlow(tenantID int64, email, token, password string) error {
+	email = NormalizeEmail(email)
+	if tenantID <= 0 || email == "" || token == "" || password == "" {
+		return ErrInvalidCredentials
+	}
+	user, err := GetUniqueUserByEmailInTenant(tenantID, email)
+	if err != nil {
+		return err
+	}
+	if user.Status != common.UserStatusEnabled {
+		return ErrUserNotActive
+	}
+	hashedPassword, err := common.HashAccountPassword(password)
+	if err != nil {
+		return err
+	}
+	_, err = ConsumeAuthFlowWithAction(token, AuthFlowMatch{
+		Purpose: AuthFlowPurposePasswordReset,
+		UserId:  user.Id,
+	}, func(tx *gorm.DB, flow *AuthFlow) error {
+		if NormalizeEmail(flow.Payload) != email {
+			return ErrAuthFlowInvalid
+		}
+		var locked User
+		if err := lockForUpdate(tx).Select("id", "status").First(&locked, user.Id).Error; err != nil {
+			return err
+		}
+		if locked.Status != common.UserStatusEnabled {
+			return ErrUserNotActive
+		}
+		if _, err := IncrementUserAuthVersionWithTx(tx, user.Id); err != nil {
+			return err
+		}
+		result := tx.Model(&User{}).Where("id = ? AND status = ?", user.Id, common.UserStatusEnabled).Update("password", hashedPassword)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrUserNotActive
+		}
+		now := time.Now()
+		return tx.Model(&AuthFlow{}).
+			Where("user_id = ? AND purpose = ? AND consumed_at IS NULL", user.Id, AuthFlowPurposePasswordReset).
+			Update("consumed_at", now).Error
+	})
+	if err != nil {
 		return err
 	}
 	if err := PublishUserAuthCache(user.Id); err != nil {

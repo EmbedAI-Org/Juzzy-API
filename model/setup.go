@@ -39,6 +39,9 @@ func ReadSetupState() (SetupState, error) {
 var ErrSetupComplete = errors.New("setup already complete")
 
 func CompleteSetup(username, password string, selfUse, demo bool) error {
+	if err := ValidateUserIdentityAllowed(username, ""); err != nil {
+		return err
+	}
 	hash, err := common.HashAccountPassword(password)
 	if err != nil {
 		return err

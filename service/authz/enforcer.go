@@ -18,20 +18,23 @@ var (
 
 const modelText = `
 [request_definition]
-r = sub, obj, act
+r = tenant, sub, obj, act
 
 [policy_definition]
-p = sub, obj, act, eft
+p = tenant, sub, obj, act, eft
 
 [policy_effect]
 e = some(where (p.eft == allow))
 
 [matchers]
-m = r.sub == p.sub && r.obj == p.obj && r.act == p.act && p.eft == "allow"
+m = r.tenant == p.tenant && r.sub == p.sub && r.obj == p.obj && r.act == p.act && p.eft == "allow"
 `
 
 func Init(db *gorm.DB) error {
 	if common.IsMasterNode {
+		if err := migrateLegacyCasbinRules(db); err != nil {
+			return err
+		}
 		if err := seedBuiltInRoles(db); err != nil {
 			return err
 		}

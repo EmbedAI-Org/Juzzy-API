@@ -186,14 +186,14 @@ func TestSecurityAccountDeletionRechecksTransactionAndConsumesFailedProof(t *tes
 				_, err := service.GetVerificationRequirements(identity, service.VerificationScopeAccountDelete)
 				assert.ErrorIs(t, err, service.ErrVerificationForbidden)
 			case "write failure":
-				require.NoError(t, model.DB.Callback().Delete().Before("gorm:delete").Register("account-delete-failure", func(tx *gorm.DB) {
+				require.NoError(t, model.DB.Callback().Update().Before("gorm:update").Register("account-delete-failure", func(tx *gorm.DB) {
 					if tx.Statement.Table == "users" {
 						_ = tx.AddError(errors.New("injected deletion failure"))
 					}
 				}))
 				response := securityEnrollmentRequest("DELETE", "/api/user/self", "", proof, identity, DeleteSelf)
 				assert.Contains(t, response.Body.String(), `"success":false`)
-				require.NoError(t, model.DB.Callback().Delete().Remove("account-delete-failure"))
+				require.NoError(t, model.DB.Callback().Update().Remove("account-delete-failure"))
 				response = securityEnrollmentRequest("DELETE", "/api/user/self", "", proof, identity, DeleteSelf)
 				assert.Contains(t, response.Body.String(), "SECURITY_PROOF_CONSUMED")
 			}
@@ -502,7 +502,7 @@ func TestSecurityAccountLongUnicodePasswordAndSessionRotation(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = service.ValidateLoginSession(otherIdentity)
 	require.Error(t, err)
-	login := model.User{Username: user.Username, Password: password}
+	login := model.User{Username: user.Email, Password: password}
 	require.NoError(t, login.ValidateAndFill())
 	assert.False(t, common.ValidatePasswordAndHash(strings.TrimSpace(password), login.Password))
 	assert.False(t, common.ValidatePasswordAndHash("enrollment-password", login.Password))
@@ -574,7 +574,7 @@ func TestSecurityAccountEncryptedLongPasswordLogin(t *testing.T) {
 	parts := []string{"v2", base64.StdEncoding.EncodeToString(wrappedKey), base64.StdEncoding.EncodeToString(nonce), base64.StdEncoding.EncodeToString(ciphertext)}
 	encrypted := strings.Join(parts, ".")
 	common.PasswordLoginEncryptionEnabled = true
-	request, err := common.Marshal(LoginRequest{Username: user.Username, PasswordEncrypted: encrypted, EncryptionKeyID: keyID})
+	request, err := common.Marshal(LoginRequest{Username: user.Email, PasswordEncrypted: encrypted, EncryptionKeyID: keyID})
 	require.NoError(t, err)
 	response := securityEnrollmentRequest("POST", "/api/user/login", string(request), "", identity, Login)
 	var result securityEnrollmentResponse
@@ -600,7 +600,9 @@ func TestSecurityAccountEmailConfirmationAndAudit(t *testing.T) {
 			user, identity := setupSecurityEnrollmentTest(t)
 			mailbox := newSecurityMailbox(t)
 			method, previous := service.VerificationMethodPassword, ""
-			if scenario != "first email" {
+			if scenario == "first email" {
+				require.NoError(t, model.DB.Model(user).Updates(map[string]any{"email": "", "normalized_email": nil}).Error)
+			} else {
 				previous = "previous@example.com"
 				require.NoError(t, model.DB.Model(user).Update("email", previous).Error)
 			}
@@ -769,6 +771,7 @@ func TestSecurityAccountEmailRejectsChangedAuthorization(t *testing.T) {
 	for _, scenario := range []string{"other session", "expired", "email changed", "mfa enabled", "notification failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			user, identity := setupSecurityEnrollmentTest(t)
+			require.NoError(t, model.DB.Model(user).Updates(map[string]any{"email": "", "normalized_email": nil}).Error)
 			mailbox := newSecurityMailbox(t)
 			flow := startSecurityEmailBinding(t, identity, "new@example.com", service.VerificationMethodPassword)
 			code := mailbox.code(t, flow.Email)

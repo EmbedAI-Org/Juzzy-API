@@ -37,6 +37,13 @@ func ResolvePlatformTenantId() int64 {
 	return tenant.Id
 }
 
+func applyTenantScope(query *gorm.DB, tenantID int64) *gorm.DB {
+	if tenantID > 0 {
+		return query.Where("tenant_id = ?", tenantID)
+	}
+	return applyPlatformTenantScope(query)
+}
+
 func applyPlatformTenantScope(query *gorm.DB) *gorm.DB {
 	if tenantID := GetPlatformTenantId(); tenantID > 0 {
 		return query.Where("tenant_id = ?", tenantID)

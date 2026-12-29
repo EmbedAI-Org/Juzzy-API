@@ -12,50 +12,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGetStatusReturnsEffectiveOIDCDisplayName(t *testing.T) {
+func TestGetStatusDisablesOIDCDiscovery(t *testing.T) {
 	setupStatusControllerTestDB(t)
 	settings := system_setting.GetOIDCSettings()
-	originalDisplayName := settings.DisplayName
+	original := *settings
 	originalOptionMap := common.OptionMap
 	t.Cleanup(func() {
-		settings.DisplayName = originalDisplayName
+		*settings = original
 		common.OptionMap = originalOptionMap
 	})
 	common.OptionMap = map[string]string{}
+	settings.Enabled = true
+	settings.ClientId = "legacy-client"
+	settings.AuthorizationEndpoint = "https://idp.example/authorize"
+	settings.DisplayName = "  Acme SSO  "
 
-	tests := []struct {
-		name        string
-		displayName string
-		want        string
-	}{
-		{
-			name:        "custom name is trimmed",
-			displayName: "  Acme SSO  ",
-			want:        "Acme SSO",
-		},
-		{
-			name:        "whitespace-only name falls back",
-			displayName: "   ",
-			want:        "OIDC",
-		},
+	response := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(response)
+	context.Request = httptest.NewRequest(http.MethodGet, "/api/status", nil)
+
+	GetStatus(context)
+
+	var payload struct {
+		Success bool           `json:"success"`
+		Data    map[string]any `json:"data"`
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings.DisplayName = tt.displayName
-			response := httptest.NewRecorder()
-			context, _ := gin.CreateTestContext(response)
-			context.Request = httptest.NewRequest(http.MethodGet, "/api/status", nil)
-
-			GetStatus(context)
-
-			var payload struct {
-				Success bool           `json:"success"`
-				Data    map[string]any `json:"data"`
-			}
-			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
-			require.True(t, payload.Success)
-			assert.Equal(t, tt.want, payload.Data["oidc_display_name"])
-		})
-	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
+	require.True(t, payload.Success)
+	assert.Equal(t, false, payload.Data["oidc_enabled"])
+	assert.Equal(t, "", payload.Data["oidc_client_id"])
+	assert.Equal(t, "", payload.Data["oidc_authorization_endpoint"])
+	assert.Equal(t, "", payload.Data["oidc_display_name"])
+	assert.NotContains(t, response.Body.String(), "Acme SSO")
+	assert.NotContains(t, response.Body.String(), "idp.example")
 }

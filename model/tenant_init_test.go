@@ -260,8 +260,10 @@ func TestUserTenantConstraints(t *testing.T) {
 
 	validOtherToken := Token{TenantId: other.Id, UserId: crossTenant.Id, Key: "other-tenant-token", Name: "other", Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 1}
 	require.NoError(t, validOtherToken.Insert())
+	// Stage 02: a key is valid for its owner's tenant; the request entry tenant
+	// is enforced by middleware instead of restricting keys to the platform.
 	_, err := ValidateUserToken(validOtherToken.Key)
-	assert.ErrorIs(t, err, ErrTokenInvalid)
+	assert.NoError(t, err)
 
 	validBinding := UserOAuthBinding{TenantId: other.Id, UserId: crossTenant.Id, ProviderId: 20, ProviderUserId: "legacy-mismatch"}
 	require.NoError(t, DB.Create(&validBinding).Error)
