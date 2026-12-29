@@ -225,6 +225,8 @@ func main() {
 	InjectUmamiAnalytics()
 	InjectGoogleAnalytics()
 
+	// 租户域名解析必须挂在所有子路由之前。
+	server.Use(middleware.TenantResolver())
 	// 设置路由
 	router.SetRouter(server, router.WebAssets{
 		BuildFS:   buildFS,
