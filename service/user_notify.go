@@ -2,10 +2,12 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -13,13 +15,21 @@ import (
 	"github.com/QuantumNous/new-api/setting/system_setting"
 )
 
+const (
+	defaultNotificationRequestTimeout = 10 * time.Second
+	maxConcurrentEmailNotifications   = 4
+)
+
+// notificationEmailSlots 限制无法取消的邮件通知并发数，避免慢 SMTP 无限累积协程和连接。
+var notificationEmailSlots = make(chan struct{}, maxConcurrentEmailNotifications)
+
 // NotifyChannelWatchers sends a channel notice (a channel disabled or enabled
 // automatically, or a test of all channels finished) to every administrator
 // who receives channel notices. Until they choose, the root user receives them
 // and other administrators do not. render builds the subject and content in
 // the recipient's saved language; an empty language means DEFAULT_LANGUAGE.
 func NotifyChannelWatchers(notifyType string, render func(lang string) (subject string, content string)) {
-	notifyAdmins(notifyType, func(role int, setting dto.UserSetting) bool {
+	notifyAdmins(notifyType, defaultNotificationRequestTimeout, func(role int, setting dto.UserSetting) bool {
 		if setting.ChannelNotifyEnabled != nil {
 			return *setting.ChannelNotifyEnabled
 		}
@@ -31,7 +41,7 @@ func NotifyChannelWatchers(notifyType string, render func(lang string) (subject 
 // every administrator who enabled it. render builds the subject and content in
 // the recipient's saved language; an empty language means DEFAULT_LANGUAGE.
 func NotifyUpstreamModelUpdateWatchers(render func(lang string) (subject string, content string)) {
-	sentCount := notifyAdmins(dto.NotifyTypeChannelUpdate, func(_ int, setting dto.UserSetting) bool {
+	sentCount := notifyAdmins(dto.NotifyTypeChannelUpdate, defaultNotificationRequestTimeout, func(_ int, setting dto.UserSetting) bool {
 		return setting.UpstreamModelUpdateNotifyEnabled
 	}, render)
 	common.SysLog(common.LogText("upstream model update notifications sent: %d", sentCount))
@@ -40,18 +50,27 @@ func NotifyUpstreamModelUpdateWatchers(render func(lang string) (subject string,
 // NotifyAdmins sends a notice to every enabled administrator, using each
 // administrator's own notification method and saved language.
 func NotifyAdmins(notifyType string, render func(lang string) (subject string, content string)) int {
-	return notifyAdmins(notifyType, func(_ int, _ dto.UserSetting) bool {
+	return NotifyAdminsWithTimeout(notifyType, defaultNotificationRequestTimeout, render)
+}
+
+// NotifyAdminsWithTimeout 向每个启用的管理员发送通知，每个管理员的发送最多耗时 timeout。
+func NotifyAdminsWithTimeout(notifyType string, timeout time.Duration, render func(lang string) (subject string, content string)) int {
+	if timeout <= 0 {
+		timeout = defaultNotificationRequestTimeout
+	}
+	return notifyAdmins(notifyType, timeout, func(_ int, _ dto.UserSetting) bool {
 		return true
 	}, render)
 }
 
 // notifyAdmins sends a notice to each enabled administrator for whom receives
 // returns true, and returns how many notices it sent.
-func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSetting) bool, render func(lang string) (subject string, content string)) int {
+func notifyAdmins(notifyType string, timeout time.Duration, receives func(role int, setting dto.UserSetting) bool, render func(lang string) (subject string, content string)) int {
 	var users []model.User
 	if err := model.DB.
 		Select("id", "email", "role", "status", "setting").
 		Where("status = ? AND role >= ?", common.UserStatusEnabled, common.RoleAdminUser).
+		Order("id asc").
 		Find(&users).Error; err != nil {
 		common.SysLog(common.LogText("failed to query administrators to notify: %s", err.Error()))
 		return 0
@@ -64,7 +83,7 @@ func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSet
 			continue
 		}
 		subject, content := render(userSetting.Language)
-		if err := NotifyUser(user.Id, user.Email, userSetting, dto.NewNotify(notifyType, subject, content, nil)); err != nil {
+		if err := notifyUserWithTimeout(user.Id, user.Email, userSetting, dto.NewNotify(notifyType, subject, content, nil), timeout); err != nil {
 			common.SysLog(common.LogText("failed to send notice %s to user %d: %s", notifyType, user.Id, err.Error()))
 			continue
 		}
@@ -74,6 +93,13 @@ func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSet
 }
 
 func NotifyUser(userId int, userEmail string, userSetting dto.UserSetting, data dto.Notify) error {
+	return notifyUserWithTimeout(userId, userEmail, userSetting, data, defaultNotificationRequestTimeout)
+}
+
+func notifyUserWithTimeout(userId int, userEmail string, userSetting dto.UserSetting, data dto.Notify, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = defaultNotificationRequestTimeout
+	}
 	notifyType := userSetting.NotifyType
 	if notifyType == "" {
 		notifyType = dto.NotifyTypeEmail
@@ -110,14 +136,14 @@ func NotifyUser(userId int, userEmail string, userSetting dto.UserSetting, data 
 
 		// 获取 webhook secret
 		webhookSecret := userSetting.WebhookSecret
-		return SendWebhookNotify(webhookURLStr, webhookSecret, data)
+		return sendWebhookNotifyWithTimeout(webhookURLStr, webhookSecret, data, timeout)
 	case dto.NotifyTypeBark:
 		barkURL := userSetting.BarkUrl
 		if barkURL == "" {
 			common.SysLog(common.LogText("user %d has no bark url, skip sending bark", userId))
 			return nil
 		}
-		return sendBarkNotify(barkURL, data)
+		return sendBarkNotifyWithTimeout(barkURL, data, timeout)
 	case dto.NotifyTypeGotify:
 		gotifyUrl := userSetting.GotifyUrl
 		gotifyToken := userSetting.GotifyToken
@@ -125,12 +151,18 @@ func NotifyUser(userId int, userEmail string, userSetting dto.UserSetting, data 
 			common.SysLog(common.LogText("user %d has no gotify url or token, skip sending gotify", userId))
 			return nil
 		}
-		return sendGotifyNotify(gotifyUrl, gotifyToken, userSetting.GotifyPriority, data)
+		return sendGotifyNotifyWithTimeout(gotifyUrl, gotifyToken, userSetting.GotifyPriority, data, timeout)
 	}
 	return nil
 }
 
 func sendEmailNotify(userEmail string, data dto.Notify) error {
+	select {
+	case notificationEmailSlots <- struct{}{}:
+		defer func() { <-notificationEmailSlots }()
+	default:
+		return fmt.Errorf("too many concurrent notification emails")
+	}
 	// make email content
 	content := data.Content
 	// 处理占位符
@@ -140,7 +172,12 @@ func sendEmailNotify(userEmail string, data dto.Notify) error {
 	return common.SendEmail(data.Title, userEmail, content)
 }
 
-func sendBarkNotify(barkURL string, data dto.Notify) error {
+func sendBarkNotifyWithTimeout(barkURL string, data dto.Notify, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = defaultNotificationRequestTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	// 处理占位符
 	content := data.Content
 	for _, value := range data.Values {
@@ -167,7 +204,7 @@ func sendBarkNotify(barkURL string, data dto.Notify) error {
 			},
 		}
 
-		resp, err = DoWorkerRequest(workerReq)
+		resp, err = DoWorkerRequestWithContext(ctx, workerReq)
 		if err != nil {
 			return fmt.Errorf("failed to send bark request through worker: %v", err)
 		}
@@ -184,7 +221,7 @@ func sendBarkNotify(barkURL string, data dto.Notify) error {
 		}
 
 		// 直接发送请求
-		req, err = http.NewRequest(http.MethodGet, finalURL, nil)
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, finalURL, nil)
 		if err != nil {
 			return fmt.Errorf("failed to create bark request: %v", err)
 		}
@@ -209,7 +246,12 @@ func sendBarkNotify(barkURL string, data dto.Notify) error {
 	return nil
 }
 
-func sendGotifyNotify(gotifyUrl string, gotifyToken string, priority int, data dto.Notify) error {
+func sendGotifyNotifyWithTimeout(gotifyUrl string, gotifyToken string, priority int, data dto.Notify, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = defaultNotificationRequestTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	// 处理占位符
 	content := data.Content
 	for _, value := range data.Values {
@@ -260,7 +302,7 @@ func sendGotifyNotify(gotifyUrl string, gotifyToken string, priority int, data d
 			Body: payloadBytes,
 		}
 
-		resp, err = DoWorkerRequest(workerReq)
+		resp, err = DoWorkerRequestWithContext(ctx, workerReq)
 		if err != nil {
 			return fmt.Errorf("failed to send gotify request through worker: %v", err)
 		}
@@ -277,7 +319,7 @@ func sendGotifyNotify(gotifyUrl string, gotifyToken string, priority int, data d
 		}
 
 		// 直接发送请求
-		req, err = http.NewRequest(http.MethodPost, finalURL, bytes.NewBuffer(payloadBytes))
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, finalURL, bytes.NewBuffer(payloadBytes))
 		if err != nil {
 			return fmt.Errorf("failed to create gotify request: %v", err)
 		}

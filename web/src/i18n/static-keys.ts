@@ -934,6 +934,8 @@ export const STATIC_I18N_KEYS = [
   'Channel priorities changed. Refresh and try again.',
   'Invalid channel priority move',
   'Channel priority is outside the sortable range',
+  // Alipay refund error messages.
+  'Alipay refund failed: {{reason}}; user quota has been restored',
   // Alipay refund status labels and filters.
   'Refund pending',
   'Refund processing',

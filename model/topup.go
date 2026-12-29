@@ -445,6 +445,13 @@ func topUpQueryCutoff() int64 {
 	return common.GetTimestamp() - topUpQueryWindowSeconds
 }
 
+// userTopUpQueryCondition 返回用户历史订单可见条件：普通记录限制最近 30 天，
+// 支付宝直连的成功订单不受时间窗口限制，便于查看和申请退款。
+func userTopUpQueryCondition(userId int) (string, []any) {
+	return "user_id = ? AND (create_time >= ? OR (payment_provider = ? AND status = ?))",
+		[]any{userId, topUpQueryCutoff(), PaymentProviderAlipay, common.TopUpStatusSuccess}
+}
+
 func GetUserTopUps(userId int, pageInfo *common.PageInfo, refundStatus ...string) (topups []*TopUp, total int64, err error) {
 	// Start transaction
 	tx := DB.Begin()
@@ -457,9 +464,9 @@ func GetUserTopUps(userId int, pageInfo *common.PageInfo, refundStatus ...string
 		}
 	}()
 
-	cutoff := topUpQueryCutoff()
+	where, args := userTopUpQueryCondition(userId)
 	query := filterUserTopUpsByRefundStatus(
-		tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ?", userId, cutoff),
+		tx.Model(&TopUp{}).Where(where, args...),
 		refundStatus,
 	)
 
@@ -530,8 +537,9 @@ func SearchUserTopUps(userId int, keyword string, pageInfo *common.PageInfo, ref
 		}
 	}()
 
+	where, args := userTopUpQueryCondition(userId)
 	query := filterUserTopUpsByRefundStatus(
-		tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ?", userId, topUpQueryCutoff()),
+		tx.Model(&TopUp{}).Where(where, args...),
 		refundStatus,
 	)
 	if keyword != "" {

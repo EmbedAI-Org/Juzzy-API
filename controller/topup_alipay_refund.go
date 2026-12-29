@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -29,6 +30,12 @@ const (
 
 	alipayRefundTimeout = 10 * time.Second
 )
+
+// alipayRefundRequestNotifies 跟踪后台发送的退款申请管理员通知，便于测试等待发送完成。
+var alipayRefundRequestNotifies sync.WaitGroup
+
+// alipayRefundNotifyTimeout 限制单个管理员退款申请通知的发送总时长。
+var alipayRefundNotifyTimeout = 10 * time.Second
 
 type AlipayRefundApplyRequest struct {
 	TradeNo string `json:"trade_no"`
@@ -81,7 +88,12 @@ func ApplyAlipayTopUpRefund(c *gin.Context) {
 		return
 	}
 
-	notifyAlipayRefundRequested(topUp, refundQuota)
+	tradeNo := topUp.TradeNo
+	userId := topUp.UserId
+	money := topUp.Money
+	alipayRefundRequestNotifies.Go(func() {
+		notifyAlipayRefundRequested(tradeNo, userId, money, refundQuota)
+	})
 	common.ApiSuccessT(c, "Refund request submitted", gin.H{
 		"trade_no":      topUp.TradeNo,
 		"refund_status": topUp.RefundStatus,
@@ -89,24 +101,24 @@ func ApplyAlipayTopUpRefund(c *gin.Context) {
 	})
 }
 
-func notifyAlipayRefundRequested(topUp *model.TopUp, refundQuota int) {
-	user, err := model.GetUserById(topUp.UserId, false)
+func notifyAlipayRefundRequested(tradeNo string, userId int, money float64, refundQuota int) {
+	user, err := model.GetUserById(userId, false)
 	if err != nil {
-		common.SysLog(common.LogText("failed to load alipay refund requester user_id=%d trade_no=%s: %s", topUp.UserId, topUp.TradeNo, err.Error()))
+		common.SysLog(common.LogText("failed to load alipay refund requester user_id=%d trade_no=%s: %s", userId, tradeNo, err.Error()))
 		return
 	}
 	params := map[string]any{
-		"TradeNo":  topUp.TradeNo,
+		"TradeNo":  tradeNo,
 		"Username": user.Username,
-		"UserId":   topUp.UserId,
-		"Amount":   fmt.Sprintf("%.2f", topUp.Money),
+		"UserId":   userId,
+		"Amount":   fmt.Sprintf("%.2f", money),
 		"Quota":    logger.FormatQuota(refundQuota),
 	}
-	sentCount := service.NotifyAdmins(dto.NotifyTypeTopupRefund, func(lang string) (string, string) {
+	sentCount := service.NotifyAdminsWithTimeout(dto.NotifyTypeTopupRefund, alipayRefundNotifyTimeout, func(lang string) (string, string) {
 		return i18n.Translate(lang, i18n.MsgTopupRefundRequestSubject),
 			i18n.Translate(lang, i18n.MsgTopupRefundRequestContent, params)
 	})
-	common.SysLog(common.LogText("alipay refund request notifications sent: %d trade_no=%s", sentCount, topUp.TradeNo))
+	common.SysLog(common.LogText("alipay refund request notifications sent: %d trade_no=%s", sentCount, tradeNo))
 }
 
 func GetAlipayTopUpRefundRequests(c *gin.Context) {
@@ -196,7 +208,7 @@ func ApproveAlipayTopUpRefund(c *gin.Context) {
 		})
 		return
 	case model.RefundStatusRefunding:
-		outcome, err := processAlipayTopUpRefund(c.Request.Context(), topUp, c.ClientIP())
+		outcome, err := processAlipayTopUpRefund(c.Request.Context(), topUp, c.ClientIP(), alipayClientProvider())
 		if err != nil {
 			common.ApiError(c, err)
 			return
@@ -206,6 +218,12 @@ func ApproveAlipayTopUpRefund(c *gin.Context) {
 	case model.RefundStatusPending:
 	default:
 		common.ApiError(c, model.ErrTopUpRefundNotPending)
+		return
+	}
+
+	client := alipayClientProvider()
+	if client == nil {
+		common.ApiError(c, common.NewMessage("Alipay client is not configured"))
 		return
 	}
 
@@ -222,7 +240,7 @@ func ApproveAlipayTopUpRefund(c *gin.Context) {
 		if errors.Is(err, model.ErrTopUpRefundRefunding) {
 			latest := model.GetTopUpByTradeNo(req.TradeNo)
 			if latest != nil && latest.RefundStatus == model.RefundStatusRefunding {
-				outcome, processErr := processAlipayTopUpRefund(c.Request.Context(), latest, c.ClientIP())
+				outcome, processErr := processAlipayTopUpRefund(c.Request.Context(), latest, c.ClientIP(), client)
 				if processErr != nil {
 					common.ApiError(c, processErr)
 					return
@@ -235,7 +253,7 @@ func ApproveAlipayTopUpRefund(c *gin.Context) {
 		return
 	}
 
-	outcome, err := processAlipayTopUpRefund(c.Request.Context(), start.TopUp, c.ClientIP())
+	outcome, err := processAlipayTopUpRefund(c.Request.Context(), start.TopUp, c.ClientIP(), client)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -269,12 +287,11 @@ func respondAlipayRefundOutcome(c *gin.Context, tradeNo string, outcome *alipayR
 	common.ApiSuccessT(c, "Refund is processing. Please retry later.", data)
 }
 
-func processAlipayTopUpRefund(ctx context.Context, topUp *model.TopUp, callerIp string) (*alipayRefundProcessResult, error) {
+func processAlipayTopUpRefund(ctx context.Context, topUp *model.TopUp, callerIp string, client *alipayv3.ClientV3) (*alipayRefundProcessResult, error) {
 	refundQuota, err := model.CalculateAlipayTopUpRefundQuota(topUp)
 	if err != nil {
 		return nil, err
 	}
-	client := alipayClientProvider()
 	if client == nil {
 		return nil, common.NewMessage("Alipay client is not configured")
 	}
@@ -303,7 +320,21 @@ func processAlipayTopUpRefund(ctx context.Context, topUp *model.TopUp, callerIp 
 			return nil, common.NewMessage("Alipay refund failed and user quota could not be restored; please check manually")
 		}
 		logger.LogWarn(ctx, common.LogText("Alipay refund failed, order returned to pending trade_no=%s code=%q message=%q restored_quota=%d", topUp.TradeNo, decision.code, decision.message, restoredQuota))
-		return nil, common.NewMessage("Alipay refund failed; user quota has been restored")
+		reason := strings.TrimSpace(decision.code)
+		if message := strings.TrimSpace(decision.message); message != "" {
+			if reason != "" {
+				reason += ": " + message
+			} else {
+				reason = message
+			}
+		}
+		if reason == "" {
+			reason = "unknown error"
+		}
+		return nil, common.NewMessage(
+			"Alipay refund failed: {{reason}}; user quota has been restored",
+			map[string]any{"reason": reason},
+		)
 	default:
 		logger.LogWarn(ctx, common.LogText("Alipay refund result is pending confirmation trade_no=%s code=%q message=%q", topUp.TradeNo, decision.code, decision.message))
 		return &alipayRefundProcessResult{Status: model.RefundStatusRefunding, RefundQuota: refundQuota}, nil

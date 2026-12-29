@@ -7930,6 +7930,7 @@
     "User balance is below the refund threshold. Current balance: {{current_balance}}, required threshold: {{threshold}}": "ユーザー残高が返金しきい値を下回っています。現在の残高：{{current_balance}}、必要なしきい値：{{threshold}}",
     "Alipay refund balance threshold percent must be an integer between 1 and 100": "Alipay返金の残高しきい値パーセントは1から100の整数である必要があります",
     "Alipay refund failed; user quota has been restored": "Alipayの返金に失敗しました。ユーザーのクォータを元に戻しました",
+    "Alipay refund failed: {{reason}}; user quota has been restored": "Alipayの返金に失敗しました：{{reason}}。ユーザーのクォータを元に戻しました",
     "Alipay refund failed and user quota could not be restored; please check manually": "Alipayの返金に失敗し、ユーザーのクォータも復元できませんでした。手動で確認してください",
     "Alipay refund succeeded, quota deducted: {{quota}}, refund amount: {{amount}}": "Alipayの返金が完了しました。差し引いたクォータ：{{quota}}、返金額：{{amount}}",
     "Approved Alipay refund for order {{trade_no}} (paid amount {{amount}}, quota {{quota}})": "注文 {{trade_no}} のAlipay返金を承認しました（支払金額 {{amount}}、クォータ {{quota}}）",

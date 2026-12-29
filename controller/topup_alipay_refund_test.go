@@ -64,8 +64,7 @@ func insertAlipayRefundControllerOrder(t *testing.T, tradeNo string, userID int,
 	require.NoError(t, model.DB.Create(topUp).Error)
 }
 
-func callApplyAlipayRefund(t *testing.T, userID int, tradeNo string) refundAPIResponse {
-	t.Helper()
+func performApplyAlipayRefund(userID int, tradeNo string) (refundAPIResponse, error) {
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
 	ctx.Set("id", userID)
@@ -75,8 +74,38 @@ func callApplyAlipayRefund(t *testing.T, userID int, tradeNo string) refundAPIRe
 	ctx.Request.Header.Set("Content-Type", "application/json")
 	ApplyAlipayTopUpRefund(ctx)
 	var body refundAPIResponse
-	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
+	if err := common.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		return body, err
+	}
+	return body, nil
+}
+
+func callApplyAlipayRefund(t *testing.T, userID int, tradeNo string) refundAPIResponse {
+	t.Helper()
+	body, err := performApplyAlipayRefund(userID, tradeNo)
+	require.NoError(t, err)
 	return body
+}
+
+func callApplyAlipayRefundWithin(t *testing.T, userID int, tradeNo string, timeout time.Duration) refundAPIResponse {
+	t.Helper()
+	type applyResult struct {
+		body refundAPIResponse
+		err  error
+	}
+	resultCh := make(chan applyResult, 1)
+	go func() {
+		body, err := performApplyAlipayRefund(userID, tradeNo)
+		resultCh <- applyResult{body: body, err: err}
+	}()
+	select {
+	case result := <-resultCh:
+		require.NoError(t, result.err)
+		return result.body
+	case <-time.After(timeout):
+		t.Fatal("ApplyAlipayTopUpRefund blocked on notification")
+		return refundAPIResponse{}
+	}
 }
 
 func callApproveAlipayRefund(t *testing.T, tradeNo string, force bool) refundAPIResponse {
@@ -123,7 +152,8 @@ func countAuditAction(t *testing.T, action string) int64 {
 	return count
 }
 
-func TestApplyAlipayTopUpRefundNotifiesAdmins(t *testing.T) {
+func setupRefundNotificationTest(t *testing.T) {
+	t.Helper()
 	restoreAlipaySettings(t)
 	gin.SetMode(gin.TestMode)
 	setupAlipayTestDB(t)
@@ -146,6 +176,29 @@ func TestApplyAlipayTopUpRefundNotifiesAdmins(t *testing.T) {
 	fetch.AllowPrivateIp = true
 	system_setting.WorkerUrl = ""
 	service.InitHttpClient()
+}
+
+func insertRefundNotificationAdmin(t *testing.T, id int, username string, language string, webhookURL string) {
+	t.Helper()
+	settingJSON, err := common.Marshal(dto.UserSetting{
+		NotifyType: dto.NotifyTypeWebhook,
+		WebhookUrl: webhookURL,
+		Language:   language,
+	})
+	require.NoError(t, err)
+	user := &model.User{
+		Id:       id,
+		Username: username,
+		Role:     common.RoleAdminUser,
+		Status:   common.UserStatusEnabled,
+		Setting:  string(settingJSON),
+		AffCode:  fmt.Sprintf("notify-aff-%d", id),
+	}
+	require.NoError(t, model.DB.Create(user).Error)
+}
+
+func TestApplyAlipayTopUpRefundNotifiesAdmins(t *testing.T) {
+	setupRefundNotificationTest(t)
 
 	var mutex sync.Mutex
 	notifications := map[string][]struct {
@@ -176,26 +229,9 @@ func TestApplyAlipayTopUpRefundNotifiesAdmins(t *testing.T) {
 	}))
 	defer webhookServer.Close()
 
-	insertRefundWebhookAdmin := func(id int, username string, language string, path string) {
-		settingJSON, err := common.Marshal(dto.UserSetting{
-			NotifyType: dto.NotifyTypeWebhook,
-			WebhookUrl: webhookServer.URL + path,
-			Language:   language,
-		})
-		require.NoError(t, err)
-		user := &model.User{
-			Id:       id,
-			Username: username,
-			Role:     common.RoleAdminUser,
-			Status:   common.UserStatusEnabled,
-			Setting:  string(settingJSON),
-			AffCode:  fmt.Sprintf("notify-aff-%d", id),
-		}
-		require.NoError(t, model.DB.Create(user).Error)
-	}
-	insertRefundWebhookAdmin(801, "refund-admin-zh", "zhCN", "/zh")
-	insertRefundWebhookAdmin(802, "refund-admin-en", "en", "/en")
-	insertRefundWebhookAdmin(803, "refund-admin-fail", "en", "/fail")
+	insertRefundNotificationAdmin(t, 801, "refund-admin-zh", "zhCN", webhookServer.URL+"/zh")
+	insertRefundNotificationAdmin(t, 802, "refund-admin-en", "en", webhookServer.URL+"/en")
+	insertRefundNotificationAdmin(t, 803, "refund-admin-fail", "en", webhookServer.URL+"/fail")
 	insertAlipayRefundControllerUser(t, 601, 50, common.RoleCommonUser, "refund-applicant")
 	insertAlipayRefundControllerOrder(t, "refund-notify-ok", 601, 50, 50, "")
 
@@ -203,6 +239,7 @@ func TestApplyAlipayTopUpRefundNotifiesAdmins(t *testing.T) {
 	require.True(t, response.Success)
 	assert.Equal(t, "Refund request submitted", response.MessageKey)
 	assert.Equal(t, "pending", model.GetTopUpByTradeNo("refund-notify-ok").RefundStatus)
+	alipayRefundRequestNotifies.Wait()
 
 	mutex.Lock()
 	zhNotifications := append([]struct {
@@ -236,6 +273,7 @@ func TestApplyAlipayTopUpRefundNotifiesAdmins(t *testing.T) {
 	response = callApplyAlipayRefund(t, 601, "refund-notify-reapply")
 	require.True(t, response.Success)
 	assert.Equal(t, "pending", model.GetTopUpByTradeNo("refund-notify-reapply").RefundStatus)
+	alipayRefundRequestNotifies.Wait()
 
 	// 余额不足和重复申请返回明确错误且不改变订单状态。
 	insertAlipayRefundControllerUser(t, 602, 49, common.RoleCommonUser, "refund-poor-user")
@@ -254,6 +292,123 @@ func TestApplyAlipayTopUpRefundNotifiesAdmins(t *testing.T) {
 	response = callApplyAlipayRefund(t, 602, "refund-notify-ok")
 	require.False(t, response.Success)
 	assert.Equal(t, "Top-up order does not exist", response.MessageKey)
+}
+
+func TestApplyAlipayTopUpRefundNotificationTimeoutContinues(t *testing.T) {
+	setupRefundNotificationTest(t)
+	oldTimeout := alipayRefundNotifyTimeout
+	alipayRefundNotifyTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { alipayRefundNotifyTimeout = oldTimeout })
+
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseWebhook := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	var mutex sync.Mutex
+	okReceived := 0
+	webhookServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/stuck":
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+			w.WriteHeader(http.StatusNoContent)
+		case "/ok":
+			mutex.Lock()
+			okReceived++
+			mutex.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(func() {
+		releaseWebhook()
+		webhookServer.Close()
+	})
+	insertRefundNotificationAdmin(t, 811, "refund-admin-stuck", "en", webhookServer.URL+"/stuck")
+	insertRefundNotificationAdmin(t, 812, "refund-admin-ok", "en", webhookServer.URL+"/ok")
+	insertAlipayRefundControllerUser(t, 651, 50, common.RoleCommonUser, "refund-timeout-applicant")
+	insertAlipayRefundControllerOrder(t, "refund-notify-timeout", 651, 50, 50, "")
+
+	response := callApplyAlipayRefundWithin(t, 651, "refund-notify-timeout", 2*time.Second)
+	require.True(t, response.Success)
+	assert.Equal(t, "Refund request submitted", response.MessageKey)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stuck webhook was not called")
+	}
+
+	waitDone := make(chan struct{})
+	go func() {
+		alipayRefundRequestNotifies.Wait()
+		close(waitDone)
+	}()
+	select {
+	case <-waitDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background notification did not finish after webhook timeout")
+	}
+	mutex.Lock()
+	received := okReceived
+	mutex.Unlock()
+	assert.Equal(t, 1, received)
+	releaseWebhook()
+}
+
+func TestApplyAlipayTopUpRefundDoesNotWaitForNotification(t *testing.T) {
+	setupRefundNotificationTest(t)
+
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseWebhook := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	webhookServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(func() {
+		releaseWebhook()
+		webhookServer.Close()
+	})
+	insertRefundNotificationAdmin(t, 821, "refund-admin-slow", "en", webhookServer.URL)
+	insertAlipayRefundControllerUser(t, 652, 50, common.RoleCommonUser, "refund-slow-applicant")
+	insertAlipayRefundControllerOrder(t, "refund-notify-slow", 652, 50, 50, "")
+
+	start := time.Now()
+	response := callApplyAlipayRefundWithin(t, 652, "refund-notify-slow", 2*time.Second)
+	elapsed := time.Since(start)
+	require.True(t, response.Success)
+	assert.Equal(t, "Refund request submitted", response.MessageKey)
+	assert.Less(t, elapsed, time.Second)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow webhook was not called")
+	}
+
+	releaseWebhook()
+	waitDone := make(chan struct{})
+	go func() {
+		alipayRefundRequestNotifies.Wait()
+		close(waitDone)
+	}()
+	select {
+	case <-waitDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background notification did not finish after releasing webhook")
+	}
 }
 
 func TestAlipayRefundApproveRejectListAndAudit(t *testing.T) {
@@ -474,7 +629,9 @@ func TestAlipayRefundProviderOutcomesAndRetry(t *testing.T) {
 	setRefund(http.StatusBadRequest, `{"code":"ACQ.TRADE_STATUS_ERROR","message":"refund rejected"}`)
 	response := callApproveAlipayRefund(t, "refund-fail-order", false)
 	require.False(t, response.Success)
-	assert.Equal(t, "Alipay refund failed; user quota has been restored", response.MessageKey)
+	assert.Equal(t, "Alipay refund failed: {{reason}}; user quota has been restored", response.MessageKey)
+	assert.Equal(t, "ACQ.TRADE_STATUS_ERROR: refund rejected", response.MessageParams["reason"])
+	assert.Contains(t, response.Message, "ACQ.TRADE_STATUS_ERROR: refund rejected")
 	assert.Equal(t, 50, getUserQuotaInControllerTest(t, 621))
 	topUp := model.GetTopUpByTradeNo("refund-fail-order")
 	assert.Equal(t, model.RefundStatusPending, topUp.RefundStatus)
@@ -519,7 +676,9 @@ func TestAlipayRefundProviderOutcomesAndRetry(t *testing.T) {
 	setQuery(http.StatusOK, `{"refund_status":"REFUND_FAIL"}`)
 	response = callApproveAlipayRefund(t, "refund-query-fail", false)
 	require.False(t, response.Success)
-	assert.Equal(t, "Alipay refund failed; user quota has been restored", response.MessageKey)
+	assert.Equal(t, "Alipay refund failed: {{reason}}; user quota has been restored", response.MessageKey)
+	assert.Equal(t, "REFUND_FAIL", response.MessageParams["reason"])
+	assert.Contains(t, response.Message, "REFUND_FAIL")
 	assert.Equal(t, 100, getUserQuotaInControllerTest(t, 625))
 	assert.Equal(t, model.RefundStatusPending, model.GetTopUpByTradeNo("refund-query-fail").RefundStatus)
 
@@ -548,6 +707,33 @@ func TestAlipayRefundProviderOutcomesAndRetry(t *testing.T) {
 	assert.EqualValues(t, approveAuditBefore+1, countAuditAction(t, "user.topup_refund_approve"))
 }
 
+func TestApproveAlipayRefundRequiresConfiguredClient(t *testing.T) {
+	restoreAlipaySettings(t)
+	gin.SetMode(gin.TestMode)
+	setupAlipayTestDB(t)
+	setupAlipayEnabledForTest(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 1
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+	insertAlipayRefundControllerUser(t, 9001, 0, common.RoleAdminUser, "refund-admin")
+	insertAlipayRefundControllerUser(t, 641, 49, common.RoleCommonUser, "refund-no-client-user")
+	insertAlipayRefundControllerOrder(t, "refund-no-client", 641, 50, 50, model.RefundStatusPending)
+	alipayClientProvider = func() *alipayv3.ClientV3 { return nil }
+
+	approveAuditBefore := countAuditAction(t, "user.topup_refund_approve")
+	forceAuditBefore := countAuditAction(t, "user.topup_refund_force_approve")
+	response := callApproveAlipayRefund(t, "refund-no-client", false)
+	require.False(t, response.Success)
+	assert.Equal(t, "Alipay client is not configured", response.MessageKey)
+	assert.Equal(t, 49, getUserQuotaInControllerTest(t, 641))
+	topUp := model.GetTopUpByTradeNo("refund-no-client")
+	require.NotNil(t, topUp)
+	assert.Equal(t, model.RefundStatusPending, topUp.RefundStatus)
+	assert.Zero(t, topUp.RefundTime)
+	assert.EqualValues(t, approveAuditBefore, countAuditAction(t, "user.topup_refund_approve"))
+	assert.EqualValues(t, forceAuditBefore, countAuditAction(t, "user.topup_refund_force_approve"))
+}
+
 func TestAlipayRefundApplyAfterRejectedResetsState(t *testing.T) {
 	restoreAlipaySettings(t)
 	gin.SetMode(gin.TestMode)
@@ -567,6 +753,7 @@ func TestAlipayRefundApplyAfterRejectedResetsState(t *testing.T) {
 	assert.Equal(t, model.RefundStatusPending, topUp.RefundStatus)
 	assert.Empty(t, topUp.RefundRejectReason)
 	assert.Greater(t, topUp.RefundApplyTime, int64(1))
+	alipayRefundRequestNotifies.Wait()
 }
 
 type userTopUpListResponse struct {
@@ -594,6 +781,10 @@ func callGetUserTopUps(t *testing.T, userID int, query string) userTopUpListResp
 func TestGetUserTopUpsRefundStatusValidationAndFilter(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	setupAlipayTestDB(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 1
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+	insertAlipayRefundControllerUser(t, 601, 1000, common.RoleCommonUser, "topup-history-user")
 
 	for _, invalid := range []string{"pending", "refunding", "refunded", "rejected", "all", "ANY"} {
 		body := callGetUserTopUps(t, 601, "refund_status="+invalid)
@@ -609,6 +800,8 @@ func TestGetUserTopUpsRefundStatusValidationAndFilter(t *testing.T) {
 		{UserId: 601, Amount: 6, Money: 6, TradeNo: "refunding-order", PaymentMethod: model.PaymentMethodAlipay, PaymentProvider: model.PaymentProviderAlipay, CreateTime: now - 25, Status: common.TopUpStatusSuccess, RefundStatus: model.RefundStatusRefunding},
 		{UserId: 601, Amount: 7, Money: 7, TradeNo: "rejected-order", PaymentMethod: model.PaymentMethodAlipay, PaymentProvider: model.PaymentProviderAlipay, CreateTime: now - 30, Status: common.TopUpStatusSuccess, RefundStatus: model.RefundStatusRejected},
 		{UserId: 601, Amount: 4, Money: 4, TradeNo: "old-refund", PaymentMethod: model.PaymentMethodAlipay, PaymentProvider: model.PaymentProviderAlipay, CreateTime: now - 31*24*3600, Status: common.TopUpStatusSuccess, RefundStatus: model.RefundStatusRefunded},
+		{UserId: 601, Amount: 10, Money: 10, TradeNo: "old-refundable", PaymentMethod: model.PaymentMethodAlipay, PaymentProvider: model.PaymentProviderAlipay, CreateTime: now - 45*24*3600, Status: common.TopUpStatusSuccess},
+		{UserId: 601, Amount: 6, Money: 6, TradeNo: "old-stripe", PaymentMethod: model.PaymentMethodStripe, PaymentProvider: model.PaymentProviderStripe, CreateTime: now - 31*24*3600, Status: common.TopUpStatusSuccess, RefundStatus: model.RefundStatusRefunded},
 		{UserId: 602, Amount: 5, Money: 5, TradeNo: "other-user", PaymentMethod: model.PaymentMethodAlipay, PaymentProvider: model.PaymentProviderAlipay, CreateTime: now, Status: common.TopUpStatusSuccess, RefundStatus: model.RefundStatusRefunded},
 	}
 	for _, order := range orders {
@@ -617,26 +810,43 @@ func TestGetUserTopUpsRefundStatusValidationAndFilter(t *testing.T) {
 
 	all := callGetUserTopUps(t, 601, "p=1&page_size=10")
 	require.True(t, all.Success)
-	assert.Equal(t, 5, all.Data.Total)
+	assert.Equal(t, 7, all.Data.Total)
+	require.Len(t, all.Data.Items, 7)
+	assert.Equal(t, "old-refundable", all.Data.Items[0].TradeNo)
+	for _, item := range all.Data.Items {
+		assert.NotEqual(t, "old-stripe", item.TradeNo)
+	}
 
 	filtered := callGetUserTopUps(t, 601, "p=1&page_size=10&refund_status=any")
 	require.True(t, filtered.Success)
-	assert.Equal(t, 4, filtered.Data.Total)
-	require.Len(t, filtered.Data.Items, 4)
-	assert.Equal(t, "rejected-order", filtered.Data.Items[0].TradeNo)
-	assert.Equal(t, "refunding-order", filtered.Data.Items[1].TradeNo)
-	assert.Equal(t, "pending-refund", filtered.Data.Items[2].TradeNo)
-	assert.Equal(t, "refunded-order", filtered.Data.Items[3].TradeNo)
+	assert.Equal(t, 5, filtered.Data.Total)
+	require.Len(t, filtered.Data.Items, 5)
+	assert.Equal(t, "old-refund", filtered.Data.Items[0].TradeNo)
+	assert.Equal(t, "rejected-order", filtered.Data.Items[1].TradeNo)
+	assert.Equal(t, "refunding-order", filtered.Data.Items[2].TradeNo)
+	assert.Equal(t, "pending-refund", filtered.Data.Items[3].TradeNo)
+	assert.Equal(t, "refunded-order", filtered.Data.Items[4].TradeNo)
 
 	paged := callGetUserTopUps(t, 601, "p=2&page_size=1&refund_status=any")
 	require.True(t, paged.Success)
-	assert.Equal(t, 4, paged.Data.Total)
+	assert.Equal(t, 5, paged.Data.Total)
 	require.Len(t, paged.Data.Items, 1)
-	assert.Equal(t, "refunding-order", paged.Data.Items[0].TradeNo)
+	assert.Equal(t, "rejected-order", paged.Data.Items[0].TradeNo)
 
 	searched := callGetUserTopUps(t, 601, "p=1&page_size=10&keyword=pending-refund&refund_status=any")
 	require.True(t, searched.Success)
 	assert.Equal(t, 1, searched.Data.Total)
 	require.Len(t, searched.Data.Items, 1)
 	assert.Equal(t, "pending-refund", searched.Data.Items[0].TradeNo)
+
+	applied := callApplyAlipayRefund(t, 601, "old-refundable")
+	require.True(t, applied.Success)
+	assert.Equal(t, "Refund request submitted", applied.MessageKey)
+	assert.Equal(t, model.RefundStatusPending, model.GetTopUpByTradeNo("old-refundable").RefundStatus)
+	afterApply := callGetUserTopUps(t, 601, "p=1&page_size=10&refund_status=any")
+	require.True(t, afterApply.Success)
+	assert.Equal(t, 6, afterApply.Data.Total)
+	require.Len(t, afterApply.Data.Items, 6)
+	assert.Equal(t, "old-refundable", afterApply.Data.Items[0].TradeNo)
+	alipayRefundRequestNotifies.Wait()
 }

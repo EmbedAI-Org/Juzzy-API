@@ -7930,6 +7930,7 @@
     "User balance is below the refund threshold. Current balance: {{current_balance}}, required threshold: {{threshold}}": "使用者餘額低於退款判定閾值，目前餘額：{{current_balance}}，判定值：{{threshold}}",
     "Alipay refund balance threshold percent must be an integer between 1 and 100": "支付寶退款餘額判定閾值必須是 1 到 100 的整數",
     "Alipay refund failed; user quota has been restored": "支付寶退款失敗，使用者額度已恢復",
+    "Alipay refund failed: {{reason}}; user quota has been restored": "支付寶退款失敗：{{reason}}；使用者額度已恢復",
     "Alipay refund failed and user quota could not be restored; please check manually": "支付寶退款失敗且使用者額度恢復失敗，請人工檢查",
     "Alipay refund succeeded, quota deducted: {{quota}}, refund amount: {{amount}}": "支付寶退款成功，已扣回額度：{{quota}}，退款金額：{{amount}}",
     "Approved Alipay refund for order {{trade_no}} (paid amount {{amount}}, quota {{quota}})": "同意支付寶退款訂單 {{trade_no}}（實付金額 {{amount}}，額度 {{quota}}）",

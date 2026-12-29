@@ -7930,6 +7930,7 @@
     "User balance is below the refund threshold. Current balance: {{current_balance}}, required threshold: {{threshold}}": "Баланс пользователя ниже порога возврата. Текущий баланс: {{current_balance}}, требуемый порог: {{threshold}}",
     "Alipay refund balance threshold percent must be an integer between 1 and 100": "Процент порогового баланса для возврата Alipay должен быть целым числом от 1 до 100",
     "Alipay refund failed; user quota has been restored": "Возврат через Alipay не удался; квота пользователя восстановлена",
+    "Alipay refund failed: {{reason}}; user quota has been restored": "Возврат через Alipay не удался: {{reason}}; квота пользователя восстановлена",
     "Alipay refund failed and user quota could not be restored; please check manually": "Возврат через Alipay не удался, и квоту пользователя не удалось восстановить; проверьте вручную",
     "Alipay refund succeeded, quota deducted: {{quota}}, refund amount: {{amount}}": "Возврат через Alipay выполнен, списано квоты: {{quota}}, сумма возврата: {{amount}}",
     "Approved Alipay refund for order {{trade_no}} (paid amount {{amount}}, quota {{quota}})": "Одобрен возврат Alipay по заказу {{trade_no}} (оплачено {{amount}}, квота {{quota}})",

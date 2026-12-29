@@ -7930,6 +7930,7 @@
     "User balance is below the refund threshold. Current balance: {{current_balance}}, required threshold: {{threshold}}": "Le solde de l'utilisateur est inférieur au seuil de remboursement. Solde actuel : {{current_balance}}, seuil requis : {{threshold}}",
     "Alipay refund balance threshold percent must be an integer between 1 and 100": "Le pourcentage de seuil de solde pour le remboursement Alipay doit être un entier compris entre 1 et 100",
     "Alipay refund failed; user quota has been restored": "Le remboursement Alipay a échoué ; le quota de l'utilisateur a été restauré",
+    "Alipay refund failed: {{reason}}; user quota has been restored": "Le remboursement Alipay a échoué : {{reason}} ; le quota de l'utilisateur a été restauré",
     "Alipay refund failed and user quota could not be restored; please check manually": "Le remboursement Alipay a échoué et le quota de l'utilisateur n'a pas pu être restauré ; vérifiez manuellement",
     "Alipay refund succeeded, quota deducted: {{quota}}, refund amount: {{amount}}": "Remboursement Alipay réussi, quota déduit : {{quota}}, montant remboursé : {{amount}}",
     "Approved Alipay refund for order {{trade_no}} (paid amount {{amount}}, quota {{quota}})": "Remboursement Alipay approuvé pour la commande {{trade_no}} (montant payé {{amount}}, quota {{quota}})",

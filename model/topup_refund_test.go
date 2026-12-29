@@ -261,19 +261,23 @@ func TestAlipayRefundRequestQueries(t *testing.T) {
 
 func TestTopUpHistoryRefundFilter(t *testing.T) {
 	truncateTables(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 1
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+
 	now := common.GetTimestamp()
 	user := insertAlipayRefundTestUser(t, 702, 1000, "history_order_user", "history_order@example.com")
 	insertAlipayRefundTestUser(t, 703, 1000, "history_other_user", "history_other@example.com")
 
-	createOrder := func(tradeNo string, userID int, refundStatus string, createTime int64) {
+	createOrder := func(tradeNo string, userID int, provider string, method string, refundStatus string, createTime int64) {
 		t.Helper()
 		order := &TopUp{
 			UserId:          userID,
 			Amount:          10,
 			Money:           10,
 			TradeNo:         tradeNo,
-			PaymentMethod:   PaymentMethodAlipay,
-			PaymentProvider: PaymentProviderAlipay,
+			PaymentMethod:   method,
+			PaymentProvider: provider,
 			CreateTime:      createTime,
 			CompleteTime:    createTime,
 			Status:          common.TopUpStatusSuccess,
@@ -282,49 +286,69 @@ func TestTopUpHistoryRefundFilter(t *testing.T) {
 		require.NoError(t, DB.Create(order).Error)
 	}
 
-	createOrder("order-plain", user.Id, "", now-100)
-	createOrder("order-pending", user.Id, RefundStatusPending, now-100)
-	createOrder("order-refunding", user.Id, RefundStatusRefunding, now-100)
-	createOrder("order-refunded", user.Id, RefundStatusRefunded, now-100)
-	createOrder("order-rejected", user.Id, RefundStatusRejected, now-100)
-	createOrder("order-old", user.Id, RefundStatusRefunded, now-31*24*3600)
-	createOrder("order-other", 703, RefundStatusRefunded, now-100)
+	createOrder("order-plain", user.Id, PaymentProviderAlipay, PaymentMethodAlipay, "", now-100)
+	createOrder("order-pending", user.Id, PaymentProviderAlipay, PaymentMethodAlipay, RefundStatusPending, now-100)
+	createOrder("order-refunding", user.Id, PaymentProviderAlipay, PaymentMethodAlipay, RefundStatusRefunding, now-100)
+	createOrder("order-refunded", user.Id, PaymentProviderAlipay, PaymentMethodAlipay, RefundStatusRefunded, now-100)
+	createOrder("order-rejected", user.Id, PaymentProviderAlipay, PaymentMethodAlipay, RefundStatusRejected, now-100)
+	createOrder("order-old", user.Id, PaymentProviderAlipay, PaymentMethodAlipay, RefundStatusRefunded, now-31*24*3600)
+	createOrder("order-old-refundable", user.Id, PaymentProviderAlipay, PaymentMethodAlipay, "", now-40*24*3600)
+	createOrder("order-old-stripe", user.Id, PaymentProviderStripe, PaymentMethodStripe, RefundStatusRefunded, now-31*24*3600)
+	createOrder("order-other", 703, PaymentProviderAlipay, PaymentMethodAlipay, RefundStatusRefunded, now-100)
 
 	page := &common.PageInfo{Page: 1, PageSize: 20}
 	rows, total, err := GetUserTopUps(user.Id, page)
 	require.NoError(t, err)
-	assert.EqualValues(t, 5, total)
+	assert.EqualValues(t, 7, total)
 	assert.Equal(t, []string{
-		"order-rejected", "order-refunded", "order-refunding", "order-pending", "order-plain",
+		"order-old-refundable", "order-old", "order-rejected", "order-refunded", "order-refunding", "order-pending", "order-plain",
 	}, topUpTradeNos(rows))
+	assert.NotContains(t, topUpTradeNos(rows), "order-old-stripe")
 
 	refundRows, refundTotal, err := GetUserTopUps(user.Id, page, "any")
 	require.NoError(t, err)
-	assert.EqualValues(t, 4, refundTotal)
+	assert.EqualValues(t, 5, refundTotal)
 	assert.Equal(t, []string{
-		"order-rejected", "order-refunded", "order-refunding", "order-pending",
+		"order-old", "order-rejected", "order-refunded", "order-refunding", "order-pending",
 	}, topUpTradeNos(refundRows))
+	assert.NotContains(t, topUpTradeNos(refundRows), "order-old-stripe")
 
 	secondPage := &common.PageInfo{Page: 2, PageSize: 2}
 	pagedRows, pagedTotal, err := GetUserTopUps(user.Id, secondPage, "any")
 	require.NoError(t, err)
-	assert.EqualValues(t, 4, pagedTotal)
-	assert.Equal(t, []string{"order-refunding", "order-pending"}, topUpTradeNos(pagedRows))
+	assert.EqualValues(t, 5, pagedTotal)
+	assert.Equal(t, []string{"order-refunded", "order-refunding"}, topUpTradeNos(pagedRows))
 
-	searched, searchedTotal, err := SearchUserTopUps(user.Id, "order-pending", page, "any")
+	searched, searchedTotal, err := SearchUserTopUps(user.Id, "order-old", page, "any")
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, searchedTotal)
-	assert.Equal(t, []string{"order-pending"}, topUpTradeNos(searched))
+	assert.Equal(t, []string{"order-old"}, topUpTradeNos(searched))
 
 	plainSearched, plainTotal, err := SearchUserTopUps(user.Id, "order-plain", page, "any")
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, plainTotal)
 	assert.Empty(t, plainSearched)
 
+	oldRefundable, oldTotal, err := SearchUserTopUps(user.Id, "order-old-refundable", page)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, oldTotal)
+	assert.Equal(t, []string{"order-old-refundable"}, topUpTradeNos(oldRefundable))
+
+	_, refundQuota, err := ApplyAlipayTopUpRefund(user.Id, "order-old-refundable")
+	require.NoError(t, err)
+	assert.Equal(t, 10, refundQuota)
+	assert.Equal(t, RefundStatusPending, GetTopUpByTradeNo("order-old-refundable").RefundStatus)
+	refundRows, refundTotal, err = GetUserTopUps(user.Id, page, "any")
+	require.NoError(t, err)
+	assert.EqualValues(t, 6, refundTotal)
+	assert.Equal(t, []string{
+		"order-old-refundable", "order-old", "order-rejected", "order-refunded", "order-refunding", "order-pending",
+	}, topUpTradeNos(refundRows))
+
 	allRows, allTotal, err := GetAllTopUps(page)
 	require.NoError(t, err)
-	assert.EqualValues(t, 7, allTotal)
-	require.Len(t, allRows, 7)
+	assert.EqualValues(t, 9, allTotal)
+	require.Len(t, allRows, 9)
 	for i := 1; i < len(allRows); i++ {
 		assert.Greater(t, allRows[i-1].Id, allRows[i].Id)
 	}

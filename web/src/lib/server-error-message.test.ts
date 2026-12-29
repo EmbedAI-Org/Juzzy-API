@@ -94,6 +94,32 @@ describe('server error message mapping', () => {
     }
   })
 
+  test('translates an Alipay refund failure with the provider reason', async () => {
+    i18next.addResourceBundle('zhCN', 'translation', {
+      'Alipay refund failed: {{reason}}; user quota has been restored':
+        '支付宝退款失败：{{reason}}；用户额度已恢复',
+    })
+    await i18next.changeLanguage('zhCN')
+    try {
+      const data = {
+        success: false,
+        message:
+          'Alipay refund failed: ACQ.TRADE_STATUS_ERROR: refund rejected; user quota has been restored',
+        message_key:
+          'Alipay refund failed: {{reason}}; user quota has been restored',
+        message_params: {
+          reason: 'ACQ.TRADE_STATUS_ERROR: refund rejected',
+        },
+      }
+
+      expect(getServerErrorMessage(data)).toBe(
+        '支付宝退款失败：ACQ.TRADE_STATUS_ERROR: refund rejected；用户额度已恢复'
+      )
+    } finally {
+      await i18next.changeLanguage('en')
+    }
+  })
+
   test('renders an untranslated message_key as English text', () => {
     expect(
       getServerErrorMessage({
