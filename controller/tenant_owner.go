@@ -21,18 +21,18 @@ func writeTenantOwnerError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, model.ErrTenantSettingUnknown), errors.Is(err, model.ErrTenantSettingInvalidValue),
 		errors.Is(err, model.ErrTenantSettingInvalid), errors.Is(err, model.ErrTenantSettingsPayloadInvalid):
-		common.ApiErrorStatus(c, http.StatusBadRequest, err)
+		common.ApiErrorStatus(c, http.StatusBadRequest, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantSettingReadOnly), errors.Is(err, model.ErrTenantSettingGlobalOnly),
 		errors.Is(err, model.ErrTenantChannelTypeNotAllowed), errors.Is(err, model.ErrTenantPricingReadOnly):
-		common.ApiErrorStatus(c, http.StatusForbidden, err)
+		common.ApiErrorStatus(c, http.StatusForbidden, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantChannelNotImplemented), errors.Is(err, model.ErrTenantPrepaidOrderNotAvailable):
-		common.ApiErrorStatus(c, http.StatusNotImplemented, err)
+		common.ApiErrorStatus(c, http.StatusNotImplemented, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantRedemptionNotFound):
-		common.ApiErrorStatus(c, http.StatusNotFound, err)
+		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantRedemptionNotInvalidatable):
-		common.ApiErrorStatus(c, http.StatusConflict, err)
+		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrOwnerInvitationNotFound):
-		common.ApiErrorStatus(c, http.StatusNotFound, err)
+		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
 	default:
 		writeTenantAdminError(c, err)
 	}
@@ -150,7 +150,7 @@ func effectiveTenantSettings(tenantID int64) (map[string]json.RawMessage, map[st
 
 func writeTenantSettingValues(c *gin.Context, tenantID int64, values map[string]json.RawMessage, categories map[string]bool) {
 	if len(values) == 0 {
-		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrTenantSettingsPayloadInvalid)
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantSettingsPayloadInvalid.Error()))
 		return
 	}
 	for key, raw := range values {
@@ -195,7 +195,7 @@ func UpdateTenantBrand(c *gin.Context) {
 	tenantID := tenantEntryID(c)
 	var payload map[string]json.RawMessage
 	if err := common.DecodeJson(c.Request.Body, &payload); err != nil {
-		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrTenantSettingsPayloadInvalid)
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantSettingsPayloadInvalid.Error()))
 		return
 	}
 	brandCategories := map[string]bool{"brand": true, "console": true, "navigation": true, "login": true, "email": true, "feature": true}
@@ -262,7 +262,7 @@ func UpdateTenantSettings(c *gin.Context) {
 		Values map[string]json.RawMessage `json:"values"`
 	}
 	if err := common.DecodeJson(c.Request.Body, &payload); err != nil || len(payload.Values) == 0 {
-		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrTenantSettingsPayloadInvalid)
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantSettingsPayloadInvalid.Error()))
 		return
 	}
 	writeTenantSettingValues(c, tenantID, payload.Values, nil)
@@ -358,7 +358,7 @@ func InvalidateTenantRedemption(c *gin.Context) {
 	tenantID := tenantEntryID(c)
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
-		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrTenantRedemptionNotFound)
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantRedemptionNotFound.Error()))
 		return
 	}
 	if err := model.InvalidateTenantRedemption(tenantID, id); err != nil {
@@ -417,7 +417,7 @@ func VerifyTenantOwnerInvitation(c *gin.Context) {
 		Token string `json:"token"`
 	}
 	if err := common.DecodeJson(c.Request.Body, &payload); err != nil || strings.TrimSpace(payload.Token) == "" {
-		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrOwnerInvitationNotFound)
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrOwnerInvitationNotFound.Error()))
 		return
 	}
 	invitation, user, err := model.VerifyOwnerInvitation(tenantID, payload.Token, c.Request.Host)
@@ -439,7 +439,7 @@ func ActivateTenantOwnerInvitation(c *gin.Context) {
 		Password string `json:"password"`
 	}
 	if err := common.DecodeJson(c.Request.Body, &payload); err != nil || strings.TrimSpace(payload.Token) == "" {
-		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrOwnerInvitationNotFound)
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrOwnerInvitationNotFound.Error()))
 		return
 	}
 	user, err := model.ActivateOwnerInvitation(tenantID, payload.Token, payload.Password, c.Request.Host)

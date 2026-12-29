@@ -65,9 +65,16 @@ import type {
   TenantOwnerInvitationResult,
 } from './types'
 import {
+  domainPurposeLabel,
+  domainStatusLabel,
+  tenantTypeLabel,
+  beneficiaryTypeLabel,
+} from './labels'
+import {
   ownerInvitationEmailSchema,
   settlementRuleSchema,
   tenantCreateSchema,
+  translateTenantValidationIssue,
 } from './validation'
 
 const TENANTS_QUERY_KEY = ['admin', 'tenants'] as const
@@ -286,7 +293,7 @@ export function Tenants() {
   const handleCreate = async () => {
     const parsed = tenantCreateSchema.safeParse(createForm)
     if (!parsed.success) {
-      setCreateError(parsed.error.issues[0]?.message ?? t('Invalid input'))
+      setCreateError(translateTenantValidationIssue(parsed.error.issues[0], t))
       return
     }
     setCreateError('')
@@ -448,7 +455,7 @@ export function Tenants() {
     if (!detail) return
     const parsed = ownerInvitationEmailSchema.safeParse(email)
     if (!parsed.success) {
-      setEmailError(parsed.error.issues[0]?.message ?? t('Invalid email'))
+      setEmailError(translateTenantValidationIssue(parsed.error.issues[0], t))
       return
     }
     setEmailError('')
@@ -530,7 +537,7 @@ export function Tenants() {
     }
     const parsed = settlementRuleSchema.safeParse({ items })
     if (!parsed.success) {
-      toast.error(parsed.error.issues[0]?.message ?? t('Invalid input'))
+      toast.error(translateTenantValidationIssue(parsed.error.issues[0], t))
       return
     }
     try {
@@ -566,7 +573,7 @@ export function Tenants() {
                         {tenant.name}
                       </span>
                       <span className='text-muted-foreground block truncate text-xs'>
-                        {tenant.code} · {tenant.type}
+                        {tenant.code} · {tenantTypeLabel(t, tenant.type)}
                       </span>
                     </span>
                     <Badge variant={tenant.status === 1 ? 'default' : 'secondary'}>
@@ -665,7 +672,9 @@ export function Tenants() {
                       </div>
                       <div className='space-y-1'>
                         <Label>{t('Type')}</Label>
-                        <div className='text-sm'>{detail.tenant.type}</div>
+                        <div className='text-sm'>
+                          {tenantTypeLabel(t, detail.tenant.type)}
+                        </div>
                       </div>
                     </div>
                     <Button
@@ -699,11 +708,12 @@ export function Tenants() {
                                 {domain.host}
                               </div>
                               <div className='text-muted-foreground text-xs'>
-                                {domain.purpose} · {domain.public_origin}
+                                {domainPurposeLabel(t, domain.purpose)} ·{' '}
+                                {domain.public_origin}
                               </div>
                             </div>
                             <Badge variant={domainStatusVariant(domain.status)}>
-                              {domain.status}
+                              {domainStatusLabel(t, domain.status)}
                             </Badge>
                           </div>
                           <div className='flex flex-wrap items-center gap-2'>
@@ -955,7 +965,8 @@ export function Tenants() {
                           className='flex items-center justify-between gap-3'
                         >
                           <span className='min-w-0 truncate text-sm'>
-                            {beneficiary.type} · {beneficiary.code}
+                            {beneficiaryTypeLabel(t, beneficiary.type)} ·{' '}
+                            {beneficiary.code}
                           </span>
                           <Input
                             className='h-8 w-28'
@@ -1095,7 +1106,7 @@ export function Tenants() {
               <CardContent className='space-y-3'>
                 <div className='grid gap-3 sm:grid-cols-2'>
                   <div className='space-y-1'>
-                    <Label>{t('Code')}</Label>
+                    <Label>{t('Tenant Code')}</Label>
                     <Input
                       value={createForm.code}
                       onChange={(event) =>

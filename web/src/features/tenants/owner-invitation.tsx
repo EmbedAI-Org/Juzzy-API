@@ -28,7 +28,10 @@ import { Label } from '@/components/ui/label'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 
 import { activateOwnerInvitation, verifyOwnerInvitation } from './api'
-import { ownerActivationPasswordSchema } from './validation'
+import {
+  ownerActivationPasswordSchema,
+  translateTenantValidationIssue,
+} from './validation'
 
 type OwnerInvitationProps = {
   token: string
@@ -66,7 +69,7 @@ export function OwnerInvitation({ token }: OwnerInvitationProps) {
     event.preventDefault()
     const parsed = ownerActivationPasswordSchema.safeParse(password)
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? t('Invalid password'))
+      setError(translateTenantValidationIssue(parsed.error.issues[0], t))
       return
     }
     if (password !== confirmPassword) {

@@ -110,7 +110,7 @@ describe('TenantConsole settings editor', () => {
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
     renderSettings()
     const headerInput = await screen.findByLabelText(
-      'navigation.header_nav_modules'
+      'Header Navigation Modules'
     )
     fireEvent.change(headerInput, {
       target: {
@@ -118,9 +118,7 @@ describe('TenantConsole settings editor', () => {
           '{"home":true,"pricing":{"enabled":false,"requireAuth":true}}',
       },
     })
-    const sidebarInput = screen.getByLabelText(
-      'navigation.sidebar_modules_admin'
-    )
+    const sidebarInput = screen.getByLabelText('Admin Sidebar Modules')
     fireEvent.change(sidebarInput, {
       target: {
         value:

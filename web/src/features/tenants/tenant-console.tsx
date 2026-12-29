@@ -33,6 +33,8 @@ import type { TenantConsoleSection } from '@/lib/menu-capabilities'
 import { handleServerError } from '@/lib/handle-server-error'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
 
+import { tenantSettingLabel } from './labels'
+
 import {
   getTenantBrand,
   getTenantChannels,
@@ -108,7 +110,7 @@ function SettingsEditor(props: {
                   key={definition.key}
                   className='flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'
                 >
-                  <span>{definition.key}</span>
+                  <span>{tenantSettingLabel(t, definition.key)}</span>
                   <Badge variant='outline'>{t('Read-only')}</Badge>
                 </div>
               )
@@ -150,7 +152,9 @@ function SettingsEditor(props: {
             }
             return (
               <div key={definition.key} className='space-y-2'>
-                <Label htmlFor={inputId}>{definition.key}</Label>
+                <Label htmlFor={inputId}>
+                  {tenantSettingLabel(t, definition.key)}
+                </Label>
                 {control}
               </div>
             )

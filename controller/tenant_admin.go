@@ -14,19 +14,95 @@ import (
 func parseTenantIDParam(c *gin.Context) (int64, bool) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid tenant id"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid tenant id"))
 		return 0, false
 	}
 	return id, true
+}
+
+// tenantTranslatedErrors lists model errors whose text is also a locale key,
+// so the web console can show them in the active language.
+var tenantTranslatedErrors = []error{
+	model.ErrTenantNotFound,
+	model.ErrTenantCodeExists,
+	model.ErrTenantCodeInvalid,
+	model.ErrTenantTypeInvalid,
+	model.ErrTenantCodeImmutable,
+	model.ErrTenantTypeImmutable,
+	model.ErrTenantStatusImmutable,
+	model.ErrPlatformTenantProtected,
+	model.ErrTenantNotDisabled,
+	model.ErrTenantHasActiveUsers,
+	model.ErrTenantHasBalance,
+	model.ErrTenantHasUnsettledAccounting,
+	model.ErrTenantDomainDuplicate,
+	model.ErrTenantDomainInvalid,
+	model.ErrTenantDomainChallengeExpired,
+	model.ErrTenantDomainChallengeInvalid,
+	model.ErrTenantDomainInUse,
+	model.ErrOwnerInvitationNotFound,
+	model.ErrOwnerInvitationNotPending,
+	model.ErrOwnerInvitationExpired,
+	model.ErrOwnerInvitationHostMismatch,
+	model.ErrOwnerAlreadyAssigned,
+	model.ErrOwnerNotFound,
+	model.ErrLastOwnerRemoval,
+	model.ErrTenantUserNotAvailable,
+	model.ErrOwnerEmailInUse,
+	model.ErrSettlementRuleInvalid,
+	model.ErrSettlementRuleContinuity,
+	model.ErrTenantSiteDomainRequired,
+	model.ErrTenantOwnerRequired,
+	model.ErrTenantDefaultRuleRequired,
+	model.ErrTenantAlreadyEnabled,
+	model.ErrDomainNotFound,
+	model.ErrDomainOwnershipMismatch,
+	model.ErrDomainPurposeInvalid,
+	model.ErrDomainNotVerified,
+	model.ErrDomainNotTransferable,
+	model.ErrPlatformDomainImmutable,
+	model.ErrTenantDisabled,
+	model.ErrDomainPointerMismatch,
+	model.ErrDomainVersionConflict,
+	model.ErrTenantSettingUnknown,
+	model.ErrTenantSettingReadOnly,
+	model.ErrTenantSettingGlobalOnly,
+	model.ErrTenantSettingInvalidValue,
+	model.ErrTenantSettingInvalid,
+	model.ErrTenantSettingsPayloadInvalid,
+	model.ErrTenantChannelTypeNotAllowed,
+	model.ErrTenantChannelNotImplemented,
+	model.ErrTenantPricingReadOnly,
+	model.ErrTenantPrepaidOrderNotAvailable,
+	model.ErrTenantRedemptionNotFound,
+	model.ErrTenantRedemptionNotInvalidatable,
+}
+
+// tenantErrorMessage keeps the English text in message for API callers and
+// adds message_key for the web console to translate.
+func tenantErrorMessage(err error) error {
+	if err == nil {
+		return nil
+	}
+	var message *common.Message
+	if errors.As(err, &message) {
+		return err
+	}
+	for _, known := range tenantTranslatedErrors {
+		if errors.Is(err, known) {
+			return common.NewMessage(known.Error())
+		}
+	}
+	return err
 }
 
 func writeTenantAdminError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, model.ErrTenantNotFound), errors.Is(err, model.ErrDomainNotFound),
 		errors.Is(err, model.ErrOwnerInvitationNotFound), errors.Is(err, model.ErrOwnerNotFound):
-		common.ApiErrorStatus(c, http.StatusNotFound, err)
+		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrPlatformTenantProtected):
-		common.ApiErrorStatus(c, http.StatusForbidden, err)
+		common.ApiErrorStatus(c, http.StatusForbidden, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantCodeExists), errors.Is(err, model.ErrTenantDomainDuplicate),
 		errors.Is(err, model.ErrTenantCodeImmutable), errors.Is(err, model.ErrTenantTypeImmutable),
 		errors.Is(err, model.ErrTenantStatusImmutable), errors.Is(err, model.ErrTenantNotDisabled),
@@ -34,7 +110,7 @@ func writeTenantAdminError(c *gin.Context, err error) {
 		errors.Is(err, model.ErrTenantHasUnsettledAccounting),
 		errors.Is(err, model.ErrTenantDomainInUse), errors.Is(err, model.ErrDomainVersionConflict),
 		errors.Is(err, model.ErrOwnerInvitationNotPending), errors.Is(err, model.ErrOwnerAlreadyAssigned):
-		common.ApiErrorStatus(c, http.StatusConflict, err)
+		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantCodeInvalid), errors.Is(err, model.ErrTenantTypeInvalid),
 		errors.Is(err, model.ErrTenantDomainInvalid), errors.Is(err, model.ErrDomainOwnershipMismatch),
 		errors.Is(err, model.ErrDomainPurposeInvalid), errors.Is(err, model.ErrDomainNotVerified),
@@ -47,9 +123,9 @@ func writeTenantAdminError(c *gin.Context, err error) {
 		errors.Is(err, model.ErrTenantSiteDomainRequired), errors.Is(err, model.ErrTenantOwnerRequired),
 		errors.Is(err, model.ErrTenantDefaultRuleRequired), errors.Is(err, model.ErrTenantAlreadyEnabled),
 		errors.Is(err, model.ErrOwnerInvitationExpired):
-		common.ApiErrorStatus(c, http.StatusBadRequest, err)
+		common.ApiErrorStatus(c, http.StatusBadRequest, tenantErrorMessage(err))
 	default:
-		common.ApiError(c, err)
+		common.ApiError(c, tenantErrorMessage(err))
 	}
 }
 
@@ -65,7 +141,7 @@ func ListTenants(c *gin.Context) {
 func CreateTenant(c *gin.Context) {
 	var input model.CreateTenantInput
 	if err := c.ShouldBindJSON(&input); err != nil {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid parameters"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid parameters"))
 		return
 	}
 	tenant, domains, err := model.CreateTenant(input)
@@ -105,7 +181,7 @@ func UpdateTenant(c *gin.Context) {
 	}
 	var input model.UpdateTenantInput
 	if err := c.ShouldBindJSON(&input); err != nil {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid parameters"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid parameters"))
 		return
 	}
 	tenant, err := model.UpdateTenant(id, input)
@@ -165,7 +241,7 @@ func BindTenantDomain(c *gin.Context) {
 		PublicOrigin string `json:"public_origin"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid parameters"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid parameters"))
 		return
 	}
 	domain, err := model.BindTenantDomain(id, strings.TrimSpace(req.Purpose), req.Host, req.PublicOrigin)
@@ -183,7 +259,7 @@ func BeginTenantDomainVerification(c *gin.Context) {
 	}
 	domainID, err := strconv.ParseInt(c.Param("domainId"), 10, 64)
 	if err != nil || domainID <= 0 {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid domain id"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid domain id"))
 		return
 	}
 	challenge, err := model.GenerateDomainVerificationChallenge(id, domainID)
@@ -201,14 +277,14 @@ func ConfirmTenantDomainVerification(c *gin.Context) {
 	}
 	domainID, err := strconv.ParseInt(c.Param("domainId"), 10, 64)
 	if err != nil || domainID <= 0 {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid domain id"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid domain id"))
 		return
 	}
 	var req struct {
 		Token string `json:"token"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid parameters"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid parameters"))
 		return
 	}
 	domain, err := model.ConfirmDomainVerification(id, domainID, req.Token)
@@ -228,7 +304,7 @@ func ReleaseTenantDomain(c *gin.Context) {
 		DomainID int64 `json:"domain_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.DomainID <= 0 {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid parameters"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid parameters"))
 		return
 	}
 	domain, err := model.ReleaseUnusedDomain(id, req.DomainID)
@@ -251,7 +327,7 @@ func TransferTenantDomain(c *gin.Context) {
 		VerificationRef string `json:"verification_ref"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.DomainID <= 0 || req.FromTenantID <= 0 {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid parameters"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid parameters"))
 		return
 	}
 	if err := model.TransferUsedDomain(id, req.FromTenantID, req.DomainID, c.GetInt("id"), req.Reason, req.VerificationRef); err != nil {
@@ -270,7 +346,7 @@ func CreateTenantOwnerInvitation(c *gin.Context) {
 		Email string `json:"email"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Email) == "" {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid parameters"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid parameters"))
 		return
 	}
 	result, err := model.CreateOwnerInvitation(id, req.Email, c.GetInt("id"))
@@ -314,7 +390,7 @@ func UpsertTenantDefaultSettlementRule(c *gin.Context) {
 	}
 	var input model.UpsertSettlementRuleInput
 	if err := c.ShouldBindJSON(&input); err != nil {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid parameters"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid parameters"))
 		return
 	}
 	rule, err := model.UpsertDefaultSettlementRule(id, input)
@@ -334,7 +410,7 @@ func AssignTenantOwner(c *gin.Context) {
 		UserID int `json:"user_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.UserID <= 0 {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid parameters"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid parameters"))
 		return
 	}
 	if err := model.AssignTenantOwner(id, req.UserID, c.GetInt("id")); err != nil {
@@ -351,7 +427,7 @@ func RemoveTenantOwner(c *gin.Context) {
 	}
 	userID, err := strconv.Atoi(c.Param("userId"))
 	if err != nil || userID <= 0 {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("invalid user id"))
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid user id"))
 		return
 	}
 	if err := model.RemoveTenantOwner(id, userID, c.GetInt("id")); err != nil {
