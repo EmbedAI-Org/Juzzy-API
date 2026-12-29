@@ -11,7 +11,6 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-
 	"github.com/glebarez/sqlite"
 	"gorm.io/driver/clickhouse"
 	"gorm.io/driver/mysql"
@@ -72,13 +71,13 @@ func CheckSetup() {
 	// directly so concurrent requests and other nodes never rely on this flag.
 	state, err := ReadSetupState()
 	if err != nil {
-		common.SysError(common.LogText("failed to check root activation state: %s", err.Error()))
+		common.SysError(common.LogText("failed to check setup state: %s", err.Error()))
 		constant.Setup = false
 		return
 	}
 	constant.Setup = state.Status
 	if !state.Status {
-		common.SysLog(common.LogText("system is waiting for secure root activation"))
+		common.SysLog(common.LogText("system is waiting for administrator setup at /setup"))
 	}
 }
 
@@ -181,20 +180,11 @@ func InitDB() (err error) {
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
 		if !common.IsMasterNode {
-			// Only the master node migrates. Every node validates its complete
-			// platform environment and the persisted pointers before serving.
-			site, api, _, err := loadPlatformEnvironment()
-			if err != nil {
-				return err
-			}
 			if err := EnsureLegacyAccessTokenRetireAt(common.GetTimestamp()); err != nil {
 				common.SysError(common.LogText("initialize legacy access token deadline: %s", err.Error()))
 			}
 			if _, err := loadPlatformTenant(); err != nil {
 				return err
-			}
-			if GetPlatformSiteOrigin() != site.PublicOrigin || GetPlatformAPIOrigin() != api.PublicOrigin {
-				return fmt.Errorf("node platform origins do not match the persisted site/API domains")
 			}
 			return nil
 		}
@@ -339,7 +329,6 @@ func migrateDB() error {
 		&TenantSettlementRule{},
 		&TenantSettlementBeneficiary{},
 		&TenantSettlementRuleItem{},
-		&RootBootstrapToken{},
 		&Token{},
 		&User{},
 		&UserSession{},

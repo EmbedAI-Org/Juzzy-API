@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -31,14 +30,7 @@ func TestMultiKeyEnableRestoresOnlyExhaustedChannels(t *testing.T) {
 	common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled = true, false, false
 	common.SQLitePath = filepath.Join(t.TempDir(), "channel.db")
 	t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
-	t.Setenv("PLATFORM_SITE_HOST", "site.test")
-	t.Setenv("PLATFORM_API_HOST", "api.test")
-	t.Setenv("PLATFORM_SITE_ORIGIN", "https://site.test")
-	t.Setenv("PLATFORM_API_ORIGIN", "https://api.test")
-	t.Setenv("ROOT_EMAIL", "root@test.invalid")
-	bootstrapFile := filepath.Join(t.TempDir(), "root-bootstrap-token")
-	require.NoError(t, os.WriteFile(bootstrapFile, []byte(strings.Repeat("01", 32)), 0o600))
-	t.Setenv("ROOT_BOOTSTRAP_TOKEN_FILE", bootstrapFile)
+
 	require.NoError(t, model.InitDB())
 	database := model.DB
 	sqlDB, err := database.DB()

@@ -7818,25 +7818,6 @@
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
     "Plugin routes": "Tuyến của plugin",
-    "{{on}} of {{total}} on": "Đã bật {{on}}/{{total}}",
-    "Activate the root administrator": "Kích hoạt quản trị viên root",
-    "Use the operator-provided token, choose a new password, and enroll an authenticator.": "Dùng mã do vận hành cung cấp, đặt mật khẩu mới và đăng ký trình xác thực.",
-    "Secure initial activation": "Kích hoạt ban đầu an toàn",
-    "No default password is available. Activation data is kept only in this page and is never added to the URL.": "Không có mật khẩu mặc định. Dữ liệu kích hoạt chỉ được giữ trong trang này và không bao giờ được thêm vào URL.",
-    "Paste the token exactly as received through the controlled operator channel. It expires shortly and can be claimed only once.": "Dán chính xác mã nhận qua kênh vận hành được kiểm soát. Mã sẽ sớm hết hạn và chỉ có thể sử dụng một lần.",
-    "One-time activation token": "Mã kích hoạt dùng một lần",
-    "Validating token…": "Đang xác minh mã…",
-    "Continue to credentials": "Tiếp tục thiết lập thông tin đăng nhập",
-    "New root password": "Mật khẩu root mới",
-    "Preparing authenticator…": "Đang chuẩn bị trình xác thực…",
-    "Set password and enroll authenticator": "Đặt mật khẩu và đăng ký trình xác thực",
-    "The account remains disabled until the authenticator code is verified. Save the backup codes before completing activation.": "Tài khoản vẫn bị vô hiệu hóa cho đến khi mã xác thực được xác minh. Hãy lưu mã dự phòng trước khi hoàn tất kích hoạt.",
-    "Resume authenticator setup": "Tiếp tục thiết lập trình xác thực",
-    "Root activation is invalid or expired.": "Kích hoạt root không hợp lệ hoặc đã hết hạn.",
-    "Failed to prepare root credentials": "Không thể chuẩn bị thông tin đăng nhập root",
-    "Root activation completed. Sign in with your new credentials.": "Kích hoạt root đã hoàn tất. Đăng nhập bằng thông tin đăng nhập mới.",
-    "Enter the one-time root activation token": "Nhập mã kích hoạt root dùng một lần",
-    "Root activation is only available on the platform site over HTTPS.": "Chỉ có thể kích hoạt root trên trang nền tảng qua HTTPS.",
-    "Legacy setup is disabled. Use the secure root activation flow.": "Trình cài đặt cũ đã bị vô hiệu hóa. Hãy dùng quy trình kích hoạt root an toàn."
+    "{{on}} of {{total}} on": "Đã bật {{on}}/{{total}}"
   }
 }

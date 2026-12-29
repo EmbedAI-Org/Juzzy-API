@@ -7818,25 +7818,6 @@
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
     "Plugin routes": "Routes du plugin",
-    "{{on}} of {{total}} on": "{{on}} sur {{total}} activées",
-    "Activate the root administrator": "Activer l’administrateur root",
-    "Use the operator-provided token, choose a new password, and enroll an authenticator.": "Utilisez le jeton fourni par l’opérateur, choisissez un nouveau mot de passe et enregistrez un authentificateur.",
-    "Secure initial activation": "Activation initiale sécurisée",
-    "No default password is available. Activation data is kept only in this page and is never added to the URL.": "Aucun mot de passe par défaut n’est disponible. Les données d’activation restent dans cette page et ne sont jamais ajoutées à l’URL.",
-    "Paste the token exactly as received through the controlled operator channel. It expires shortly and can be claimed only once.": "Collez exactement le jeton reçu via le canal opérateur contrôlé. Il expire rapidement et ne peut être utilisé qu’une seule fois.",
-    "One-time activation token": "Jeton d’activation à usage unique",
-    "Validating token…": "Validation du jeton…",
-    "Continue to credentials": "Continuer vers les identifiants",
-    "New root password": "Nouveau mot de passe root",
-    "Preparing authenticator…": "Préparation de l’authentificateur…",
-    "Set password and enroll authenticator": "Définir le mot de passe et enregistrer l’authentificateur",
-    "The account remains disabled until the authenticator code is verified. Save the backup codes before completing activation.": "Le compte reste désactivé jusqu’à la vérification du code. Enregistrez les codes de secours avant de terminer.",
-    "Resume authenticator setup": "Reprendre la configuration de l’authentificateur",
-    "Root activation is invalid or expired.": "L’activation root est invalide ou expirée.",
-    "Failed to prepare root credentials": "Échec de la préparation des identifiants root",
-    "Root activation completed. Sign in with your new credentials.": "Activation root terminée. Connectez-vous avec vos nouveaux identifiants.",
-    "Enter the one-time root activation token": "Saisissez le jeton d’activation root à usage unique",
-    "Root activation is only available on the platform site over HTTPS.": "L’activation root est disponible uniquement sur le site de la plateforme en HTTPS.",
-    "Legacy setup is disabled. Use the secure root activation flow.": "L’ancienne installation est désactivée. Utilisez le flux d’activation root sécurisé."
+    "{{on}} of {{total}} on": "{{on}} sur {{total}} activées"
   }
 }

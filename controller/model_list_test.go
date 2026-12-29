@@ -89,14 +89,6 @@ func initModelListColumnNames(t *testing.T) {
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	require.NoError(t, os.Setenv("SQL_DSN", "local"))
 	t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
-	t.Setenv("PLATFORM_SITE_HOST", "site.test")
-	t.Setenv("PLATFORM_API_HOST", "api.test")
-	t.Setenv("PLATFORM_SITE_ORIGIN", "https://site.test")
-	t.Setenv("PLATFORM_API_ORIGIN", "https://api.test")
-	t.Setenv("ROOT_EMAIL", "root@test.invalid")
-	bootstrapFile := t.TempDir() + "/root-bootstrap-token"
-	require.NoError(t, os.WriteFile(bootstrapFile, []byte(strings.Repeat("01", 32)), 0o600))
-	t.Setenv("ROOT_BOOTSTRAP_TOKEN_FILE", bootstrapFile)
 
 	require.NoError(t, model.InitDB())
 	if model.DB != nil {

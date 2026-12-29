@@ -2114,14 +2114,7 @@ func setupChannelRoutingTestDB(t *testing.T, dialect string) *gorm.DB {
 	common.RedisEnabled = false
 	t.Setenv("SQL_DSN", dsn)
 	t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
-	t.Setenv("PLATFORM_SITE_HOST", "site.test")
-	t.Setenv("PLATFORM_API_HOST", "api.test")
-	t.Setenv("PLATFORM_SITE_ORIGIN", "https://site.test")
-	t.Setenv("PLATFORM_API_ORIGIN", "https://api.test")
-	t.Setenv("ROOT_EMAIL", "root@test.invalid")
-	bootstrapFile := t.TempDir() + "/root-bootstrap-token"
-	require.NoError(t, os.WriteFile(bootstrapFile, []byte(strings.Repeat("01", 32)), 0o600))
-	t.Setenv("ROOT_BOOTSTRAP_TOKEN_FILE", bootstrapFile)
+
 	require.NoError(t, model.InitDB())
 	database := model.DB
 	// Every table belongs to this run, including when a developer points

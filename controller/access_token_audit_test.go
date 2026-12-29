@@ -13,9 +13,6 @@ import (
 	"testing"
 	"time"
 
-	sqlmysql "github.com/go-sql-driver/mysql"
-	"gorm.io/driver/clickhouse"
-
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
@@ -24,8 +21,10 @@ import (
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	sqlmysql "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/clickhouse"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -1040,14 +1039,7 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 		common.RedisEnabled = previousRedis
 	})
 	t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
-	t.Setenv("PLATFORM_SITE_HOST", "site.test")
-	t.Setenv("PLATFORM_API_HOST", "api.test")
-	t.Setenv("PLATFORM_SITE_ORIGIN", "https://site.test")
-	t.Setenv("PLATFORM_API_ORIGIN", "https://api.test")
-	t.Setenv("ROOT_EMAIL", "root@test.invalid")
-	bootstrapFile := t.TempDir() + "/root-bootstrap-token"
-	require.NoError(t, os.WriteFile(bootstrapFile, []byte(strings.Repeat("01", 32)), 0o600))
-	t.Setenv("ROOT_BOOTSTRAP_TOKEN_FILE", bootstrapFile)
+
 	cases := []struct {
 		name, env string
 		typ       common.DatabaseType

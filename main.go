@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"os/signal"
 	"strconv"
@@ -34,12 +35,9 @@ import (
 	"github.com/QuantumNous/new-api/service/authz"
 	_ "github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
-
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
-
-	_ "net/http/pprof"
 )
 
 //go:embed web/dist
@@ -80,15 +78,6 @@ func main() {
 			common.FatalLog(common.LogText("failed to close database: %s", err.Error()))
 		}
 	}()
-
-	if len(os.Args) > 1 && os.Args[1] == "root-bootstrap-reissue" {
-		if err := model.ReissueRootBootstrapFromFile(); err != nil {
-			common.FatalLog(common.LogText("failed to reissue root bootstrap token: %s", err.Error()))
-			return
-		}
-		common.SysLog(common.LogText("unactivated root bootstrap token reissued; previous token and sessions are revoked"))
-		return
-	}
 
 	if common.RedisEnabled {
 		// for compatibility with old versions

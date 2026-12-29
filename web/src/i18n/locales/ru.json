@@ -7818,25 +7818,6 @@
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
     "Plugin routes": "Маршруты плагина",
-    "{{on}} of {{total}} on": "Включено {{on}} из {{total}}",
-    "Activate the root administrator": "Активировать администратора root",
-    "Use the operator-provided token, choose a new password, and enroll an authenticator.": "Используйте токен оператора, задайте новый пароль и зарегистрируйте аутентификатор.",
-    "Secure initial activation": "Безопасная начальная активация",
-    "No default password is available. Activation data is kept only in this page and is never added to the URL.": "Пароля по умолчанию нет. Данные активации хранятся только на этой странице и никогда не добавляются в URL.",
-    "Paste the token exactly as received through the controlled operator channel. It expires shortly and can be claimed only once.": "Вставьте токен, полученный через контролируемый канал оператора. Он быстро истекает и может быть использован только один раз.",
-    "One-time activation token": "Одноразовый токен активации",
-    "Validating token…": "Проверка токена…",
-    "Continue to credentials": "Перейти к учётным данным",
-    "New root password": "Новый пароль root",
-    "Preparing authenticator…": "Подготовка аутентификатора…",
-    "Set password and enroll authenticator": "Задать пароль и зарегистрировать аутентификатор",
-    "The account remains disabled until the authenticator code is verified. Save the backup codes before completing activation.": "Учётная запись остаётся отключённой до проверки кода. Сохраните резервные коды перед завершением активации.",
-    "Resume authenticator setup": "Продолжить настройку аутентификатора",
-    "Root activation is invalid or expired.": "Активация root недействительна или истекла.",
-    "Failed to prepare root credentials": "Не удалось подготовить учётные данные root",
-    "Root activation completed. Sign in with your new credentials.": "Активация root завершена. Войдите с новыми учётными данными.",
-    "Enter the one-time root activation token": "Введите одноразовый токен активации root",
-    "Root activation is only available on the platform site over HTTPS.": "Активация root доступна только на сайте платформы по HTTPS.",
-    "Legacy setup is disabled. Use the secure root activation flow.": "Старый мастер установки отключён. Используйте безопасный процесс активации root."
+    "{{on}} of {{total}} on": "Включено {{on}} из {{total}}"
   }
 }

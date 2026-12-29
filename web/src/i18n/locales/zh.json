@@ -7818,25 +7818,6 @@
     "Zhipu V4": "智谱 V4",
     "Zoom": "缩放",
     "Plugin routes": "插件路由",
-    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}",
-    "Activate the root administrator": "激活 Root 管理员",
-    "Use the operator-provided token, choose a new password, and enroll an authenticator.": "使用运维人员提供的令牌，设置新密码并绑定身份验证器。",
-    "Secure initial activation": "安全初始激活",
-    "No default password is available. Activation data is kept only in this page and is never added to the URL.": "没有默认密码。激活数据仅保留在当前页面中，绝不会加入 URL。",
-    "Paste the token exactly as received through the controlled operator channel. It expires shortly and can be claimed only once.": "请准确粘贴通过受控运维渠道获取的令牌。令牌很快过期，且只能领取一次。",
-    "One-time activation token": "一次性激活令牌",
-    "Validating token…": "正在验证令牌…",
-    "Continue to credentials": "继续设置凭据",
-    "New root password": "新的 Root 密码",
-    "Preparing authenticator…": "正在准备身份验证器…",
-    "Set password and enroll authenticator": "设置密码并绑定身份验证器",
-    "The account remains disabled until the authenticator code is verified. Save the backup codes before completing activation.": "在验证码验证通过前，账号会保持停用。完成激活前请保存备用码。",
-    "Resume authenticator setup": "继续身份验证器设置",
-    "Root activation is invalid or expired.": "Root 激活无效或已过期。",
-    "Failed to prepare root credentials": "准备 Root 凭据失败",
-    "Root activation completed. Sign in with your new credentials.": "Root 激活完成。请使用新凭据登录。",
-    "Enter the one-time root activation token": "请输入一次性 Root 激活令牌",
-    "Root activation is only available on the platform site over HTTPS.": "仅允许在平台站点的 HTTPS 页面上激活 Root。",
-    "Legacy setup is disabled. Use the secure root activation flow.": "旧安装流程已停用，请使用安全的 Root 激活流程。"
+    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}"
   }
 }

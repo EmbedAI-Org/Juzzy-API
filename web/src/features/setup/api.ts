@@ -37,59 +37,6 @@ export async function submitSetup(
   return res.data
 }
 
-export interface RootBootstrapClaimData {
-  csrf_token: string
-  expires_at: number
-}
-
-export interface RootBootstrapEnrollmentData {
-  flow_token: string
-  secret: string
-  qr_code_data: string
-  backup_codes: string[]
-  expires_at: number
-}
-
-interface RootBootstrapResponse<T> {
-  success: boolean
-  message: string
-  data: T
-}
-
-export async function claimRootBootstrap(token: string) {
-  const response = await api.post<RootBootstrapResponse<RootBootstrapClaimData>>(
-    '/api/setup/root/claim',
-    { token }
-  )
-  return response.data
-}
-
-export async function enrollRootBootstrap(csrfToken: string, password: string) {
-  const response = await api.post<
-    RootBootstrapResponse<RootBootstrapEnrollmentData>
-  >('/api/setup/root/enroll', {
-    csrf_token: csrfToken,
-    password,
-  })
-  return response.data
-}
-
-export async function activateRootBootstrap(
-  csrfToken: string,
-  flowToken: string,
-  code: string
-) {
-  const response = await api.post<RootBootstrapResponse<null>>(
-    '/api/setup/root/activate',
-    {
-      csrf_token: csrfToken,
-      flow_token: flowToken,
-      code,
-    }
-  )
-  return response.data
-}
-
 export function buildSetupPayload(
   values: SetupFormValues,
   rootInitialized: boolean

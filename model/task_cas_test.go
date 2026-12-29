@@ -52,7 +52,6 @@ func TestMain(m *testing.M) {
 		&TenantSettlementRule{},
 		&TenantSettlementBeneficiary{},
 		&TenantSettlementRuleItem{},
-		&RootBootstrapToken{},
 		&User{},
 		&UserSession{},
 		&AuthFlow{},

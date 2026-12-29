@@ -24,14 +24,7 @@ func SetApiRouter(router *gin.Engine) {
 	anonymousRequestBodyLimit := middleware.AnonymousRequestBodyLimit()
 	{
 		apiRouter.GET("/setup", controller.GetSetup)
-		apiRouter.POST("/setup", anonymousRequestBodyLimit, controller.PostSetup)
-		rootBootstrapRoute := apiRouter.Group("/setup/root")
-		rootBootstrapRoute.Use(controller.RootBootstrapSiteGuard(), middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit)
-		{
-			rootBootstrapRoute.POST("/claim", controller.ClaimRootBootstrap)
-			rootBootstrapRoute.POST("/enroll", controller.EnrollRootBootstrap)
-			rootBootstrapRoute.POST("/activate", controller.ActivateRootBootstrap)
-		}
+		apiRouter.POST("/setup", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.PostSetup)
 		apiRouter.GET("/status", controller.GetStatus)
 		apiRouter.GET("/uptime/status", controller.GetUptimeKumaStatus)
 		apiRouter.GET("/models", middleware.UserAuth(), controller.DashboardListModels)

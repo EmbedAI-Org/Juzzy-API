@@ -1,12 +1,5 @@
-# New-API Docker Compose Configuration
-# 
-# Quick Start:
-#   1. Generate a 32-byte token in a 0600 file named root-bootstrap-token (for example: openssl rand -hex 32).
-#   2. Set PLATFORM_SITE_HOST/PLATFORM_API_HOST, their HTTPS origins, ROOT_EMAIL,
-#      and ROOT_BOOTSTRAP_TOKEN_DIR (the host directory containing root-bootstrap-token).
-#   3. docker-compose up -d
-#   4. Open the platform HTTPS activation page and complete Root password + TOTP enrollment.
-#
+# Quick start: docker compose up -d --build, then open /setup before allowing public access.
+
 # Using MySQL instead of PostgreSQL:
 #   1. Comment out the postgres service and SQL_DSN line 15
 #   2. Uncomment the mysql service and SQL_DSN line 16
@@ -29,16 +22,10 @@ services:
     volumes:
       - ./data:/data
       - ./logs:/app/logs
-      - ${ROOT_BOOTSTRAP_TOKEN_DIR:?set ROOT_BOOTSTRAP_TOKEN_DIR to the token parent directory}:/run/secrets:ro
     environment:
       - SQL_DSN=postgresql://root:123456@postgres:5432/new-api # ⚠️ IMPORTANT: Change the password in production!
-      - PLATFORM_SITE_HOST=${PLATFORM_SITE_HOST:?set PLATFORM_SITE_HOST}
-      - PLATFORM_API_HOST=${PLATFORM_API_HOST:?set PLATFORM_API_HOST}
-      - PLATFORM_SITE_ORIGIN=${PLATFORM_SITE_ORIGIN:?set PLATFORM_SITE_ORIGIN}
-      - PLATFORM_API_ORIGIN=${PLATFORM_API_ORIGIN:?set PLATFORM_API_ORIGIN}
-      - ROOT_EMAIL=${ROOT_EMAIL:?set ROOT_EMAIL}
-      - ROOT_BOOTSTRAP_TOKEN_FILE=/run/secrets/root-bootstrap-token
-      - SESSION_COOKIE_SECURE=true
+      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-false}
+      - SESSION_COOKIE_TRUSTED_URL=${SESSION_COOKIE_TRUSTED_URL:-}
 #      - SQL_DSN=root:123456@tcp(mysql:3306)/new-api  # Point to the mysql service, uncomment if using MySQL
 #      - LOG_SQL_DSN=postgresql://root:123456@postgres:5432/new-api-log # OPTIONAL: If you want a separate database for logging, uncomment and set this
 #      - LOG_SQL_DSN=clickhouse://default:123456@clickhouse:9000/new_api_logs # OPTIONAL: Use ClickHouse for logs only; also uncomment clickhouse in depends_on and the clickhouse service below
@@ -52,7 +39,6 @@ services:
 #      - STREAMING_TIMEOUT=300  # 流模式无响应超时时间，单位秒，默认120秒，如果出现空补全可以尝试改为更大值 （Streaming timeout in seconds, default is 120s. Increase if experiencing empty completions）
 #      - RELAY_IDLE_CONN_TIMEOUT=90  # Relay HTTP 客户端空闲连接超时时间，单位秒，默认跟随 Go 标准库，设置为0表示不限制 (Relay HTTP client idle keep-alive timeout in seconds, defaults to Go standard library; set 0 to disable)
 #      - SESSION_SECRET=random_string  # 多机部署时设置，必须修改这个随机字符串！！ （multi-node deployment, set this to a random string!!!!!!!）
-#      - SESSION_COOKIE_SECURE=true  # true：启用 Secure Refresh Cookie 和严格 refresh/logout OriginGuard；false/未配置：关闭 OriginGuard，仅用于本地 HTTP (true: Secure cookie + strict refresh/logout OriginGuard; false/unset: guard disabled for local HTTP only)
 #      - SESSION_COOKIE_TRUSTED_URL=https://example.com,https://admin.example.com  # Secure=true 时必填的精确 HTTPS Origin；不是 relay CORS 白名单，不支持通配符/路径 (Required exact HTTPS origins when Secure=true; not a relay CORS allowlist, no wildcard/path)
 #      - TRUSTED_PROXIES=172.20.0.0/16  # 未配置时信任回环/RFC1918/fc00::/7 并告警，none 为严格模式，显式列表替代默认值 (Unset trusts loopback/RFC 1918/fc00::/7 with a warning; none trusts no proxies; an explicit list replaces defaults)
 #      - USER_SESSION_ACTIVE_LIMIT=50

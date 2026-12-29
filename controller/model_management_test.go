@@ -63,14 +63,7 @@ func modelManagementDB(t *testing.T, kind, dsn string) *gorm.DB {
 	t.Setenv("LOG_SQL_DSN", "")
 	t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
 	t.Setenv("ALLOW_INSECURE_HTTP", "true")
-	t.Setenv("PLATFORM_SITE_HOST", "site.test")
-	t.Setenv("PLATFORM_API_HOST", "api.test")
-	t.Setenv("PLATFORM_SITE_ORIGIN", "http://site.test")
-	t.Setenv("PLATFORM_API_ORIGIN", "http://api.test")
-	t.Setenv("ROOT_EMAIL", "root@test.invalid")
-	bootstrapFile := t.TempDir() + "/root-bootstrap-token"
-	require.NoError(t, os.WriteFile(bootstrapFile, []byte(strings.Repeat("01", 32)), 0o600))
-	t.Setenv("ROOT_BOOTSTRAP_TOKEN_FILE", bootstrapFile)
+
 	require.NoError(t, model.InitDB())
 	database = model.DB
 	model.LOG_DB = database
