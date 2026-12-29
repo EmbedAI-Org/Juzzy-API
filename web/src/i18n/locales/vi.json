@@ -8027,6 +8027,16 @@
     "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.": "Bật yêu cầu ít nhất một chủ sở hữu đang hoạt động và quy tắc phân bổ mặc định hợp lệ tổng 10000 bps.",
     "Code (identifier)": "Mã định danh",
     "tenant code is reserved": "Mã tenant đã được hệ thống giữ chỗ",
-    "tenant content must be filtered Markdown without raw HTML or embedded pages": "Nội dung tenant chỉ hỗ trợ Markdown đã lọc, không cho phép HTML thô hoặc trang nhúng"
+    "tenant content must be filtered Markdown without raw HTML or embedded pages": "Nội dung tenant chỉ hỗ trợ Markdown đã lọc, không cho phép HTML thô hoặc trang nhúng",
+    "Platform Brand": "Thương hiệu nền tảng",
+    "Configure the platform name, logo, footer, about page, home page, docs link, user agreement, and privacy policy. Platform content supports HTML, iframe pages, and external URLs; other tenants are limited to filtered Markdown.": "Cấu hình tên nền tảng, logo, chân trang, trang giới thiệu, trang chủ, liên kết tài liệu, thỏa thuận người dùng và chính sách riêng tư. Nội dung nền tảng hỗ trợ HTML, trang iframe và URL bên ngoài; các tenant khác chỉ hỗ trợ Markdown đã lọc.",
+    "Leave fields empty to hide or disable that item. Saving an empty value does not restore the previous global setting.": "Để trống trường để ẩn hoặc tắt mục đó. Lưu giá trị trống sẽ không khôi phục cấu hình toàn cục cũ.",
+    "Platform name is required": "Tên nền tảng là bắt buộc",
+    "Platform is served at the root address.": "Nền tảng được phục vụ tại địa chỉ gốc.",
+    "Brand settings are configured in Tenant Management under the platform tenant.": "Cấu hình thương hiệu được đặt trong Quản lý tenant, tại tenant nền tảng.",
+    "Go to Tenant Management": "Đi đến Quản lý tenant",
+    "platform name is required": "tên nền tảng là bắt buộc",
+    "platform brand settings are only available for the platform tenant": "cấu hình thương hiệu nền tảng chỉ khả dụng cho tenant nền tảng",
+    "only root can modify the platform brand": "chỉ Root mới có thể sửa thương hiệu nền tảng"
   }
 }

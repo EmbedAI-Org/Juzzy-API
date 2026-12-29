@@ -12,10 +12,8 @@ import (
 // deployment-wide name only when no tenant brand is configured.
 func TenantBrandName(tenantID int64) string {
 	if tenantID > 0 && model.DB != nil {
-		if tenant, err := model.GetTenantById(tenantID); err == nil {
-			if name := strings.TrimSpace(tenant.PlatformName); name != "" {
-				return name
-			}
+		if name := strings.TrimSpace(model.TenantBrandValue(tenantID, "brand.platform_name", "")); name != "" {
+			return name
 		}
 	}
 	return common.SystemName

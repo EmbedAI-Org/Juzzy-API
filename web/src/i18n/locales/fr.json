@@ -8027,6 +8027,16 @@
     "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.": "L'activation nécessite au moins un propriétaire actif et une règle de répartition par défaut valide totalisant 10000 points de base.",
     "Code (identifier)": "Identifiant",
     "tenant code is reserved": "Le code du locataire est réservé",
-    "tenant content must be filtered Markdown without raw HTML or embedded pages": "Le contenu locataire ne prend en charge que le Markdown filtré, sans HTML brut ni pages intégrées"
+    "tenant content must be filtered Markdown without raw HTML or embedded pages": "Le contenu locataire ne prend en charge que le Markdown filtré, sans HTML brut ni pages intégrées",
+    "Platform Brand": "Marque de la plateforme",
+    "Configure the platform name, logo, footer, about page, home page, docs link, user agreement, and privacy policy. Platform content supports HTML, iframe pages, and external URLs; other tenants are limited to filtered Markdown.": "Configurez le nom de la plateforme, le logo, le pied de page, la page À propos, la page d'accueil, le lien de documentation, le contrat utilisateur et la politique de confidentialité. Le contenu de la plateforme accepte le HTML, les pages iframe et les URL externes ; les autres locataires sont limités au Markdown filtré.",
+    "Leave fields empty to hide or disable that item. Saving an empty value does not restore the previous global setting.": "Laissez un champ vide pour masquer ou désactiver cet élément. Enregistrer une valeur vide ne restaure pas l'ancien paramètre global.",
+    "Platform name is required": "Le nom de la plateforme est obligatoire",
+    "Platform is served at the root address.": "La plateforme est servie à l'adresse racine.",
+    "Brand settings are configured in Tenant Management under the platform tenant.": "Les paramètres de marque sont configurés dans Gestion des locataires, sous le locataire de la plateforme.",
+    "Go to Tenant Management": "Aller à Gestion des locataires",
+    "platform name is required": "le nom de la plateforme est obligatoire",
+    "platform brand settings are only available for the platform tenant": "les paramètres de marque de la plateforme ne sont disponibles que pour le locataire de la plateforme",
+    "only root can modify the platform brand": "seul Root peut modifier la marque de la plateforme"
   }
 }

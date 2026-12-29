@@ -8027,6 +8027,16 @@
     "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.": "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.",
     "Code (identifier)": "Code (identifier)",
     "tenant code is reserved": "tenant code is reserved",
-    "tenant content must be filtered Markdown without raw HTML or embedded pages": "tenant content must be filtered Markdown without raw HTML or embedded pages"
+    "tenant content must be filtered Markdown without raw HTML or embedded pages": "tenant content must be filtered Markdown without raw HTML or embedded pages",
+    "Platform Brand": "Platform Brand",
+    "Configure the platform name, logo, footer, about page, home page, docs link, user agreement, and privacy policy. Platform content supports HTML, iframe pages, and external URLs; other tenants are limited to filtered Markdown.": "Configure the platform name, logo, footer, about page, home page, docs link, user agreement, and privacy policy. Platform content supports HTML, iframe pages, and external URLs; other tenants are limited to filtered Markdown.",
+    "Leave fields empty to hide or disable that item. Saving an empty value does not restore the previous global setting.": "Leave fields empty to hide or disable that item. Saving an empty value does not restore the previous global setting.",
+    "Platform name is required": "Platform name is required",
+    "Platform is served at the root address.": "Platform is served at the root address.",
+    "Brand settings are configured in Tenant Management under the platform tenant.": "Brand settings are configured in Tenant Management under the platform tenant.",
+    "Go to Tenant Management": "Go to Tenant Management",
+    "platform name is required": "platform name is required",
+    "platform brand settings are only available for the platform tenant": "platform brand settings are only available for the platform tenant",
+    "only root can modify the platform brand": "only root can modify the platform brand"
   }
 }

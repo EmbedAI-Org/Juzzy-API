@@ -28,6 +28,7 @@ import { initializeFrontendCache } from '@/lib/frontend-cache'
 import { createAppQueryClient } from '@/lib/query-client'
 import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
 import { tenantBasePath } from '@/lib/tenant-path'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { DirectionProvider } from './context/direction-provider'
 import { FontProvider } from './context/font-provider'
@@ -84,6 +85,19 @@ if (!rootElement) {
     const cached = readCachedStatus()
     if (cached?.system_name) apply(cached.system_name as string)
     if (cached?.logo) applyFaviconToDom(cached.logo as string)
+
+    // Keep the browser title and favicon in sync when status is refreshed
+    // after an admin saves branding, without requiring a hard reload.
+    useSystemConfigStore.subscribe((state, previousState) => {
+      const name = state.config.systemName
+      if (name && name !== previousState.config.systemName) {
+        apply(name)
+      }
+      const logo = state.config.logo
+      if (logo && logo !== previousState.config.logo) {
+        applyFaviconToDom(logo)
+      }
+    })
 
     // Background refresh through the shared cache. This primes ['status']
     // before React mounts, so the root guard and every status consumer reuse

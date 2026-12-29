@@ -1,7 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { api } from '@/lib/api'
+import { STATUS_QUERY_KEY } from '@/lib/status-query'
 
 import { Tenants } from '../index'
 
@@ -10,6 +19,8 @@ const getTenantDetail = vi.fn()
 const createTenantOwner = vi.fn()
 const upsertSettlementRule = vi.fn()
 const bindTenantDomain = vi.fn()
+const getPlatformTenantBrand = vi.fn()
+const updatePlatformTenantBrand = vi.fn()
 
 vi.mock('../api', () => ({
   listTenants: (...args: unknown[]) => listTenants(...args),
@@ -31,6 +42,10 @@ vi.mock('../api', () => ({
   createTenantOwner: (...args: unknown[]) => createTenantOwner(...args),
   assignTenantOwner: vi.fn(),
   removeTenantOwner: vi.fn(),
+  getPlatformTenantBrand: (...args: unknown[]) =>
+    getPlatformTenantBrand(...args),
+  updatePlatformTenantBrand: (...args: unknown[]) =>
+    updatePlatformTenantBrand(...args),
 }))
 
 let client: QueryClient
@@ -72,6 +87,14 @@ beforeEach(() => {
     },
     domains: [],
     members: [],
+  })
+  getPlatformTenantBrand.mockResolvedValue({
+    values: {},
+    overrides: {},
+  })
+  updatePlatformTenantBrand.mockResolvedValue({
+    values: {},
+    overrides: {},
   })
 })
 
@@ -184,5 +207,137 @@ describe('Tenants admin page', () => {
     await user.click(screen.getByRole('button', { name: 'Create owner' }))
     expect(await screen.findByText('Username must not contain @')).toBeVisible()
     expect(createTenantOwner).not.toHaveBeenCalled()
+  })
+
+  it('edits and saves every platform brand field and refreshes status', async () => {
+    const user = userEvent.setup()
+    const platformTenant = {
+      id: 1,
+      code: 'platform',
+      type: 'platform',
+      name: 'Platform HQ',
+      platform_name: 'Old Platform',
+      logo_url: 'https://old.example/logo.png',
+      status: 1,
+      active_domain_id: null,
+      active_api_domain_id: null,
+      brand_config: '',
+      created_at: 0,
+      updated_at: 0,
+    }
+    listTenants.mockResolvedValue([platformTenant])
+    getTenantDetail.mockResolvedValue({
+      tenant: platformTenant,
+      domains: [],
+      members: [],
+    })
+    getPlatformTenantBrand.mockResolvedValue({
+      values: {
+        'brand.platform_name': 'Old Platform',
+        'brand.logo_url': 'https://old.example/logo.png',
+        'brand.docs_link': 'https://old.example/docs',
+        'brand.footer_html': '<p>Old footer</p>',
+        'brand.about': '<p>Old about</p>',
+        'brand.home_page_content': '<p>Old home</p>',
+        'brand.user_agreement': '<p>Old terms</p>',
+        'brand.privacy_policy': '<p>Old privacy</p>',
+      },
+      overrides: {},
+    })
+    updatePlatformTenantBrand.mockResolvedValue({
+      values: {
+        'brand.platform_name': 'New Platform',
+        'brand.logo_url': '',
+        'brand.docs_link': '',
+        'brand.footer_html': '',
+        'brand.about': '',
+        'brand.home_page_content': '',
+        'brand.user_agreement': '',
+        'brand.privacy_policy': '',
+      },
+      overrides: {},
+    })
+    client.setQueryData(STATUS_QUERY_KEY, {
+      system_name: 'Old Platform',
+      logo: 'https://old.example/logo.png',
+    })
+    const statusGet = vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: { system_name: 'New Platform', logo: '' },
+      },
+    } as never)
+
+    renderTenants()
+    await user.click(await screen.findByText('Platform HQ'))
+    const nameInput = await screen.findByLabelText('Platform Name')
+    expect(getPlatformTenantBrand).toHaveBeenCalledWith(1)
+    expect(nameInput).toHaveValue('Old Platform')
+    expect(screen.getByLabelText('Logo URL')).toHaveValue(
+      'https://old.example/logo.png'
+    )
+    expect(screen.getByLabelText('Docs Link')).toHaveValue(
+      'https://old.example/docs'
+    )
+    expect(screen.getByLabelText('Footer HTML')).toHaveValue(
+      '<p>Old footer</p>'
+    )
+    expect(screen.getByLabelText('About')).toHaveValue('<p>Old about</p>')
+    expect(screen.getByLabelText('Home Page Content')).toHaveValue(
+      '<p>Old home</p>'
+    )
+    expect(screen.getByLabelText('User Agreement')).toHaveValue(
+      '<p>Old terms</p>'
+    )
+    expect(screen.getByLabelText('Privacy Policy')).toHaveValue(
+      '<p>Old privacy</p>'
+    )
+
+    const card = screen
+      .getByText('Platform Brand')
+      .closest('[data-slot="card"]') as HTMLElement
+    const brand = within(card)
+    const saveButton = brand.getByRole('button', { name: 'Save' })
+
+    await user.clear(nameInput)
+    await user.click(saveButton)
+    expect(
+      await screen.findByText('Platform name is required')
+    ).toBeVisible()
+    expect(updatePlatformTenantBrand).not.toHaveBeenCalled()
+
+    await user.type(nameInput, 'New Platform')
+    for (const label of [
+      'Logo URL',
+      'Docs Link',
+      'Footer HTML',
+      'About',
+      'Home Page Content',
+      'User Agreement',
+      'Privacy Policy',
+    ]) {
+      await user.clear(screen.getByLabelText(label))
+    }
+    await user.click(saveButton)
+
+    await waitFor(() =>
+      expect(updatePlatformTenantBrand).toHaveBeenCalledWith(1, {
+        'brand.platform_name': 'New Platform',
+        'brand.logo_url': '',
+        'brand.docs_link': '',
+        'brand.footer_html': '',
+        'brand.about': '',
+        'brand.home_page_content': '',
+        'brand.user_agreement': '',
+        'brand.privacy_policy': '',
+      })
+    )
+    await waitFor(() => expect(statusGet).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(
+        (client.getQueryData(STATUS_QUERY_KEY) as Record<string, unknown>)
+          ?.system_name
+      ).toBe('New Platform')
+    )
   })
 })

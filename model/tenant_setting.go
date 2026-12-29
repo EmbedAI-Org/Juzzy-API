@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -13,12 +14,13 @@ import (
 )
 
 var (
-	ErrTenantSettingUnknown       = errors.New("tenant setting key is not in the whitelist")
-	ErrTenantSettingReadOnly      = errors.New("tenant setting is root-managed and cannot be changed by a tenant")
-	ErrTenantSettingGlobalOnly    = errors.New("tenant setting is global-only and cannot be stored per tenant")
-	ErrTenantSettingInvalidValue  = errors.New("tenant setting value does not match its declared type")
-	ErrTenantSettingInvalid       = errors.New("tenant setting request is invalid")
-	ErrTenantSettingUnsafeContent = errors.New("tenant content must be filtered Markdown without raw HTML or embedded pages")
+	ErrTenantSettingUnknown              = errors.New("tenant setting key is not in the whitelist")
+	ErrTenantSettingReadOnly             = errors.New("tenant setting is root-managed and cannot be changed by a tenant")
+	ErrTenantSettingGlobalOnly           = errors.New("tenant setting is global-only and cannot be stored per tenant")
+	ErrTenantSettingInvalidValue         = errors.New("tenant setting value does not match its declared type")
+	ErrTenantSettingInvalid              = errors.New("tenant setting request is invalid")
+	ErrTenantSettingUnsafeContent        = errors.New("tenant content must be filtered Markdown without raw HTML or embedded pages")
+	ErrTenantSettingPlatformNameRequired = errors.New("platform name is required")
 )
 
 var (
@@ -156,47 +158,122 @@ func ListTenantSettings(tenantID int64) ([]TenantSetting, error) {
 	return rows, nil
 }
 
+func tenantTypeForSetting(tenantID int64) (string, error) {
+	if DB == nil {
+		return "", ErrTenantSettingInvalid
+	}
+	var tenant Tenant
+	if err := DB.Select("id", "type").First(&tenant, tenantID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", ErrTenantNotFound
+		}
+		return "", err
+	}
+	return tenant.Type, nil
+}
+
 // SetTenantSetting stores a validated tenant-overridable value. Global-only and
 // root-managed keys are rejected so their values never leak into tenant rows.
 func SetTenantSetting(tenantID int64, key, valueJSON string) error {
-	if tenantID <= 0 {
+	return SetTenantSettings(tenantID, map[string]string{key: valueJSON})
+}
+
+// SetTenantSettings validates every value before writing them in one
+// transaction. Platform tenants keep the original HTML/iframe/URL capabilities,
+// while other tenants still store only filtered Markdown.
+func SetTenantSettings(tenantID int64, values map[string]string) error {
+	if tenantID <= 0 || len(values) == 0 {
 		return ErrTenantSettingInvalid
 	}
-	definition, known := setting.LookupTenantSetting(key)
-	if !known {
-		return ErrTenantSettingUnknown
-	}
-	switch definition.Scope {
-	case setting.TenantSettingGlobalUnique:
-		return ErrTenantSettingGlobalOnly
-	case setting.TenantSettingRootManaged:
-		return ErrTenantSettingReadOnly
-	case setting.TenantSettingTenantOverride:
-	default:
-		return ErrTenantSettingUnknown
-	}
-	valueJSON = strings.TrimSpace(valueJSON)
-	if err := validateTenantSettingValue(definition, valueJSON); err != nil {
+	tenantType, err := tenantTypeForSetting(tenantID)
+	if err != nil {
 		return err
 	}
-	if err := validateTenantSettingContent(key, valueJSON); err != nil {
-		return err
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
 	}
-	valueJSON = canonicalTenantSettingJSON(definition, valueJSON)
-	row := TenantSetting{
-		TenantId:  tenantID,
-		Key:       key,
-		ValueJson: valueJSON,
-		Version:   1,
+	sort.Strings(keys)
+
+	type pendingSetting struct {
+		key       string
+		valueJSON string
 	}
-	return DB.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "tenant_id"}, {Name: "key"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			"value_json": valueJSON,
-			"version":    gorm.Expr("tenant_settings.version + 1"),
-			"updated_at": common.GetTimestamp(),
-		}),
-	}).Create(&row).Error
+	pending := make([]pendingSetting, 0, len(keys))
+	for _, key := range keys {
+		definition, known := setting.LookupTenantSetting(key)
+		if !known {
+			return ErrTenantSettingUnknown
+		}
+		switch definition.Scope {
+		case setting.TenantSettingGlobalUnique:
+			return ErrTenantSettingGlobalOnly
+		case setting.TenantSettingRootManaged:
+			return ErrTenantSettingReadOnly
+		case setting.TenantSettingTenantOverride:
+		default:
+			return ErrTenantSettingUnknown
+		}
+		valueJSON := strings.TrimSpace(values[key])
+		if err := validateTenantSettingValue(definition, valueJSON); err != nil {
+			return err
+		}
+		switch key {
+		case "brand.platform_name":
+			var value string
+			if err := json.Unmarshal([]byte(valueJSON), &value); err != nil {
+				return ErrTenantSettingInvalidValue
+			}
+			value = strings.TrimSpace(value)
+			if value == "" {
+				return ErrTenantSettingPlatformNameRequired
+			}
+			encoded, err := json.Marshal(value)
+			if err != nil {
+				return ErrTenantSettingInvalidValue
+			}
+			valueJSON = string(encoded)
+		case "brand.logo_url", "brand.docs_link":
+			var value string
+			if err := json.Unmarshal([]byte(valueJSON), &value); err == nil {
+				encoded, err := json.Marshal(strings.TrimSpace(value))
+				if err != nil {
+					return ErrTenantSettingInvalidValue
+				}
+				valueJSON = string(encoded)
+			}
+		}
+		if tenantType != TenantTypePlatform {
+			if err := validateTenantSettingContent(key, valueJSON); err != nil {
+				return err
+			}
+		}
+		pending = append(pending, pendingSetting{
+			key:       key,
+			valueJSON: canonicalTenantSettingJSON(definition, valueJSON),
+		})
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		for _, item := range pending {
+			row := TenantSetting{
+				TenantId:  tenantID,
+				Key:       item.key,
+				ValueJson: item.valueJSON,
+				Version:   1,
+			}
+			if err := tx.Clauses(clause.OnConflict{
+				Columns: []clause.Column{{Name: "tenant_id"}, {Name: "key"}},
+				DoUpdates: clause.Assignments(map[string]any{
+					"value_json": item.valueJSON,
+					"version":    gorm.Expr("tenant_settings.version + 1"),
+					"updated_at": common.GetTimestamp(),
+				}),
+			}).Create(&row).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // canonicalTenantSettingJSON stores json-typed overrides as their underlying

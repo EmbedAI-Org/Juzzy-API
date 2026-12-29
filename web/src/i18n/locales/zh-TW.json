@@ -8027,6 +8027,16 @@
     "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.": "啟用需要至少一位已啟用的負責人，以及合計 10000 個基點的有效預設分潤規則。",
     "Code (identifier)": "編號",
     "tenant code is reserved": "租戶編號已被系統保留",
-    "tenant content must be filtered Markdown without raw HTML or embedded pages": "租戶內容只支援過濾後的 Markdown，不能包含原始 HTML 或嵌入網頁"
+    "tenant content must be filtered Markdown without raw HTML or embedded pages": "租戶內容只支援過濾後的 Markdown，不能包含原始 HTML 或嵌入網頁",
+    "Platform Brand": "平台品牌",
+    "Configure the platform name, logo, footer, about page, home page, docs link, user agreement, and privacy policy. Platform content supports HTML, iframe pages, and external URLs; other tenants are limited to filtered Markdown.": "設定平台名稱、Logo、頁尾、關於、首頁內容、文件連結、使用者協議與隱私權政策。平台內容支援 HTML、iframe 頁面與外部連結；其他租戶僅支援過濾後的 Markdown。",
+    "Leave fields empty to hide or disable that item. Saving an empty value does not restore the previous global setting.": "留空會隱藏或停用對應內容，儲存空值不會還原舊的全域設定。",
+    "Platform name is required": "平台名稱不能為空",
+    "Platform is served at the root address.": "平台透過根路徑存取。",
+    "Brand settings are configured in Tenant Management under the platform tenant.": "品牌設定已移至租戶管理中的平台租戶。",
+    "Go to Tenant Management": "前往租戶管理",
+    "platform name is required": "平台名稱不能為空",
+    "platform brand settings are only available for the platform tenant": "平台品牌設定僅適用於平台租戶",
+    "only root can modify the platform brand": "只有 Root 可以修改平台品牌"
   }
 }

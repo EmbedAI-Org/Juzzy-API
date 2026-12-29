@@ -21,7 +21,7 @@ func writeTenantOwnerError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, model.ErrTenantSettingUnknown), errors.Is(err, model.ErrTenantSettingInvalidValue),
 		errors.Is(err, model.ErrTenantSettingInvalid), errors.Is(err, model.ErrTenantSettingsPayloadInvalid),
-		errors.Is(err, model.ErrTenantSettingUnsafeContent):
+		errors.Is(err, model.ErrTenantSettingUnsafeContent), errors.Is(err, model.ErrTenantSettingPlatformNameRequired):
 		common.ApiErrorStatus(c, http.StatusBadRequest, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantSettingReadOnly), errors.Is(err, model.ErrTenantSettingGlobalOnly),
 		errors.Is(err, model.ErrTenantChannelTypeNotAllowed), errors.Is(err, model.ErrTenantPricingReadOnly):
@@ -154,6 +154,7 @@ func writeTenantSettingValues(c *gin.Context, tenantID int64, values map[string]
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantSettingsPayloadInvalid.Error()))
 		return
 	}
+	prepared := make(map[string]string, len(values))
 	for key, raw := range values {
 		definition, known := setting.LookupTenantSetting(key)
 		if !known {
@@ -172,11 +173,139 @@ func writeTenantSettingValues(c *gin.Context, tenantID int64, values map[string]
 			writeTenantOwnerError(c, model.ErrTenantSettingUnknown)
 			return
 		}
-		if err := model.SetTenantSetting(tenantID, key, string(raw)); err != nil {
-			writeTenantOwnerError(c, err)
-			return
+		prepared[key] = string(raw)
+	}
+	if err := model.SetTenantSettings(tenantID, prepared); err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+}
+
+func requirePlatformBrandRoot(c *gin.Context, tenantID int64) bool {
+	tenant, err := model.GetTenantById(tenantID)
+	if err != nil {
+		writeTenantOwnerError(c, err)
+		return false
+	}
+	if tenant.Type == model.TenantTypePlatform && c.GetInt("role") < common.RoleRootUser {
+		writeTenantOwnerError(c, model.ErrTenantBrandRootOnly)
+		return false
+	}
+	return true
+}
+
+func brandSettingDefinitions() []setting.TenantSettingDefinition {
+	definitions := make([]setting.TenantSettingDefinition, 0, 8)
+	for _, definition := range setting.TenantSettingWhitelist() {
+		if definition.Category == "brand" {
+			definitions = append(definitions, definition)
 		}
 	}
+	return definitions
+}
+
+func brandSettingPayload(tenantID int64) (map[string]json.RawMessage, map[string]json.RawMessage, error) {
+	effective, stored, err := effectiveTenantSettings(tenantID)
+	if err != nil {
+		return nil, nil, err
+	}
+	values := make(map[string]json.RawMessage, 8)
+	overrides := make(map[string]json.RawMessage, 8)
+	for _, definition := range brandSettingDefinitions() {
+		if raw, ok := effective[definition.Key]; ok {
+			values[definition.Key] = raw
+		}
+		if raw, ok := stored[definition.Key]; ok {
+			overrides[definition.Key] = raw
+		}
+	}
+	return values, overrides, nil
+}
+
+func GetPlatformTenantBrand(c *gin.Context) {
+	tenantID, ok := parseTenantIDParam(c)
+	if !ok {
+		return
+	}
+	tenant, err := model.GetTenantById(tenantID)
+	if err != nil {
+		writeTenantAdminError(c, err)
+		return
+	}
+	if tenant.Type != model.TenantTypePlatform {
+		writeTenantAdminError(c, model.ErrTenantBrandPlatformOnly)
+		return
+	}
+	values, overrides, err := brandSettingPayload(tenantID)
+	if err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{
+		"whitelist": brandSettingDefinitions(),
+		"values":    values,
+		"overrides": overrides,
+	})
+}
+
+func UpdatePlatformTenantBrand(c *gin.Context) {
+	tenantID, ok := parseTenantIDParam(c)
+	if !ok {
+		return
+	}
+	tenant, err := model.GetTenantById(tenantID)
+	if err != nil {
+		writeTenantAdminError(c, err)
+		return
+	}
+	if tenant.Type != model.TenantTypePlatform {
+		writeTenantAdminError(c, model.ErrTenantBrandPlatformOnly)
+		return
+	}
+	if c.GetInt("role") < common.RoleRootUser {
+		writeTenantAdminError(c, model.ErrTenantBrandRootOnly)
+		return
+	}
+	var payload map[string]json.RawMessage
+	if err := common.DecodeJson(c.Request.Body, &payload); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantSettingsPayloadInvalid.Error()))
+		return
+	}
+	if raw, ok := payload["values"]; ok && len(payload) == 1 {
+		var nested map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &nested); err != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantSettingsPayloadInvalid.Error()))
+			return
+		}
+		payload = nested
+	}
+	brandCategories := map[string]bool{"brand": true}
+	writeTenantSettingValues(c, tenantID, payload, brandCategories)
+	if c.Writer.Written() {
+		return
+	}
+	if err := syncTenantBrandColumns(c, tenantID, payload); err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+	keys := make([]string, 0, len(payload))
+	for key := range payload {
+		keys = append(keys, key)
+	}
+	recordManageAudit(c, "tenant.brand_update", map[string]any{
+		"tenant_id": tenantID,
+		"keys":      keys,
+	})
+	values, overrides, err := brandSettingPayload(tenantID)
+	if err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{
+		"whitelist": brandSettingDefinitions(),
+		"values":    values,
+		"overrides": overrides,
+	})
 }
 
 func GetTenantBrand(c *gin.Context) {
@@ -194,6 +323,9 @@ func GetTenantBrand(c *gin.Context) {
 
 func UpdateTenantBrand(c *gin.Context) {
 	tenantID := tenantEntryID(c)
+	if !requirePlatformBrandRoot(c, tenantID) {
+		return
+	}
 	var payload map[string]json.RawMessage
 	if err := common.DecodeJson(c.Request.Body, &payload); err != nil {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantSettingsPayloadInvalid.Error()))
@@ -259,6 +391,9 @@ func GetTenantSettings(c *gin.Context) {
 
 func UpdateTenantSettings(c *gin.Context) {
 	tenantID := tenantEntryID(c)
+	if !requirePlatformBrandRoot(c, tenantID) {
+		return
+	}
 	var payload struct {
 		Values map[string]json.RawMessage `json:"values"`
 	}

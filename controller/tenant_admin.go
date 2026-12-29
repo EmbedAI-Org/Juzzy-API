@@ -76,7 +76,10 @@ var tenantTranslatedErrors = []error{
 	model.ErrTenantSettingInvalidValue,
 	model.ErrTenantSettingInvalid,
 	model.ErrTenantSettingUnsafeContent,
+	model.ErrTenantSettingPlatformNameRequired,
 	model.ErrTenantSettingsPayloadInvalid,
+	model.ErrTenantBrandPlatformOnly,
+	model.ErrTenantBrandRootOnly,
 	model.ErrTenantChannelTypeNotAllowed,
 	model.ErrTenantChannelNotImplemented,
 	model.ErrTenantPricingReadOnly,
@@ -108,7 +111,8 @@ func writeTenantAdminError(c *gin.Context, err error) {
 	case errors.Is(err, model.ErrTenantNotFound), errors.Is(err, model.ErrDomainNotFound),
 		errors.Is(err, model.ErrOwnerInvitationNotFound), errors.Is(err, model.ErrOwnerNotFound):
 		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
-	case errors.Is(err, model.ErrPlatformTenantProtected):
+	case errors.Is(err, model.ErrPlatformTenantProtected), errors.Is(err, model.ErrTenantBrandPlatformOnly),
+		errors.Is(err, model.ErrTenantBrandRootOnly):
 		common.ApiErrorStatus(c, http.StatusForbidden, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantCodeExists), errors.Is(err, model.ErrTenantDomainDuplicate),
 		errors.Is(err, model.ErrTenantCodeImmutable), errors.Is(err, model.ErrTenantTypeImmutable),
@@ -130,7 +134,7 @@ func writeTenantAdminError(c *gin.Context, err error) {
 		errors.Is(err, common.ErrAccountPasswordLength), errors.Is(err, common.ErrPasswordLegacyLimit),
 		errors.Is(err, model.ErrLastOwnerRemoval),
 		errors.Is(err, model.ErrSettlementRuleInvalid), errors.Is(err, model.ErrSettlementRuleContinuity),
-		errors.Is(err, model.ErrTenantSettingUnsafeContent),
+		errors.Is(err, model.ErrTenantSettingUnsafeContent), errors.Is(err, model.ErrTenantSettingPlatformNameRequired),
 		errors.Is(err, model.ErrTenantSiteDomainRequired), errors.Is(err, model.ErrTenantOwnerRequired),
 		errors.Is(err, model.ErrTenantDefaultRuleRequired), errors.Is(err, model.ErrTenantAlreadyEnabled),
 		errors.Is(err, model.ErrOwnerInvitationExpired):

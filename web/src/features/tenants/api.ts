@@ -67,6 +67,26 @@ export async function updateTenant(
   return unwrap(res.data, 'Failed to update tenant')
 }
 
+export async function getPlatformTenantBrand(
+  id: number
+): Promise<TenantSettingsResponse> {
+  const res = await api.get<ApiEnvelope<TenantSettingsResponse>>(
+    `/api/admin/tenants/${id}/brand`
+  )
+  return unwrap(res.data, 'Failed to load platform brand')
+}
+
+export async function updatePlatformTenantBrand(
+  id: number,
+  values: TenantSettingValues
+): Promise<TenantSettingsResponse> {
+  const res = await api.put<ApiEnvelope<TenantSettingsResponse>>(
+    `/api/admin/tenants/${id}/brand`,
+    values
+  )
+  return unwrap(res.data, 'Failed to update platform brand')
+}
+
 export async function enableTenant(id: number): Promise<Tenant> {
   const res = await api.post<ApiEnvelope<Tenant>>(`/api/admin/tenants/${id}/enable`)
   return unwrap(res.data, 'Failed to enable tenant')

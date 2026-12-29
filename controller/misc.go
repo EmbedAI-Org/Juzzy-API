@@ -139,8 +139,8 @@ func GetStatus(c *gin.Context) {
 		"passkey_user_verification":   "",
 		"passkey_attachment":          "",
 		"setup":                       setupState.Status,
-		"user_agreement_enabled":      tenantSettingString(c, "brand.user_agreement", legalSetting.UserAgreement) != "",
-		"privacy_policy_enabled":      tenantSettingString(c, "brand.privacy_policy", legalSetting.PrivacyPolicy) != "",
+		"user_agreement_enabled":      strings.TrimSpace(tenantSettingString(c, "brand.user_agreement", legalSetting.UserAgreement)) != "",
+		"privacy_policy_enabled":      strings.TrimSpace(tenantSettingString(c, "brand.privacy_policy", legalSetting.PrivacyPolicy)) != "",
 		"log_export_enabled":          operation_setting.GetLogSetting().UserExportEnabled,
 		"log_max_range_days":          operation_setting.GetLogSetting().MaxRangeDays,
 		"quota_remind_enabled":        common.QuotaRemindEnabled,
@@ -264,23 +264,23 @@ func currentTenantID(c *gin.Context) int64 {
 func tenantBrandName(c *gin.Context) string {
 	tenantID := tenantEntryID(c)
 	if tenantID > 0 {
-		if value := model.TenantBrandValue(tenantID, "brand.platform_name", ""); value != "" {
+		if value := strings.TrimSpace(model.TenantBrandValue(tenantID, "brand.platform_name", "")); value != "" {
 			return value
 		}
 	}
 	if ctx, ok := middleware.GetTenantContext(c); ok && strings.TrimSpace(ctx.PlatformName) != "" {
-		return ctx.PlatformName
+		return strings.TrimSpace(ctx.PlatformName)
 	}
 	if tenantID > 0 {
 		if tenant, err := model.GetTenantById(tenantID); err == nil && strings.TrimSpace(tenant.PlatformName) != "" {
-			return tenant.PlatformName
+			return strings.TrimSpace(tenant.PlatformName)
 		}
 	}
 	return common.SystemName
 }
 
 func tenantBrandLogo(c *gin.Context) string {
-	return model.TenantBrandValue(tenantEntryID(c), "brand.logo_url", common.Logo)
+	return strings.TrimSpace(model.TenantBrandValue(tenantEntryID(c), "brand.logo_url", common.Logo))
 }
 
 func tenantSettingString(c *gin.Context, key, fallback string) string {

@@ -8027,6 +8027,16 @@
     "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.": "Для включения нужен хотя бы один активный владелец и действующее правило распределения по умолчанию на 10000 б.п.",
     "Code (identifier)": "Идентификатор",
     "tenant code is reserved": "Код арендатора зарезервирован",
-    "tenant content must be filtered Markdown without raw HTML or embedded pages": "Контент арендатора допускает только отфильтрованный Markdown без необработанного HTML и встроенных страниц"
+    "tenant content must be filtered Markdown without raw HTML or embedded pages": "Контент арендатора допускает только отфильтрованный Markdown без необработанного HTML и встроенных страниц",
+    "Platform Brand": "Бренд платформы",
+    "Configure the platform name, logo, footer, about page, home page, docs link, user agreement, and privacy policy. Platform content supports HTML, iframe pages, and external URLs; other tenants are limited to filtered Markdown.": "Настройте название платформы, логотип, подвал, страницу «О нас», главную страницу, ссылку на документацию, пользовательское соглашение и политику конфиденциальности. Контент платформы поддерживает HTML, iframe-страницы и внешние URL; другим арендаторам доступен только отфильтрованный Markdown.",
+    "Leave fields empty to hide or disable that item. Saving an empty value does not restore the previous global setting.": "Оставьте поле пустым, чтобы скрыть или отключить этот элемент. Сохранение пустого значения не восстановит прежнюю глобальную настройку.",
+    "Platform name is required": "Укажите название платформы",
+    "Platform is served at the root address.": "Платформа доступна по корневому адресу.",
+    "Brand settings are configured in Tenant Management under the platform tenant.": "Настройки бренда задаются в разделе «Управление арендаторами» у арендатора платформы.",
+    "Go to Tenant Management": "Перейти к управлению арендаторами",
+    "platform name is required": "укажите название платформы",
+    "platform brand settings are only available for the platform tenant": "настройки бренда платформы доступны только для арендатора платформы",
+    "only root can modify the platform brand": "только Root может изменять бренд платформы"
   }
 }

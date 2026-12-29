@@ -55,8 +55,10 @@ export function useTopNavLinks(): TopNavLink[] {
     )
   }, [status])
 
-  // Documentation link (may be external)
-  const docsLink: string | undefined = status?.docs_link as string | undefined
+  // Documentation link (may be external). An empty string explicitly hides it.
+  const rawDocsLink = status?.docs_link
+  const docsLink =
+    typeof rawDocsLink === 'string' ? rawDocsLink.trim() : undefined
 
   const isAuthed = !!auth?.user
 
@@ -88,10 +90,10 @@ export function useTopNavLinks(): TopNavLink[] {
 
   // Docs (supports external links)
   if (modules?.docs !== false) {
-    if (docsLink) {
-      links.push({ title: t('Docs'), href: docsLink, external: true })
-    } else {
+    if (docsLink === undefined) {
       links.push({ title: t('Docs'), href: '/docs' })
+    } else if (docsLink !== '') {
+      links.push({ title: t('Docs'), href: docsLink, external: true })
     }
   }
 

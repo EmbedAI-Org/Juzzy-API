@@ -23,6 +23,7 @@ import { PublicLayout } from '@/components/layout'
 import { Footer } from '@/components/layout/components/footer'
 import { RichContent } from '@/components/rich-content'
 import { useTheme } from '@/context/theme-provider'
+import { isLikelyHtml } from '@/lib/content-format'
 import { tenantCode } from '@/lib/tenant-path'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -80,6 +81,19 @@ export function Home() {
             title={t('Custom Home Page')}
             sandbox='allow-forms allow-popups allow-popups-to-escape-sandbox allow-scripts allow-top-navigation-by-user-activation'
             onLoad={syncIframePreferences}
+          />
+        </PublicLayout>
+      )
+    }
+
+    if (!tenantSafe && isLikelyHtml(content)) {
+      return (
+        <PublicLayout showMainContainer={false}>
+          <RichContent
+            mode='html'
+            htmlVariant='isolated'
+            content={content}
+            className='custom-home-content'
           />
         </PublicLayout>
       )

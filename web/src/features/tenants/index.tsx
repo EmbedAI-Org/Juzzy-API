@@ -35,7 +35,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 import { handleServerError } from '@/lib/handle-server-error'
+import {
+  STATUS_QUERY_KEY,
+  STATUS_STORAGE_KEY,
+  statusQueryOptions,
+} from '@/lib/status-query'
 
 import {
   assignTenantOwner,
@@ -44,12 +50,14 @@ import {
   createTenantOwner,
   disableTenant,
   enableTenant,
+  getPlatformTenantBrand,
   getTenantDetail,
   listTenants,
   reissueOwnerInvitation,
   removeTenantOwner,
   revokeOwnerInvitation,
   softDeleteTenant,
+  updatePlatformTenantBrand,
   updateTenant,
   upsertSettlementRule,
 } from './api'
@@ -57,8 +65,10 @@ import type {
   SettlementRuleItemPayload,
   Tenant,
   TenantOwnerInvitationResult,
+  TenantSettingValues,
 } from './types'
 import {
+  tenantSettingLabel,
   tenantTypeLabel,
   beneficiaryTypeLabel,
 } from './labels'
@@ -100,6 +110,55 @@ function tenantStatusLabel(t: (key: string) => string, status: number): string {
   return status === 1 ? t('Enabled') : t('Disabled')
 }
 
+function tenantAddress(tenant: Tenant): string {
+  const path = tenant.type === 'platform' ? '' : `/${tenant.code}`
+  if (typeof window === 'undefined') return path || '/'
+  return `${window.location.origin}${path}`
+}
+
+const PLATFORM_BRAND_KEYS = [
+  'brand.platform_name',
+  'brand.logo_url',
+  'brand.docs_link',
+  'brand.footer_html',
+  'brand.about',
+  'brand.home_page_content',
+  'brand.user_agreement',
+  'brand.privacy_policy',
+] as const
+
+function PlatformBrandField(props: {
+  id: string
+  label: string
+  value: string
+  onChange: (value: string) => void
+  multiline?: boolean
+  rows?: number
+  placeholder?: string
+}) {
+  return (
+    <div className='space-y-1'>
+      <Label htmlFor={props.id}>{props.label}</Label>
+      {props.multiline ? (
+        <Textarea
+          id={props.id}
+          rows={props.rows ?? 4}
+          placeholder={props.placeholder}
+          value={props.value}
+          onChange={(event) => props.onChange(event.target.value)}
+        />
+      ) : (
+        <Input
+          id={props.id}
+          placeholder={props.placeholder}
+          value={props.value}
+          onChange={(event) => props.onChange(event.target.value)}
+        />
+      )}
+    </div>
+  )
+}
+
 
 type CreateFormState = {
   code: string
@@ -135,6 +194,8 @@ export function Tenants() {
   const [editName, setEditName] = useState('')
   const [editPlatformName, setEditPlatformName] = useState('')
   const [editLogoUrl, setEditLogoUrl] = useState('')
+  const [platformBrand, setPlatformBrand] = useState<Record<string, string>>({})
+  const [platformBrandError, setPlatformBrandError] = useState('')
   const [email, setEmail] = useState('')
   const [emailError, setEmailError] = useState('')
   const [invitation, setInvitation] =
@@ -163,6 +224,13 @@ export function Tenants() {
   const detail = detailQuery.data
   const tenants = tenantsQuery.data ?? []
   const detailTenantId = detail?.tenant.id ?? null
+  const isPlatformTenant = detail?.tenant.type === 'platform'
+
+  const platformBrandQuery = useQuery({
+    queryKey: ['admin', 'tenants', detailTenantId, 'brand'],
+    queryFn: () => getPlatformTenantBrand(detailTenantId as number),
+    enabled: isPlatformTenant && detailTenantId !== null,
+  })
   const existingBeneficiaryIds = (detail?.default_rule?.beneficiaries ?? [])
     .map((beneficiary) => beneficiary.id)
     .join(',')
@@ -183,6 +251,17 @@ export function Tenants() {
     }
     setRatios(nextRatios)
   }, [detail])
+
+  useEffect(() => {
+    if (detail?.tenant.type !== 'platform') return
+    const values = platformBrandQuery.data?.values ?? {}
+    const next: Record<string, string> = {}
+    for (const key of PLATFORM_BRAND_KEYS) {
+      const value = values[key]
+      next[key] = typeof value === 'string' ? value : ''
+    }
+    setPlatformBrand(next)
+  }, [detail?.tenant.id, detail?.tenant.type, platformBrandQuery.data])
 
   useEffect(() => {
     if (detailTenantId === null) return
@@ -238,6 +317,8 @@ export function Tenants() {
     setRatios({})
     setNewBeneficiaries([])
     setAssignUserId('')
+    setPlatformBrand({})
+    setPlatformBrandError('')
   }
 
   const addNewBeneficiary = () => {
@@ -278,15 +359,60 @@ export function Tenants() {
 
   const handleUpdate = async () => {
     if (!detail) return
+    const payload: {
+      name: string
+      platform_name?: string
+      logo_url?: string
+    } = { name: editName }
+    if (detail.tenant.type !== 'platform') {
+      payload.platform_name = editPlatformName
+      payload.logo_url = editLogoUrl
+    }
+    try {
+      await runAction(() => updateTenant(detail.tenant.id, payload))
+      await refreshAll(detail.tenant.id)
+      toast.success(t('Tenant updated'))
+    } catch {
+      /* handled */
+    }
+  }
+
+  const updatePlatformBrandField = (key: string, value: string) => {
+    setPlatformBrand((prev) => ({ ...prev, [key]: value }))
+  }
+
+  const handleSavePlatformBrand = async () => {
+    if (!detail) return
+    const platformName = (platformBrand['brand.platform_name'] ?? '').trim()
+    if (platformName === '') {
+      setPlatformBrandError(t('Platform name is required'))
+      return
+    }
+    setPlatformBrandError('')
+    const payload: TenantSettingValues = {}
+    for (const key of PLATFORM_BRAND_KEYS) {
+      payload[key] =
+        key === 'brand.platform_name'
+          ? platformName
+          : (platformBrand[key] ?? '')
+    }
     try {
       await runAction(() =>
-        updateTenant(detail.tenant.id, {
-          name: editName,
-          platform_name: editPlatformName,
-          logo_url: editLogoUrl,
-        })
+        updatePlatformTenantBrand(detail.tenant.id, payload)
       )
+      await queryClient.invalidateQueries({
+        queryKey: ['admin', 'tenants', detail.tenant.id, 'brand'],
+      })
       await refreshAll(detail.tenant.id)
+      try {
+        if (typeof window !== 'undefined') {
+          window.localStorage.removeItem(STATUS_STORAGE_KEY)
+        }
+      } catch {
+        /* storage may be unavailable */
+      }
+      await queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY })
+      await queryClient.fetchQuery(statusQueryOptions)
       toast.success(t('Tenant updated'))
     } catch {
       /* handled */
@@ -552,22 +678,28 @@ export function Tenants() {
                           onChange={(event) => setEditName(event.target.value)}
                         />
                       </div>
-                      <div className='space-y-1'>
-                        <Label>{t('Platform Name')}</Label>
-                        <Input
-                          value={editPlatformName}
-                          onChange={(event) =>
-                            setEditPlatformName(event.target.value)
-                          }
-                        />
-                      </div>
-                      <div className='space-y-1'>
-                        <Label>{t('Logo URL')}</Label>
-                        <Input
-                          value={editLogoUrl}
-                          onChange={(event) => setEditLogoUrl(event.target.value)}
-                        />
-                      </div>
+                      {detail.tenant.type !== 'platform' && (
+                        <>
+                          <div className='space-y-1'>
+                            <Label>{t('Platform Name')}</Label>
+                            <Input
+                              value={editPlatformName}
+                              onChange={(event) =>
+                                setEditPlatformName(event.target.value)
+                              }
+                            />
+                          </div>
+                          <div className='space-y-1'>
+                            <Label>{t('Logo URL')}</Label>
+                            <Input
+                              value={editLogoUrl}
+                              onChange={(event) =>
+                                setEditLogoUrl(event.target.value)
+                              }
+                            />
+                          </div>
+                        </>
+                      )}
                       <div className='space-y-1'>
                         <Label>{t('Type')}</Label>
                         <div className='text-sm'>
@@ -585,20 +717,177 @@ export function Tenants() {
                   </CardContent>
                 </Card>
 
+                {detail.tenant.type === 'platform' && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>{t('Platform Brand')}</CardTitle>
+                    </CardHeader>
+                    <CardContent className='space-y-4'>
+                      {platformBrandQuery.isLoading ? (
+                        <p className='text-muted-foreground text-sm'>
+                          {t('Loading...')}
+                        </p>
+                      ) : (
+                        <>
+                          <p className='text-muted-foreground text-sm'>
+                            {t(
+                              'Configure the platform name, logo, footer, about page, home page, docs link, user agreement, and privacy policy. Platform content supports HTML, iframe pages, and external URLs; other tenants are limited to filtered Markdown.'
+                            )}
+                          </p>
+                          <p className='text-muted-foreground text-sm'>
+                            {t(
+                              'Leave fields empty to hide or disable that item. Saving an empty value does not restore the previous global setting.'
+                            )}
+                          </p>
+                          <PlatformBrandField
+                            id='platform-brand-name'
+                            label={tenantSettingLabel(t, 'brand.platform_name')}
+                            value={platformBrand['brand.platform_name'] ?? ''}
+                            onChange={(value) =>
+                              updatePlatformBrandField(
+                                'brand.platform_name',
+                                value
+                              )
+                            }
+                          />
+                          <PlatformBrandField
+                            id='platform-brand-logo'
+                            label={tenantSettingLabel(t, 'brand.logo_url')}
+                            value={platformBrand['brand.logo_url'] ?? ''}
+                            placeholder={t('https://example.com/logo.png')}
+                            onChange={(value) =>
+                              updatePlatformBrandField('brand.logo_url', value)
+                            }
+                          />
+                          <PlatformBrandField
+                            id='platform-brand-docs'
+                            label={tenantSettingLabel(t, 'brand.docs_link')}
+                            value={platformBrand['brand.docs_link'] ?? ''}
+                            placeholder={t('https://docs.example.com')}
+                            onChange={(value) =>
+                              updatePlatformBrandField('brand.docs_link', value)
+                            }
+                          />
+                          <PlatformBrandField
+                            id='platform-brand-footer'
+                            label={tenantSettingLabel(t, 'brand.footer_html')}
+                            value={platformBrand['brand.footer_html'] ?? ''}
+                            multiline
+                            placeholder={t(
+                              '© 2025 Your Company. All rights reserved.'
+                            )}
+                            onChange={(value) =>
+                              updatePlatformBrandField(
+                                'brand.footer_html',
+                                value
+                              )
+                            }
+                          />
+                          <PlatformBrandField
+                            id='platform-brand-about'
+                            label={tenantSettingLabel(t, 'brand.about')}
+                            value={platformBrand['brand.about'] ?? ''}
+                            multiline
+                            placeholder={t(
+                              'Enter HTML code (e.g., <p>About us...</p>) or a URL (e.g., https://example.com) to embed as iframe'
+                            )}
+                            onChange={(value) =>
+                              updatePlatformBrandField('brand.about', value)
+                            }
+                          />
+                          <PlatformBrandField
+                            id='platform-brand-home'
+                            label={tenantSettingLabel(
+                              t,
+                              'brand.home_page_content'
+                            )}
+                            value={
+                              platformBrand['brand.home_page_content'] ?? ''
+                            }
+                            multiline
+                            rows={6}
+                            placeholder={t('Welcome to our New API...')}
+                            onChange={(value) =>
+                              updatePlatformBrandField(
+                                'brand.home_page_content',
+                                value
+                              )
+                            }
+                          />
+                          <PlatformBrandField
+                            id='platform-brand-user-agreement'
+                            label={tenantSettingLabel(
+                              t,
+                              'brand.user_agreement'
+                            )}
+                            value={
+                              platformBrand['brand.user_agreement'] ?? ''
+                            }
+                            multiline
+                            rows={6}
+                            placeholder={t(
+                              'Provide Markdown, HTML, or an external URL for the user agreement'
+                            )}
+                            onChange={(value) =>
+                              updatePlatformBrandField(
+                                'brand.user_agreement',
+                                value
+                              )
+                            }
+                          />
+                          <PlatformBrandField
+                            id='platform-brand-privacy-policy'
+                            label={tenantSettingLabel(
+                              t,
+                              'brand.privacy_policy'
+                            )}
+                            value={
+                              platformBrand['brand.privacy_policy'] ?? ''
+                            }
+                            multiline
+                            rows={6}
+                            placeholder={t(
+                              'Provide Markdown, HTML, or an external URL for the privacy policy'
+                            )}
+                            onChange={(value) =>
+                              updatePlatformBrandField(
+                                'brand.privacy_policy',
+                                value
+                              )
+                            }
+                          />
+                          {platformBrandError && (
+                            <p className='text-destructive text-sm'>
+                              {platformBrandError}
+                            </p>
+                          )}
+                          <Button
+                            size='sm'
+                            onClick={handleSavePlatformBrand}
+                            disabled={pending}
+                          >
+                            {t('Save')}
+                          </Button>
+                        </>
+                      )}
+                    </CardContent>
+                  </Card>
+                )}
+
                 <Card>
                   <CardHeader>
                     <CardTitle>{t('Tenant address')}</CardTitle>
                   </CardHeader>
                   <CardContent className='space-y-2'>
                     <code className='block text-sm break-all'>
-                      {typeof window === 'undefined'
-                        ? `/${detail.tenant.code}`
-                        : `${window.location.origin}/${detail.tenant.code}`}
+                      {tenantAddress(detail.tenant)}
                     </code>
                     <p className='text-muted-foreground text-xs'>
-                      {t(
-                        'Tenants are reached by URL path. Domains are disabled in the first release.'
-                      )}
+                      {detail.tenant.type === 'platform'
+                        ? t('Platform is served at the root address.')
+                        : t(
+                            'Tenants are reached by URL path. Domains are disabled in the first release.'
+                          )}
                     </p>
                   </CardContent>
                 </Card>

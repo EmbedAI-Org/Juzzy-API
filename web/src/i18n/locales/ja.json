@@ -8027,6 +8027,16 @@
     "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.": "有効化には有効なオーナーが少なくとも1人と、合計 10000 bps の有効な既定の分配ルールが必要です。",
     "Code (identifier)": "識別子",
     "tenant code is reserved": "テナントコードは予約されています",
-    "tenant content must be filtered Markdown without raw HTML or embedded pages": "テナントコンテンツはフィルタ済み Markdown のみ対応し、生の HTML や埋め込みページは許可されません"
+    "tenant content must be filtered Markdown without raw HTML or embedded pages": "テナントコンテンツはフィルタ済み Markdown のみ対応し、生の HTML や埋め込みページは許可されません",
+    "Platform Brand": "プラットフォームブランド",
+    "Configure the platform name, logo, footer, about page, home page, docs link, user agreement, and privacy policy. Platform content supports HTML, iframe pages, and external URLs; other tenants are limited to filtered Markdown.": "プラットフォーム名、ロゴ、フッター、About ページ、ホームページ、ドキュメントリンク、利用規約、プライバシーポリシーを設定します。プラットフォームのコンテンツは HTML、iframe ページ、外部 URL に対応します。他のテナントはフィルタ済み Markdown のみ利用できます。",
+    "Leave fields empty to hide or disable that item. Saving an empty value does not restore the previous global setting.": "フィールドを空にすると、その項目を非表示または無効にします。空の値を保存しても、以前のグローバル設定には戻りません。",
+    "Platform name is required": "プラットフォーム名は必須です",
+    "Platform is served at the root address.": "プラットフォームはルートアドレスで提供されます。",
+    "Brand settings are configured in Tenant Management under the platform tenant.": "ブランド設定はテナント管理のプラットフォームテナントで設定します。",
+    "Go to Tenant Management": "テナント管理へ移動",
+    "platform name is required": "プラットフォーム名は必須です",
+    "platform brand settings are only available for the platform tenant": "プラットフォームブランド設定はプラットフォームテナントでのみ利用できます",
+    "only root can modify the platform brand": "プラットフォームブランドを変更できるのは Root のみです"
   }
 }

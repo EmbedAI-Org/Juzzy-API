@@ -76,13 +76,18 @@ func newSMTPClient(addr string) (*smtp.Client, error) {
 }
 
 func SendEmail(subject string, receiver string, content string) error {
-	return SendEmailWithBrand(SystemName, subject, receiver, content)
+	return sendEmailWithBrand(SystemName, false, subject, receiver, content)
 }
 
 // SendEmailWithBrand delivers an email whose user-visible sender display name
 // follows the current tenant brand while keeping the configured SMTP/Resend
-// account and address unchanged.
+// account and address unchanged. The tenant brand also overrides a display
+// name baked into the configured Resend sender.
 func SendEmailWithBrand(brand string, subject string, receiver string, content string) error {
+	return sendEmailWithBrand(brand, true, subject, receiver, content)
+}
+
+func sendEmailWithBrand(brand string, forceResendDisplayName bool, subject string, receiver string, content string) error {
 	brand = strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(brand))
 	if brand == "" {
 		brand = SystemName
@@ -96,7 +101,7 @@ func SendEmailWithBrand(brand string, subject string, receiver string, content s
 	// a failed response does not prove that the first provider did not send.
 	switch provider {
 	case "resend":
-		return sendResendEmail(resendKey, resendFrom, brand, subject, receiver, content)
+		return sendResendEmail(resendKey, resendFrom, brand, forceResendDisplayName, subject, receiver, content)
 	case "", "smtp": // Preserve existing installations without a selector.
 	default:
 		return NewMessage("Email sending method must be SMTP or Resend")

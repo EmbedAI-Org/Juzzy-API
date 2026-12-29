@@ -15,6 +15,8 @@ func registerTenantAdminRoutes(apiRouter *gin.RouterGroup) {
 		admin.POST("", controller.CreateTenant)
 		admin.GET("/:id", controller.GetTenant)
 		admin.PUT("/:id", controller.UpdateTenant)
+		admin.GET("/:id/brand", controller.GetPlatformTenantBrand)
+		admin.PUT("/:id/brand", controller.UpdatePlatformTenantBrand)
 		admin.POST("/:id/disable", controller.DisableTenant)
 		admin.POST("/:id/enable", controller.EnableTenant)
 		admin.POST("/:id/soft-delete", controller.SoftDeleteTenant)

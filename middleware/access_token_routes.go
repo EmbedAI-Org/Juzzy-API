@@ -313,6 +313,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/admin/tenants":                                      accessTokenSessionRule,
 	"GET /api/admin/tenants/:id":                                   accessTokenSessionRule,
 	"PUT /api/admin/tenants/:id":                                   accessTokenSessionRule,
+	"GET /api/admin/tenants/:id/brand":                             accessTokenSessionRule,
+	"PUT /api/admin/tenants/:id/brand":                             accessTokenSessionRule,
 	"POST /api/admin/tenants/:id/disable":                          accessTokenSessionRule,
 	"POST /api/admin/tenants/:id/enable":                           accessTokenSessionRule,
 	"POST /api/admin/tenants/:id/soft-delete":                      accessTokenSessionRule,

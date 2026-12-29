@@ -16,6 +16,8 @@ var (
 	ErrTenantRedemptionNotFound         = errors.New("redemption not found")
 	ErrTenantRedemptionNotInvalidatable = errors.New("redeemed or already disabled redemption cannot be invalidated")
 	ErrTenantSettingsPayloadInvalid     = errors.New("tenant settings payload is invalid")
+	ErrTenantBrandPlatformOnly          = errors.New("platform brand settings are only available for the platform tenant")
+	ErrTenantBrandRootOnly              = errors.New("only root can modify the platform brand")
 )
 
 // ListTenantRedemptions returns redemption codes owned by tenantID.
