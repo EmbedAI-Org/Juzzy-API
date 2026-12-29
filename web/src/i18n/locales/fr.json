@@ -8008,6 +8008,19 @@
     "invalid parameters": "Paramètres invalides",
     "invalid domain id": "ID de domaine invalide",
     "invalid user id": "ID d’utilisateur invalide",
-    "tenant is disabled": "Le locataire est désactivé"
+    "tenant is disabled": "Le locataire est désactivé",
+    "Create Owner Account": "Créer un compte propriétaire",
+    "Create owner": "Créer un propriétaire",
+    "Create an owner account with a username and password. The owner can bind an email after signing in.": "Créez un compte propriétaire avec un nom d'utilisateur et un mot de passe. Le propriétaire pourra lier une adresse e-mail après connexion.",
+    "Owner username": "Nom d'utilisateur du propriétaire",
+    "Owner password": "Mot de passe du propriétaire",
+    "Owner account created": "Compte propriétaire créé",
+    "Username is required": "Le nom d'utilisateur est requis",
+    "Username must not contain @": "Le nom d'utilisateur ne doit pas contenir @",
+    "Username must not contain spaces": "Le nom d'utilisateur ne doit pas contenir d'espaces",
+    "Username must be at most 20 characters": "Le nom d'utilisateur ne doit pas dépasser 20 caractères",
+    "username is invalid": "Le nom d'utilisateur est invalide",
+    "username is already in use in this tenant": "Ce nom d'utilisateur est déjà utilisé dans ce locataire",
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "Propriétaire {{username}} (ID utilisateur : {{user_id}}) créé pour le locataire {{tenant_id}}"
   }
 }

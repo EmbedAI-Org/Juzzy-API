@@ -17,6 +17,10 @@ export const tenantValidationMessageKeys = {
   beneficiaryFields: 'Each new beneficiary needs a type and code',
   emailRequired: 'Email is required',
   emailInvalid: 'Enter a valid email address',
+  ownerUsernameRequired: 'Username is required',
+  ownerUsernameAt: 'Username must not contain @',
+  ownerUsernameSpace: 'Username must not contain spaces',
+  ownerUsernameLong: 'Username must be at most 20 characters',
   passwordShort: 'Password must be at least 8 characters',
   passwordLong: 'Password is too long',
   invalidInput: 'Invalid input',
@@ -168,6 +172,23 @@ export const ownerActivationPasswordSchema = z
   .string()
   .min(8, tenantValidationMessageKeys.passwordShort)
   .max(128, tenantValidationMessageKeys.passwordLong)
+
+export const ownerAccountUsernameSchema = z
+  .string()
+  .trim()
+  .min(1, tenantValidationMessageKeys.ownerUsernameRequired)
+  .refine(
+    (value) => !value.includes('@'),
+    tenantValidationMessageKeys.ownerUsernameAt
+  )
+  .refine(
+    (value) => !/\s/.test(value),
+    tenantValidationMessageKeys.ownerUsernameSpace
+  )
+  .refine(
+    (value) => [...value].length <= 20,
+    tenantValidationMessageKeys.ownerUsernameLong
+  )
 
 
 type Translate = (key: string, options?: Record<string, unknown>) => string

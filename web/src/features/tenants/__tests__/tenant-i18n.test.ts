@@ -103,7 +103,7 @@ describe('tenant page i18n coverage', () => {
   it('translates validation issues including their params', () => {
     const zh = loadLocale('zh')
     const t = (key: string, options?: Record<string, unknown>) =>
-      (zh[key] ?? key).replace(
+      (zh[key] ?? key).replaceAll(
         /\{\{(\w+)\}\}/g,
         (_, name: string) => String(options?.[name] ?? '')
       )

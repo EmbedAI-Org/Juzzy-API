@@ -1,13 +1,18 @@
 package controller
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,7 +38,7 @@ func setupTenantAdminTest(t *testing.T) *tenantAdminFixture {
 		&model.TenantSettlementBeneficiary{}, &model.TenantSettlementRuleItem{}, &model.User{},
 		&model.UserSession{}, &model.UserAccessToken{}, &model.Token{}, &model.AuthFlow{},
 		&model.Setup{}, &model.Option{}, &model.DomainTransfer{},
-		&model.TopUp{}, &model.SubscriptionOrder{},
+		&model.TopUp{}, &model.SubscriptionOrder{}, &model.AuditLog{},
 	))
 	oldDB, oldLog := model.DB, model.LOG_DB
 	oldMain, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
@@ -534,3 +539,59 @@ func TestSoftDeleteGating(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestCreateTenantOwnerHandlerCreatesOwnerAndAuditsWithoutPassword(t *testing.T) {
+	f := setupTenantAdminTest(t)
+	tenant := f.newSubdomainTenant(t, "handler", "handler")
+
+	gin.SetMode(gin.TestMode)
+	body := `{"username":"direct-owner","password":"Str0ngPass!2026"}`
+	request := httptest.NewRequest(http.MethodPost, "/api/admin/tenants/"+strconv.FormatInt(tenant.Id, 10)+"/owners", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = request
+	c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(tenant.Id, 10)}}
+	c.Set("id", 1)
+	c.Set("role", common.RoleRootUser)
+
+	CreateTenantOwner(c)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	responseBody := recorder.Body.String()
+	assert.Contains(t, responseBody, `"username":"direct-owner"`)
+	assert.Contains(t, responseBody, `"role":"owner"`)
+	assert.NotContains(t, responseBody, "Str0ngPass!2026")
+	assert.NotContains(t, responseBody, "password")
+	assert.NotContains(t, responseBody, "$argon2")
+
+	var audit model.AuditLog
+	require.NoError(t, f.db.Where("action = ?", "tenant.owner_create").First(&audit).Error)
+	assert.True(t, audit.Success)
+	assert.Contains(t, audit.Content, "direct-owner")
+	assert.NotContains(t, audit.Content, "Str0ngPass!2026")
+	require.NotNil(t, audit.Other.Op)
+	assert.Equal(t, "tenant.owner_create", audit.Other.Op.Action)
+	encodedOther, err := common.Marshal(audit.Other)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encodedOther), "Str0ngPass!2026")
+
+	// Duplicate usernames and weak passwords map to conflict/bad-request.
+	post := func(payload string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/tenants/"+strconv.FormatInt(tenant.Id, 10)+"/owners", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = req
+		ctx.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(tenant.Id, 10)}}
+		ctx.Set("id", 1)
+		ctx.Set("role", common.RoleRootUser)
+		CreateTenantOwner(ctx)
+		return rec
+	}
+	duplicate := post(`{"username":"direct-owner","password":"Str0ngPass!2026"}`)
+	assert.Equal(t, http.StatusConflict, duplicate.Code, duplicate.Body.String())
+	assert.Contains(t, duplicate.Body.String(), "username is already in use in this tenant")
+	weak := post(`{"username":"other-owner","password":"short"}`)
+	assert.Equal(t, http.StatusBadRequest, weak.Code, weak.Body.String())
+	assert.Contains(t, weak.Body.String(), "Password must contain between 8 and 128 characters.")
+}

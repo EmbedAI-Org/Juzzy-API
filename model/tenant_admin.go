@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -55,6 +57,8 @@ var (
 	ErrLastOwnerRemoval             = errors.New("cannot remove the last owner of an enabled tenant")
 	ErrTenantUserNotAvailable       = errors.New("user is not available for this tenant")
 	ErrOwnerEmailInUse              = errors.New("email is already an active user of this tenant")
+	ErrOwnerUsernameInvalid         = errors.New("username is invalid")
+	ErrOwnerUsernameInUse           = errors.New("username is already in use in this tenant")
 	ErrSettlementRuleInvalid        = errors.New("settlement rule is invalid")
 	ErrSettlementRuleContinuity     = errors.New("default settlement rule cannot lapse without a successor")
 	ErrTenantSiteDomainRequired     = errors.New("tenant requires a verified site domain")
@@ -1329,6 +1333,141 @@ func CreateOwnerInvitation(tenantID int64, email string, operatorID int) (*Owner
 	if err != nil {
 		return nil, err
 	}
+	return &result, nil
+}
+
+// TenantOwnerAccountResult is the Root-facing summary returned after creating
+// an Owner account directly with a username and password. It never contains
+// the password hash.
+type TenantOwnerAccountResult struct {
+	TenantId           int64  `json:"tenant_id"`
+	UserId             int    `json:"user_id"`
+	Username           string `json:"username"`
+	Email              string `json:"email"`
+	Status             int    `json:"status"`
+	Role               string `json:"role"`
+	RevokedInvitations int64  `json:"revoked_invitations"`
+}
+
+func validateOwnerAccountUsername(username string) (string, error) {
+	username = strings.TrimSpace(username)
+	if username == "" || utf8.RuneCountInString(username) > 20 || strings.Contains(username, "@") {
+		return "", ErrOwnerUsernameInvalid
+	}
+	for _, r := range username {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return "", ErrOwnerUsernameInvalid
+		}
+	}
+	if err := ValidateUserIdentityAllowed(username, ""); err != nil {
+		return "", ErrOwnerUsernameInvalid
+	}
+	return username, nil
+}
+
+func isUniqueConstraintViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "duplicate entry") ||
+		strings.Contains(message, "duplicate key") ||
+		strings.Contains(message, "unique constraint") ||
+		strings.Contains(message, "ux_tenant_username")
+}
+
+// CreateTenantOwnerAccount creates an enabled Owner user and its owner
+// membership in one transaction. The username is unique within the tenant and
+// the account has no email yet, so it signs in with the username until an email
+// is bound. Any pending email invitation for the tenant is revoked in the same
+// transaction so an old invitation token cannot activate another owner later.
+func CreateTenantOwnerAccount(tenantID int64, username, password string, operatorID int) (*TenantOwnerAccountResult, error) {
+	cleanUsername, err := validateOwnerAccountUsername(username)
+	if err != nil {
+		return nil, err
+	}
+	if err := common.ValidateNewAccountPassword(password); err != nil {
+		return nil, err
+	}
+	passwordHash, err := common.HashAccountPassword(password)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().Unix()
+	var result TenantOwnerAccountResult
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		var tenant Tenant
+		if err := lockForUpdate(tx).First(&tenant, tenantID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrTenantNotFound
+			}
+			return err
+		}
+		if tenant.Type == TenantTypePlatform {
+			return ErrPlatformTenantProtected
+		}
+		var existing User
+		err := tx.Unscoped().Where("tenant_id = ? AND username = ?", tenantID, cleanUsername).First(&existing).Error
+		if err == nil {
+			return ErrOwnerUsernameInUse
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		affSuffix, err := generateRandomHexToken(6)
+		if err != nil {
+			return err
+		}
+		user := User{
+			TenantId:    tenantID,
+			Username:    cleanUsername,
+			DisplayName: cleanUsername,
+			Password:    passwordHash,
+			Role:        common.RoleCommonUser,
+			Status:      common.UserStatusEnabled,
+			AuthVersion: 1,
+			AffCode:     "own-" + affSuffix,
+			Quota:       0,
+			CreatedAt:   now,
+		}
+		if err := tx.Create(&user).Error; err != nil {
+			if isUniqueConstraintViolation(err) {
+				return ErrOwnerUsernameInUse
+			}
+			return err
+		}
+		member := TenantMember{TenantId: tenantID, UserId: user.Id, Role: "owner", CreatedAt: now}
+		if err := tx.Create(&member).Error; err != nil {
+			return err
+		}
+		revoke := tx.Model(&TenantOwnerInvitation{}).
+			Where("tenant_id = ? AND status = ?", tenantID, TenantOwnerInvitationStatusPending).
+			Updates(map[string]any{
+				"status":  TenantOwnerInvitationStatusRevoked,
+				"version": gorm.Expr("version + 1"),
+			})
+		if revoke.Error != nil {
+			return revoke.Error
+		}
+		result = TenantOwnerAccountResult{
+			TenantId:           tenantID,
+			UserId:             user.Id,
+			Username:           user.Username,
+			Email:              user.Email,
+			Status:             user.Status,
+			Role:               "owner",
+			RevokedInvitations: revoke.RowsAffected,
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var created User
+	if err := DB.Where("id = ?", result.UserId).First(&created).Error; err == nil {
+		created.FinishInsert(0)
+	}
+	_ = invalidateUserCache(result.UserId)
 	return &result, nil
 }
 

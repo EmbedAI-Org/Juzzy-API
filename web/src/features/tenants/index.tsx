@@ -44,6 +44,7 @@ import {
   confirmDomainVerification,
   createOwnerInvitation,
   createTenant,
+  createTenantOwner,
   disableTenant,
   enableTenant,
   getTenantDetail,
@@ -71,6 +72,8 @@ import {
   beneficiaryTypeLabel,
 } from './labels'
 import {
+  ownerAccountUsernameSchema,
+  ownerActivationPasswordSchema,
   ownerInvitationEmailSchema,
   settlementRuleSchema,
   tenantCreateSchema,
@@ -162,6 +165,9 @@ export function Tenants() {
   const [emailError, setEmailError] = useState('')
   const [invitation, setInvitation] =
     useState<TenantOwnerInvitationResult | null>(null)
+  const [ownerUsername, setOwnerUsername] = useState('')
+  const [ownerPassword, setOwnerPassword] = useState('')
+  const [ownerError, setOwnerError] = useState('')
   const [domainPurpose, setDomainPurpose] = useState<'site' | 'api'>('site')
   const [domainHost, setDomainHost] = useState('')
   const [domainOrigin, setDomainOrigin] = useState('')
@@ -268,6 +274,9 @@ export function Tenants() {
     setInvitation(null)
     setEmail('')
     setEmailError('')
+    setOwnerUsername('')
+    setOwnerPassword('')
+    setOwnerError('')
     setRatios({})
     setNewBeneficiaries([])
     setAssignUserId('')
@@ -466,6 +475,35 @@ export function Tenants() {
       setInvitation(result as TenantOwnerInvitationResult)
       toast.success(t('Invitation created'))
       await refreshAll(detail.tenant.id)
+    } catch {
+      /* handled */
+    }
+  }
+
+  const handleCreateOwnerAccount = async () => {
+    if (!detail) return
+    const usernameParsed = ownerAccountUsernameSchema.safeParse(ownerUsername)
+    if (!usernameParsed.success) {
+      setOwnerError(translateTenantValidationIssue(usernameParsed.error.issues[0], t))
+      return
+    }
+    const passwordParsed = ownerActivationPasswordSchema.safeParse(ownerPassword)
+    if (!passwordParsed.success) {
+      setOwnerError(translateTenantValidationIssue(passwordParsed.error.issues[0], t))
+      return
+    }
+    setOwnerError('')
+    try {
+      await runAction(() =>
+        createTenantOwner(detail.tenant.id, {
+          username: usernameParsed.data,
+          password: ownerPassword,
+        })
+      )
+      setOwnerUsername('')
+      setOwnerPassword('')
+      await refreshAll(detail.tenant.id)
+      toast.success(t('Owner account created'))
     } catch {
       /* handled */
     }
@@ -920,6 +958,9 @@ export function Tenants() {
                               className='flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'
                             >
                               <span>
+                                {member.username
+                                  ? `${member.username} · `
+                                  : ''}
                                 {t('User ID')}: {member.user_id}
                               </span>
                               <Button
@@ -950,6 +991,49 @@ export function Tenants() {
                         </Button>
                       </div>
                     </div>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle>{t('Create Owner Account')}</CardTitle>
+                  </CardHeader>
+                  <CardContent className='space-y-3'>
+                    <p className='text-muted-foreground text-sm'>
+                      {t(
+                        'Create an owner account with a username and password. The owner can bind an email after signing in.'
+                      )}
+                    </p>
+                    <div className='flex flex-wrap gap-2'>
+                      <Input
+                        className='w-48'
+                        placeholder={t('Owner username')}
+                        value={ownerUsername}
+                        onChange={(event) => setOwnerUsername(event.target.value)}
+                      />
+                      <Input
+                        className='w-48'
+                        type='password'
+                        autoComplete='new-password'
+                        placeholder={t('Owner password')}
+                        value={ownerPassword}
+                        onChange={(event) => setOwnerPassword(event.target.value)}
+                      />
+                      <Button
+                        size='sm'
+                        onClick={handleCreateOwnerAccount}
+                        disabled={
+                          pending ||
+                          !ownerUsername.trim() ||
+                          !ownerPassword
+                        }
+                      >
+                        {t('Create owner')}
+                      </Button>
+                    </div>
+                    {ownerError && (
+                      <p className='text-destructive text-sm'>{ownerError}</p>
+                    )}
                   </CardContent>
                 </Card>
 

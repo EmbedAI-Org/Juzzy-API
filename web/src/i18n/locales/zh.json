@@ -8008,6 +8008,19 @@
     "invalid parameters": "参数无效",
     "invalid domain id": "域名 ID 无效",
     "invalid user id": "用户 ID 无效",
-    "tenant is disabled": "租户已禁用"
+    "tenant is disabled": "租户已禁用",
+    "Create Owner Account": "创建负责人账号",
+    "Create owner": "创建负责人",
+    "Create an owner account with a username and password. The owner can bind an email after signing in.": "直接用账号和密码创建负责人，负责人登录后可自行绑定邮箱。",
+    "Owner username": "负责人账号",
+    "Owner password": "负责人密码",
+    "Owner account created": "负责人账号已创建",
+    "Username is required": "请输入账号",
+    "Username must not contain @": "账号不能包含 @",
+    "Username must not contain spaces": "账号不能包含空格",
+    "Username must be at most 20 characters": "账号最多 20 个字符",
+    "username is invalid": "账号无效",
+    "username is already in use in this tenant": "该账号在本租户内已被使用",
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "为租户 {{tenant_id}} 创建负责人 {{username}}（用户 ID：{{user_id}}）"
   }
 }

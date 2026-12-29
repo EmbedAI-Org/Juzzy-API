@@ -14,6 +14,8 @@ import type {
   TenantDetail,
   TenantDomain,
   TenantModelRow,
+  TenantOwnerAccountPayload,
+  TenantOwnerAccountResult,
   TenantOwnerInvitationResult,
   TenantRedemptionRow,
   TenantReport,
@@ -146,6 +148,17 @@ export async function createOwnerInvitation(
     { email }
   )
   return unwrap(res.data, 'Failed to create owner invitation')
+}
+
+export async function createTenantOwner(
+  tenantId: number,
+  payload: TenantOwnerAccountPayload
+): Promise<TenantOwnerAccountResult> {
+  const res = await api.post<ApiEnvelope<TenantOwnerAccountResult>>(
+    `/api/admin/tenants/${tenantId}/owners`,
+    payload
+  )
+  return unwrap(res.data, 'Failed to create owner account')
 }
 
 export async function revokeOwnerInvitation(

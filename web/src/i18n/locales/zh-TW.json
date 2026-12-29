@@ -8008,6 +8008,19 @@
     "invalid parameters": "參數無效",
     "invalid domain id": "網域 ID 無效",
     "invalid user id": "使用者 ID 無效",
-    "tenant is disabled": "租戶已停用"
+    "tenant is disabled": "租戶已停用",
+    "Create Owner Account": "建立負責人帳號",
+    "Create owner": "建立負責人",
+    "Create an owner account with a username and password. The owner can bind an email after signing in.": "直接以帳號和密碼建立負責人，負責人登入後可自行綁定電子郵件。",
+    "Owner username": "負責人帳號",
+    "Owner password": "負責人密碼",
+    "Owner account created": "負責人帳號已建立",
+    "Username is required": "請輸入帳號",
+    "Username must not contain @": "帳號不能包含 @",
+    "Username must not contain spaces": "帳號不能包含空格",
+    "Username must be at most 20 characters": "帳號最多 20 個字元",
+    "username is invalid": "帳號無效",
+    "username is already in use in this tenant": "該帳號在本租戶內已被使用",
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "為租戶 {{tenant_id}} 建立負責人 {{username}}（使用者 ID：{{user_id}}）"
   }
 }

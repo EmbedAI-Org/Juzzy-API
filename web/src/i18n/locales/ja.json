@@ -8008,6 +8008,19 @@
     "invalid parameters": "パラメータが無効です",
     "invalid domain id": "無効なドメイン ID です",
     "invalid user id": "無効なユーザー ID です",
-    "tenant is disabled": "テナントは無効です"
+    "tenant is disabled": "テナントは無効です",
+    "Create Owner Account": "オーナーアカウントを作成",
+    "Create owner": "オーナーを作成",
+    "Create an owner account with a username and password. The owner can bind an email after signing in.": "ユーザー名とパスワードでオーナーアカウントを作成します。オーナーはログイン後にメールアドレスを登録できます。",
+    "Owner username": "オーナーのユーザー名",
+    "Owner password": "オーナーのパスワード",
+    "Owner account created": "オーナーアカウントを作成しました",
+    "Username is required": "ユーザー名を入力してください",
+    "Username must not contain @": "ユーザー名に @ は使用できません",
+    "Username must not contain spaces": "ユーザー名にスペースは使用できません",
+    "Username must be at most 20 characters": "ユーザー名は20文字以内で入力してください",
+    "username is invalid": "ユーザー名が無効です",
+    "username is already in use in this tenant": "このユーザー名はこのテナントで既に使用されています",
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "テナント {{tenant_id}} にオーナー {{username}}（ユーザー ID：{{user_id}}）を作成しました"
   }
 }

@@ -1133,15 +1133,31 @@ func (user *User) ValidateAndFill() (err error) {
 	if username == "" || password == "" {
 		return ErrUserEmptyCredentials
 	}
-	// Only email password login is allowed. The single exception is the
-	// initial Root account before it binds an email address, which may still
-	// sign in with its username.
+	// Only email password login is allowed. The exceptions are the initial
+	// Root account and an Owner account created directly for the tenant before
+	// it binds an email address; both may still sign in with their username
+	// inside their own tenant. Once an email is bound, only email login works.
 	entryTenantID := user.TenantId
 	if strings.Contains(username, "@") {
 		user.Email = username
 		err = user.FillUserByEmail()
 	} else {
 		err = applyTenantScope(DB.Where("username = ? AND role >= ? AND (email = '' OR email IS NULL)", username, common.RoleRootUser), entryTenantID).First(user).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			candidateErr := applyTenantScope(DB.Where("username = ? AND (email = '' OR email IS NULL)", username), entryTenantID).First(user).Error
+			switch {
+			case candidateErr == nil:
+				if !IsTenantOwner(entryTenantID, user.Id) {
+					err = gorm.ErrRecordNotFound
+				} else {
+					err = nil
+				}
+			case errors.Is(candidateErr, gorm.ErrRecordNotFound):
+				err = candidateErr
+			default:
+				return fmt.Errorf("%w: %v", ErrDatabase, candidateErr)
+			}
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			err = ErrEmailNotFound
 		}

@@ -8008,6 +8008,19 @@
     "invalid parameters": "invalid parameters",
     "invalid domain id": "invalid domain id",
     "invalid user id": "invalid user id",
-    "tenant is disabled": "tenant is disabled"
+    "tenant is disabled": "tenant is disabled",
+    "Create Owner Account": "Create Owner Account",
+    "Create owner": "Create owner",
+    "Create an owner account with a username and password. The owner can bind an email after signing in.": "Create an owner account with a username and password. The owner can bind an email after signing in.",
+    "Owner username": "Owner username",
+    "Owner password": "Owner password",
+    "Owner account created": "Owner account created",
+    "Username is required": "Username is required",
+    "Username must not contain @": "Username must not contain @",
+    "Username must not contain spaces": "Username must not contain spaces",
+    "Username must be at most 20 characters": "Username must be at most 20 characters",
+    "username is invalid": "username is invalid",
+    "username is already in use in this tenant": "username is already in use in this tenant",
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}"
   }
 }

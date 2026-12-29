@@ -49,6 +49,10 @@ var tenantTranslatedErrors = []error{
 	model.ErrLastOwnerRemoval,
 	model.ErrTenantUserNotAvailable,
 	model.ErrOwnerEmailInUse,
+	model.ErrOwnerUsernameInvalid,
+	model.ErrOwnerUsernameInUse,
+	common.ErrAccountPasswordLength,
+	common.ErrPasswordLegacyLimit,
 	model.ErrSettlementRuleInvalid,
 	model.ErrSettlementRuleContinuity,
 	model.ErrTenantSiteDomainRequired,
@@ -109,7 +113,8 @@ func writeTenantAdminError(c *gin.Context, err error) {
 		errors.Is(err, model.ErrTenantHasActiveUsers), errors.Is(err, model.ErrTenantHasBalance),
 		errors.Is(err, model.ErrTenantHasUnsettledAccounting),
 		errors.Is(err, model.ErrTenantDomainInUse), errors.Is(err, model.ErrDomainVersionConflict),
-		errors.Is(err, model.ErrOwnerInvitationNotPending), errors.Is(err, model.ErrOwnerAlreadyAssigned):
+		errors.Is(err, model.ErrOwnerInvitationNotPending), errors.Is(err, model.ErrOwnerAlreadyAssigned),
+		errors.Is(err, model.ErrOwnerUsernameInUse):
 		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantCodeInvalid), errors.Is(err, model.ErrTenantTypeInvalid),
 		errors.Is(err, model.ErrTenantDomainInvalid), errors.Is(err, model.ErrDomainOwnershipMismatch),
@@ -118,7 +123,9 @@ func writeTenantAdminError(c *gin.Context, err error) {
 		errors.Is(err, model.ErrPlatformDomainImmutable), errors.Is(err, model.ErrOwnerInvitationExpired),
 		errors.Is(err, model.ErrTenantDomainChallengeExpired), errors.Is(err, model.ErrTenantDomainChallengeInvalid),
 		errors.Is(err, model.ErrOwnerInvitationHostMismatch), errors.Is(err, model.ErrTenantUserNotAvailable),
-		errors.Is(err, model.ErrOwnerEmailInUse), errors.Is(err, model.ErrLastOwnerRemoval),
+		errors.Is(err, model.ErrOwnerEmailInUse), errors.Is(err, model.ErrOwnerUsernameInvalid),
+		errors.Is(err, common.ErrAccountPasswordLength), errors.Is(err, common.ErrPasswordLegacyLimit),
+		errors.Is(err, model.ErrLastOwnerRemoval),
 		errors.Is(err, model.ErrSettlementRuleInvalid), errors.Is(err, model.ErrSettlementRuleContinuity),
 		errors.Is(err, model.ErrTenantSiteDomainRequired), errors.Is(err, model.ErrTenantOwnerRequired),
 		errors.Is(err, model.ErrTenantDefaultRuleRequired), errors.Is(err, model.ErrTenantAlreadyEnabled),
@@ -354,6 +361,33 @@ func CreateTenantOwnerInvitation(c *gin.Context) {
 		writeTenantAdminError(c, err)
 		return
 	}
+	common.ApiSuccess(c, result)
+}
+
+func CreateTenantOwner(c *gin.Context) {
+	id, ok := parseTenantIDParam(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid parameters"))
+		return
+	}
+	result, err := model.CreateTenantOwnerAccount(id, req.Username, req.Password, c.GetInt("id"))
+	if err != nil {
+		writeTenantAdminError(c, err)
+		return
+	}
+	recordManageAudit(c, "tenant.owner_create", map[string]any{
+		"tenant_id":           id,
+		"user_id":             result.UserId,
+		"username":            result.Username,
+		"revoked_invitations": result.RevokedInvitations,
+	})
 	common.ApiSuccess(c, result)
 }
 

@@ -8008,6 +8008,19 @@
     "invalid parameters": "Tham số không hợp lệ",
     "invalid domain id": "ID tên miền không hợp lệ",
     "invalid user id": "ID người dùng không hợp lệ",
-    "tenant is disabled": "Đối tác đã bị vô hiệu hóa"
+    "tenant is disabled": "Đối tác đã bị vô hiệu hóa",
+    "Create Owner Account": "Tạo tài khoản chủ sở hữu",
+    "Create owner": "Tạo chủ sở hữu",
+    "Create an owner account with a username and password. The owner can bind an email after signing in.": "Tạo tài khoản chủ sở hữu bằng tên đăng nhập và mật khẩu. Chủ sở hữu có thể liên kết email sau khi đăng nhập.",
+    "Owner username": "Tên đăng nhập chủ sở hữu",
+    "Owner password": "Mật khẩu chủ sở hữu",
+    "Owner account created": "Đã tạo tài khoản chủ sở hữu",
+    "Username is required": "Vui lòng nhập tên đăng nhập",
+    "Username must not contain @": "Tên đăng nhập không được chứa @",
+    "Username must not contain spaces": "Tên đăng nhập không được chứa khoảng trắng",
+    "Username must be at most 20 characters": "Tên đăng nhập tối đa 20 ký tự",
+    "username is invalid": "Tên đăng nhập không hợp lệ",
+    "username is already in use in this tenant": "Tên đăng nhập này đã được sử dụng trong đối tác này",
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "Đã tạo chủ sở hữu {{username}} (ID người dùng: {{user_id}}) cho đối tác {{tenant_id}}"
   }
 }

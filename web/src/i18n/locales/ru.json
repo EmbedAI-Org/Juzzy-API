@@ -8008,6 +8008,19 @@
     "invalid parameters": "Некорректные параметры",
     "invalid domain id": "Некорректный ID домена",
     "invalid user id": "Некорректный ID пользователя",
-    "tenant is disabled": "Тенант отключён"
+    "tenant is disabled": "Тенант отключён",
+    "Create Owner Account": "Создать аккаунт владельца",
+    "Create owner": "Создать владельца",
+    "Create an owner account with a username and password. The owner can bind an email after signing in.": "Создайте аккаунт владельца с именем пользователя и паролем. Владелец сможет привязать email после входа.",
+    "Owner username": "Имя пользователя владельца",
+    "Owner password": "Пароль владельца",
+    "Owner account created": "Аккаунт владельца создан",
+    "Username is required": "Введите имя пользователя",
+    "Username must not contain @": "Имя пользователя не должно содержать @",
+    "Username must not contain spaces": "Имя пользователя не должно содержать пробелы",
+    "Username must be at most 20 characters": "Имя пользователя должно быть не длиннее 20 символов",
+    "username is invalid": "Недопустимое имя пользователя",
+    "username is already in use in this tenant": "Это имя пользователя уже используется в этом тенанте",
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "Создан владелец {{username}} (ID пользователя: {{user_id}}) для тенанта {{tenant_id}}"
   }
 }

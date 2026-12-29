@@ -7,6 +7,7 @@ import { Tenants } from '../index'
 
 const listTenants = vi.fn()
 const getTenantDetail = vi.fn()
+const createTenantOwner = vi.fn()
 const upsertSettlementRule = vi.fn()
 const bindTenantDomain = vi.fn()
 
@@ -27,6 +28,7 @@ vi.mock('../api', () => ({
   revokeOwnerInvitation: vi.fn(),
   reissueOwnerInvitation: vi.fn(),
   upsertSettlementRule: (...args: unknown[]) => upsertSettlementRule(...args),
+  createTenantOwner: (...args: unknown[]) => createTenantOwner(...args),
   assignTenantOwner: vi.fn(),
   removeTenantOwner: vi.fn(),
 }))
@@ -176,5 +178,44 @@ describe('Tenants admin page', () => {
         items: [{ type: 'platform', code: 'platform', ratio_bps: 10000 }],
       })
     )
+  })
+
+  it('creates an owner account with username and password', async () => {
+    const user = userEvent.setup()
+    createTenantOwner.mockResolvedValue({})
+    renderTenants()
+    await user.click(await screen.findByText('Acme'))
+    await user.type(
+      await screen.findByPlaceholderText('Owner username'),
+      'owner1'
+    )
+    await user.type(
+      screen.getByPlaceholderText('Owner password'),
+      'Str0ngPass!2026'
+    )
+    await user.click(screen.getByRole('button', { name: 'Create owner' }))
+    await waitFor(() =>
+      expect(createTenantOwner).toHaveBeenCalledWith(2, {
+        username: 'owner1',
+        password: 'Str0ngPass!2026',
+      })
+    )
+  })
+
+  it('rejects an owner username containing @ before calling the API', async () => {
+    const user = userEvent.setup()
+    renderTenants()
+    await user.click(await screen.findByText('Acme'))
+    await user.type(
+      await screen.findByPlaceholderText('Owner username'),
+      'bad@name'
+    )
+    await user.type(
+      screen.getByPlaceholderText('Owner password'),
+      'Str0ngPass!2026'
+    )
+    await user.click(screen.getByRole('button', { name: 'Create owner' }))
+    expect(await screen.findByText('Username must not contain @')).toBeVisible()
+    expect(createTenantOwner).not.toHaveBeenCalled()
   })
 })

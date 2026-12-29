@@ -136,6 +136,7 @@ func TestOldAdminPlatformOnly(t *testing.T) {
 		{http.MethodGet, "/api/models/"},
 		{http.MethodGet, "/api/option/"},
 		{http.MethodGet, "/api/admin/tenants"},
+		{http.MethodPost, "/api/admin/tenants/1/owners"},
 		{http.MethodDelete, "/api/channel/1"},
 		{http.MethodDelete, "/api/channel/disabled"},
 		{http.MethodPost, "/api/channel/batch"},
@@ -174,6 +175,7 @@ func TestTenantOwnerCannotUseAdminRoute(t *testing.T) {
 		{http.MethodGet, "/api/models/"},
 		{http.MethodGet, "/api/option/"},
 		{http.MethodGet, "/api/admin/tenants"},
+		{http.MethodPost, "/api/admin/tenants/1/owners"},
 		{http.MethodGet, "/api/audit"},
 		{http.MethodGet, "/api/status/test"},
 	} {

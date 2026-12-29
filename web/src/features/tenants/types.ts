@@ -47,6 +47,9 @@ export interface TenantMember {
   user_id: number
   role: string
   created_at: number
+  username?: string
+  email?: string
+  status?: number
 }
 
 export interface TenantOwnerInvitation {
@@ -60,6 +63,21 @@ export interface TenantOwnerInvitation {
   accepted_at: number | null
   version: number
   created_at: number
+}
+
+export interface TenantOwnerAccountPayload {
+  username: string
+  password: string
+}
+
+export interface TenantOwnerAccountResult {
+  tenant_id: number
+  user_id: number
+  username: string
+  email: string
+  status: number
+  role: string
+  revoked_invitations: number
 }
 
 export interface TenantOwnerInvitationResult {
