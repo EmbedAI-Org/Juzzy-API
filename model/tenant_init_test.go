@@ -304,3 +304,57 @@ func TestConcurrentSetup(t *testing.T) {
 	assert.Equal(t, common.RoleRootUser, users[0].Role)
 	assert.True(t, common.ValidatePasswordAndHash("Correct-Horse-123!", users[0].Password))
 }
+
+func TestPlatformDomainPointersOnAllNodes(t *testing.T) {
+	setupPlatformInitTest(t)
+	require.NoError(t, InitPlatformData())
+	tenant, err := loadPlatformTenant()
+	require.NoError(t, err)
+	now := common.GetTimestamp()
+	site := TenantDomain{TenantId: &tenant.Id, Host: "site.test", Status: TenantDomainStatusActive, Purpose: TenantDomainPurposeSite, DomainVerifiedAt: &now}
+	api := TenantDomain{TenantId: &tenant.Id, Host: "api.test", Status: TenantDomainStatusActive, Purpose: TenantDomainPurposeAPI, DomainVerifiedAt: &now}
+	require.NoError(t, DB.Create(&site).Error)
+	require.NoError(t, DB.Create(&api).Error)
+	missing := api.Id + 100
+	for _, tc := range []struct {
+		name      string
+		site, api *int64
+		change    map[string]any
+		valid     bool
+	}{
+		{"empty", nil, nil, nil, true},
+		{"valid", &site.Id, &api.Id, nil, true},
+		{"site only", &site.Id, nil, nil, false},
+		{"API only", nil, &api.Id, nil, false},
+		{"swapped", &api.Id, &site.Id, nil, false},
+		{"same", &site.Id, &site.Id, nil, false},
+		{"dangling", &site.Id, &missing, nil, false},
+		{"unverified", &site.Id, &api.Id, map[string]any{"domain_verified_at": nil}, false},
+		{"other tenant", &site.Id, &api.Id, map[string]any{"tenant_id": tenant.Id + 1}, false},
+		{"retired", &site.Id, &api.Id, map[string]any{"status": TenantDomainStatusRetired}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, DB.Model(&Tenant{}).Where("id = ?", tenant.Id).Updates(map[string]any{"active_domain_id": tc.site, "active_api_domain_id": tc.api}).Error)
+			if tc.change != nil {
+				require.NoError(t, DB.Model(&TenantDomain{}).Where("id = ?", api.Id).Updates(tc.change).Error)
+				t.Cleanup(func() { require.NoError(t, DB.Save(&api).Error) })
+			}
+			for _, master := range []bool{false, true} {
+				platformTenantId.Store(0)
+				var err error
+				if master {
+					err = InitPlatformData()
+				} else {
+					_, err = loadPlatformTenant()
+				}
+				if tc.valid {
+					require.NoError(t, err)
+					require.Equal(t, tenant.Id, GetPlatformTenantId())
+				} else {
+					require.Error(t, err)
+					require.Zero(t, GetPlatformTenantId())
+				}
+			}
+		})
+	}
+}

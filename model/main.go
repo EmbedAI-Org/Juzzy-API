@@ -147,7 +147,16 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 	return db, common.DatabaseTypeSQLite, err
 }
 
-func InitDB() (err error) {
+// Opening SQLite applies journal_mode(WAL), which itself needs a write lock.
+// Hold the file lock across open, version checks and migration on every node.
+func InitDB() error {
+	if dsn := os.Getenv("SQL_DSN"); dsn == "" || strings.HasPrefix(dsn, "local") {
+		return withSQLiteSchemaMigrationLock(initPrimaryDB)
+	}
+	return initPrimaryDB()
+}
+
+func initPrimaryDB() error {
 	db, dbType, err := chooseDB("SQL_DSN", false)
 	if err == nil {
 		common.SetMainDatabaseType(dbType)
@@ -192,12 +201,16 @@ func InitDB() (err error) {
 			//_, _ = sqlDB.Exec("ALTER TABLE channels MODIFY model_mapping TEXT;") // TODO: delete this line when most users have upgraded
 		}
 		common.SysLog(common.LogText("database migration started"))
-		return withSchemaMigrationLock(DB, dbType, func() error {
+		migrate := func() error {
 			if err := migrateDB(); err != nil {
 				return err
 			}
 			return InitPlatformData()
-		})
+		}
+		if dbType == common.DatabaseTypeSQLite {
+			return migrate()
+		}
+		return withSchemaMigrationLock(DB, dbType, migrate)
 	} else {
 		common.FatalLog(err)
 	}
@@ -214,6 +227,13 @@ func InitLogDB() (err error) {
 		}
 		return
 	}
+	if strings.HasPrefix(os.Getenv("LOG_SQL_DSN"), "local") {
+		return withSQLiteSchemaMigrationLock(initSeparateLogDB)
+	}
+	return initSeparateLogDB()
+}
+
+func initSeparateLogDB() error {
 	db, dbType, err := chooseDB("LOG_SQL_DSN", true)
 	if err == nil {
 		common.SetLogDatabaseType(dbType)
@@ -240,6 +260,9 @@ func InitLogDB() (err error) {
 			return nil
 		}
 		common.SysLog(common.LogText("database migration started"))
+		if dbType == common.DatabaseTypeSQLite {
+			return migrateLOGDB()
+		}
 		return withSchemaMigrationLock(LOG_DB, dbType, migrateLOGDB)
 	} else {
 		common.FatalLog(err)

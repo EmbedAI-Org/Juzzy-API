@@ -253,6 +253,37 @@ func loadPlatformTenant() (*Tenant, error) {
 		return nil, errors.New("exactly one enabled platform tenant is required")
 	}
 	tenant := &tenants[0]
+	if err := validatePlatformDomains(tenant); err != nil {
+		return nil, err
+	}
 	platformTenantId.Store(tenant.Id)
 	return tenant, nil
+}
+
+// Stage 01 starts without domains. Once configured, both bindings must be usable.
+func validatePlatformDomains(tenant *Tenant) error {
+	site, api := tenant.ActiveDomainId, tenant.ActiveApiDomainId
+	if site == nil && api == nil {
+		return nil
+	}
+	if site == nil || api == nil || *site == *api {
+		return errors.New("platform site and API pointers must both be empty or reference distinct domains")
+	}
+	var domains []TenantDomain
+	if err := DB.Where("id IN ?", []int64{*site, *api}).Find(&domains).Error; err != nil {
+		return err
+	}
+	if len(domains) != 2 {
+		return errors.New("platform site or API domain not found")
+	}
+	for _, d := range domains {
+		purpose := TenantDomainPurposeSite
+		if d.Id == *api {
+			purpose = TenantDomainPurposeAPI
+		}
+		if d.TenantId == nil || *d.TenantId != tenant.Id || d.Purpose != purpose || d.Status != TenantDomainStatusActive || d.DomainVerifiedAt == nil || *d.DomainVerifiedAt <= 0 {
+			return fmt.Errorf("platform %s domain must be owned by platform, verified, active and match its purpose", purpose)
+		}
+	}
+	return nil
 }
