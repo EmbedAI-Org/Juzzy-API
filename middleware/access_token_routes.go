@@ -311,6 +311,26 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/deployments/:id/extend":                  accessTokenScopeRule("deployment:write"),
 	"DELETE /api/deployments/:id":                       accessTokenScopeRule("deployment:write"),
 
+	// router/tenant-router.go: /api/admin/tenants (Root-only, session required)
+	"GET /api/admin/tenants":                                       accessTokenSessionRule,
+	"POST /api/admin/tenants":                                      accessTokenSessionRule,
+	"GET /api/admin/tenants/:id":                                   accessTokenSessionRule,
+	"PUT /api/admin/tenants/:id":                                   accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/disable":                          accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/enable":                           accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/soft-delete":                      accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/domains":                          accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/domains/:domainId/verify/begin":   accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/domains/:domainId/verify/confirm": accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/domains/release":                  accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/domains/transfer":                 accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/owner-invitation":                 accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/owner-invitation/revoke":          accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/owner-invitation/reissue":         accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/settlement-rule":                  accessTokenSessionRule,
+	"POST /api/admin/tenants/:id/members":                          accessTokenSessionRule,
+	"DELETE /api/admin/tenants/:id/members/:userId":                accessTokenSessionRule,
+
 	// router/relay-router.go
 	"POST /pg/chat/completions": accessTokenSessionRule,
 }

@@ -39,19 +39,21 @@ type Tenant struct {
 }
 
 type TenantDomain struct {
-	Id               int64  `json:"id" gorm:"primaryKey"`
-	TenantId         *int64 `json:"tenant_id" gorm:"index"`
-	Host             string `json:"host" gorm:"type:varchar(253);not null;uniqueIndex"`
-	PublicOrigin     string `json:"public_origin" gorm:"type:varchar(512);not null"`
-	Purpose          string `json:"purpose" gorm:"type:varchar(8);not null;index"`
-	GraceUntil       *int64 `json:"grace_until" gorm:"index"`
-	Status           string `json:"status" gorm:"type:varchar(16);not null;index"`
-	DomainVerifiedAt *int64 `json:"domain_verified_at"`
-	FirstEnabledAt   *int64 `json:"first_enabled_at"`
-	RetiredAt        *int64 `json:"retired_at"`
-	Version          int64  `json:"version" gorm:"not null;default:1"`
-	CreatedAt        int64  `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt        int64  `json:"updated_at" gorm:"autoUpdateTime"`
+	Id                    int64  `json:"id" gorm:"primaryKey"`
+	TenantId              *int64 `json:"tenant_id" gorm:"index"`
+	Host                  string `json:"host" gorm:"type:varchar(253);not null;uniqueIndex"`
+	PublicOrigin          string `json:"public_origin" gorm:"type:varchar(512);not null"`
+	Purpose               string `json:"purpose" gorm:"type:varchar(8);not null;index"`
+	GraceUntil            *int64 `json:"grace_until" gorm:"index"`
+	Status                string `json:"status" gorm:"type:varchar(16);not null;index"`
+	DomainVerifiedAt      *int64 `json:"domain_verified_at"`
+	FirstEnabledAt        *int64 `json:"first_enabled_at"`
+	RetiredAt             *int64 `json:"retired_at"`
+	VerificationTokenHash string `json:"-" gorm:"type:char(64)"`
+	VerificationExpiresAt *int64 `json:"verification_expires_at"`
+	Version               int64  `json:"version" gorm:"not null;default:1"`
+	CreatedAt             int64  `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt             int64  `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 type TenantMember struct {
