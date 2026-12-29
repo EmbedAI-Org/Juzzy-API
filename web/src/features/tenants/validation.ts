@@ -79,12 +79,9 @@ export const tenantCreateSchema = z
       }
       return
     }
+    // Path mode: no domain is required. Domain validation stays available for
+    // legacy callers that still submit a prefix or host pair.
     if (value.site_host === '' && value.api_host === '') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['site_host'],
-        message: tenantValidationMessageKeys.domainRequired,
-      })
       return
     }
     if (value.site_host === '' || value.api_host === '') {

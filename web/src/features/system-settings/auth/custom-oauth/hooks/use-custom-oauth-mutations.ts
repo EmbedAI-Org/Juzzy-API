@@ -29,13 +29,14 @@ import {
   discoverOIDCEndpoints,
 } from '../api'
 import type { CustomOAuthProvider, DiscoveryResponse } from '../types'
+import { STATUS_QUERY_KEY } from '@/lib/status-query'
 
 function useInvalidateOnSuccess() {
   const queryClient = useQueryClient()
   return {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['custom-oauth-providers'] })
-      queryClient.invalidateQueries({ queryKey: ['status'] })
+      queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY })
     },
   }
 }

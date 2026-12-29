@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { withTenantPath } from '@/lib/tenant-path'
 import { api, getFreshAuthHeaders, type ApiRequestConfig } from '@/lib/api'
 import { createServerError } from '@/lib/server-error-message'
 
@@ -102,7 +103,7 @@ export async function exportLogs(
     params as unknown as Record<string, unknown>
   )
   const response = await fetch(
-    `${buildApiPath('/api/log', isAdmin)}/export?${queryParams}`,
+    withTenantPath(`${buildApiPath('/api/log', isAdmin)}/export?${queryParams}`),
     {
       credentials: 'include',
       headers: await getFreshAuthHeaders(),

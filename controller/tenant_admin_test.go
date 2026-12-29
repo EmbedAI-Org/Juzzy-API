@@ -110,8 +110,11 @@ func TestCreateTenantRejectsPlatformAndInvalidInput(t *testing.T) {
 	assert.ErrorIs(t, err, model.ErrTenantCodeInvalid)
 	_, _, err = model.CreateTenant(model.CreateTenantInput{Code: "acme", Type: model.TenantTypeDistributor, Name: "acme", Prefix: "acme-api", RootDomain: "example.test"})
 	assert.ErrorIs(t, err, model.ErrTenantDomainInvalid)
-	_, domains, err := model.CreateTenant(model.CreateTenantInput{Code: "empty", Type: model.TenantTypeDistributor, Name: "Empty"})
-	assert.ErrorIs(t, err, model.ErrTenantDomainInvalid)
+	_, _, err = model.CreateTenant(model.CreateTenantInput{Code: "api", Type: model.TenantTypeDistributor, Name: "Reserved"})
+	assert.ErrorIs(t, err, model.ErrTenantCodeReserved)
+	emptyTenant, domains, err := model.CreateTenant(model.CreateTenantInput{Code: "empty", Type: model.TenantTypeDistributor, Name: "Empty"})
+	require.NoError(t, err)
+	assert.Equal(t, "empty", emptyTenant.Code)
 	assert.Empty(t, domains)
 
 	tenant, domains, err := model.CreateTenant(model.CreateTenantInput{
@@ -150,9 +153,9 @@ func TestEnableTenantGateAndLifecycle(t *testing.T) {
 		assert.Nil(t, domain.DomainVerifiedAt)
 	}
 
-	// Without verified domains, enable fails.
+	// Path mode: domain bindings are optional, so enable reaches the owner gate.
 	_, err = model.EnableTenant(tenant.Id)
-	assert.ErrorIs(t, err, model.ErrDomainNotVerified)
+	assert.ErrorIs(t, err, model.ErrTenantOwnerRequired)
 
 	// Verify both domains through the challenge flow: still pending until enable.
 	for _, domain := range domains {

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -34,6 +35,7 @@ var (
 	ErrTenantNotFound               = errors.New("tenant not found")
 	ErrTenantCodeExists             = errors.New("tenant code already exists")
 	ErrTenantCodeInvalid            = errors.New("tenant code is invalid")
+	ErrTenantCodeReserved           = errors.New("tenant code is reserved")
 	ErrTenantTypeInvalid            = errors.New("tenant type is invalid")
 	ErrTenantCodeImmutable          = errors.New("tenant code cannot be changed")
 	ErrTenantTypeImmutable          = errors.New("tenant type cannot be changed")
@@ -69,6 +71,43 @@ var (
 
 var tenantCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
 var tenantPrefixPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// reservedTenantCodes lists every first path segment already used by the
+// backend or dashboard frontend, plus the Midjourney relay mode names. A tenant
+// code becomes the first URL path segment in path mode, so it may never
+// collide with a built-in route.
+var reservedTenantCodes = []string{
+	"api", "v1", "v1beta", "pg", "mj", "dashboard", "assets",
+	"health", "healthz", "ready", "readyz",
+	"fast", "relax", "turbo", "stealth", "niji",
+	"docs", "login", "logout", "forbidden", "console",
+	"sign-in", "sign-up", "register", "forgot-password", "reset", "oauth", "otp",
+	"user", "owner-invitation", "about", "pricing", "rankings", "privacy-policy",
+	"user-agreement", "setup",
+	"channels", "keys", "models", "playground", "profile", "redemption-codes",
+	"request-processing", "security", "subscriptions", "system-info",
+	"system-settings", "task-plugins", "tenant", "tenants", "usage-logs", "users",
+	"wallet", "errors", "chat2link", "401", "403", "404", "500", "503",
+	"favicon.ico", "robots.txt", "manifest.json",
+}
+
+// ReservedTenantCodes returns a copy of the reserved top-level path segments.
+func ReservedTenantCodes() []string {
+	out := make([]string, len(reservedTenantCodes))
+	copy(out, reservedTenantCodes)
+	return out
+}
+
+// IsReservedTenantCode reports whether code is a reserved top-level path.
+func IsReservedTenantCode(code string) bool {
+	code = normalizeTenantCode(code)
+	for _, reserved := range reservedTenantCodes {
+		if code == reserved {
+			return true
+		}
+	}
+	return false
+}
 
 // CreateTenantInput carries the Root-controlled fields for creating a new
 // distributor or compute-center tenant. Platform creation is always rejected.
@@ -299,6 +338,9 @@ func CreateTenant(input CreateTenantInput) (*Tenant, []TenantDomain, error) {
 	if !tenantCodePattern.MatchString(code) {
 		return nil, nil, ErrTenantCodeInvalid
 	}
+	if IsReservedTenantCode(code) {
+		return nil, nil, ErrTenantCodeReserved
+	}
 	if err := validateTenantType(input.Type); err != nil {
 		return nil, nil, err
 	}
@@ -344,9 +386,9 @@ func CreateTenant(input CreateTenantInput) (*Tenant, []TenantDomain, error) {
 		if siteHost == apiHost {
 			return nil, nil, ErrTenantDomainInvalid
 		}
-	} else {
-		return nil, nil, ErrTenantDomainInvalid
 	}
+	// Phase 3 path mode: no domain is required. Empty prefix/hosts creates the
+	// tenant with no domain rows; the tenant is reached at /<code>.
 
 	var tenant Tenant
 	var domains []TenantDomain
@@ -597,56 +639,68 @@ func EnableTenant(id int64) (*Tenant, error) {
 			// Re-validate gates even when already enabled so corrupted state is caught.
 			return ErrTenantAlreadyEnabled
 		}
+		// Domain bindings are optional in path mode. A broken pointer (only one
+		// side set, or pointing at a foreign/unverified row) is still rejected.
+		if (tenant.ActiveDomainId == nil) != (tenant.ActiveApiDomainId == nil) {
+			return ErrDomainPointerMismatch
+		}
+		firstEnable := tenant.ActiveDomainId == nil && tenant.ActiveApiDomainId == nil
 		var siteDomain, apiDomain *TenantDomain
-		var err error
-		siteDomain, err = activeDomainForPurposeTx(tx, &tenant, TenantDomainPurposeSite)
-		if err != nil {
-			return err
-		}
-		apiDomain, err = activeDomainForPurposeTx(tx, &tenant, TenantDomainPurposeAPI)
-		if err != nil {
-			return err
-		}
-		firstEnable := siteDomain == nil && apiDomain == nil
 		if firstEnable {
-			siteDomain, err = verifiedPendingDomainTx(tx, tenant.Id, TenantDomainPurposeSite)
+			pendingSite, err := verifiedPendingDomainTx(tx, tenant.Id, TenantDomainPurposeSite)
 			if err != nil {
 				return err
 			}
-			apiDomain, err = verifiedPendingDomainTx(tx, tenant.Id, TenantDomainPurposeAPI)
+			pendingAPI, err := verifiedPendingDomainTx(tx, tenant.Id, TenantDomainPurposeAPI)
 			if err != nil {
 				return err
 			}
-		}
-		if siteDomain == nil || apiDomain == nil {
-			return ErrDomainNotVerified
-		}
-		if siteDomain.Id == apiDomain.Id || siteDomain.Purpose != TenantDomainPurposeSite || apiDomain.Purpose != TenantDomainPurposeAPI {
-			return ErrDomainPurposeInvalid
-		}
-		if !tenantDomainVerified(siteDomain) || !tenantDomainVerified(apiDomain) {
-			return ErrDomainNotVerified
-		}
-		if !firstEnable {
+			// Legacy domain mode: activate the verified pair when both exist.
+			// Without them the tenant still enables in path mode with empty
+			// domain pointers.
+			if pendingSite != nil && pendingAPI != nil {
+				siteDomain, apiDomain = pendingSite, pendingAPI
+			}
+		} else {
+			var err error
+			siteDomain, err = activeDomainForPurposeTx(tx, &tenant, TenantDomainPurposeSite)
+			if err != nil {
+				return err
+			}
+			apiDomain, err = activeDomainForPurposeTx(tx, &tenant, TenantDomainPurposeAPI)
+			if err != nil {
+				return err
+			}
+			if siteDomain == nil || apiDomain == nil {
+				return ErrDomainPointerMismatch
+			}
 			if siteDomain.Status != TenantDomainStatusActive || apiDomain.Status != TenantDomainStatusActive {
 				return ErrDomainPointerMismatch
 			}
 		}
-		if firstEnable {
-			for _, domain := range []*TenantDomain{siteDomain, apiDomain} {
-				result := tx.Model(&TenantDomain{}).Where("id = ? AND version = ?", domain.Id, domain.Version).Updates(map[string]any{
-					"status":           TenantDomainStatusActive,
-					"grace_until":      nil,
-					"retired_at":       nil,
-					"first_enabled_at": firstEnabledOrNow(domain.FirstEnabledAt, now),
-					"updated_at":       now,
-					"version":          domain.Version + 1,
-				})
-				if result.Error != nil {
-					return result.Error
-				}
-				if result.RowsAffected != 1 {
-					return ErrDomainVersionConflict
+		if siteDomain != nil && apiDomain != nil {
+			if siteDomain.Id == apiDomain.Id || siteDomain.Purpose != TenantDomainPurposeSite || apiDomain.Purpose != TenantDomainPurposeAPI {
+				return ErrDomainPurposeInvalid
+			}
+			if !tenantDomainVerified(siteDomain) || !tenantDomainVerified(apiDomain) {
+				return ErrDomainNotVerified
+			}
+			if firstEnable {
+				for _, domain := range []*TenantDomain{siteDomain, apiDomain} {
+					result := tx.Model(&TenantDomain{}).Where("id = ? AND version = ?", domain.Id, domain.Version).Updates(map[string]any{
+						"status":           TenantDomainStatusActive,
+						"grace_until":      nil,
+						"retired_at":       nil,
+						"first_enabled_at": firstEnabledOrNow(domain.FirstEnabledAt, now),
+						"updated_at":       now,
+						"version":          domain.Version + 1,
+					})
+					if result.Error != nil {
+						return result.Error
+					}
+					if result.RowsAffected != 1 {
+						return ErrDomainVersionConflict
+					}
 				}
 			}
 		}
@@ -665,7 +719,7 @@ func EnableTenant(id int64) (*Tenant, error) {
 			return ErrTenantDefaultRuleRequired
 		}
 		updates := map[string]any{"status": TenantStatusEnabled, "updated_at": now}
-		if firstEnable {
+		if firstEnable && siteDomain != nil && apiDomain != nil {
 			updates["active_domain_id"] = siteDomain.Id
 			updates["active_api_domain_id"] = apiDomain.Id
 		}
@@ -673,7 +727,7 @@ func EnableTenant(id int64) (*Tenant, error) {
 			return err
 		}
 		tenant.Status = TenantStatusEnabled
-		if firstEnable {
+		if firstEnable && siteDomain != nil && apiDomain != nil {
 			tenant.ActiveDomainId = &siteDomain.Id
 			tenant.ActiveApiDomainId = &apiDomain.Id
 		}
@@ -1189,6 +1243,22 @@ func verifiedSiteDomainForActivationTx(tx *gorm.DB, tenantID int64) (*TenantDoma
 	return &domain, nil
 }
 
+// ownerInvitationSiteTx returns the verified site host when the tenant has a
+// legacy domain binding, otherwise the path-mode site origin ServerAddress/code.
+func ownerInvitationSiteTx(tx *gorm.DB, tenant *Tenant) (string, string, error) {
+	if tenant == nil || tenant.Id <= 0 {
+		return "", "", ErrTenantNotFound
+	}
+	siteDomain, err := verifiedSiteDomainForActivationTx(tx, tenant.Id)
+	if err == nil {
+		return siteDomain.Host, siteDomain.PublicOrigin, nil
+	}
+	if !errors.Is(err, ErrTenantSiteDomainRequired) {
+		return "", "", err
+	}
+	return "", strings.TrimRight(system_setting.ServerAddress, "/") + "/" + tenant.Code, nil
+}
+
 func hostMatchesTenantSiteTx(tx *gorm.DB, tenantID int64, host string) (*TenantDomain, error) {
 	normalized := NormalizeTenantHost(host)
 	if normalized == "" {
@@ -1256,7 +1326,7 @@ func CreateOwnerInvitation(tenantID int64, email string, operatorID int) (*Owner
 		if tenant.Type == TenantTypePlatform {
 			return ErrPlatformTenantProtected
 		}
-		siteDomain, err := verifiedSiteDomainForActivationTx(tx, tenantID)
+		siteHost, siteOrigin, err := ownerInvitationSiteTx(tx, &tenant)
 		if err != nil {
 			return err
 		}
@@ -1324,8 +1394,8 @@ func CreateOwnerInvitation(tenantID int64, email string, operatorID int) (*Owner
 			User:           &user,
 			Token:          rawToken,
 			ActivationPath: "/owner-invitation?token=" + rawToken,
-			SiteHost:       siteDomain.Host,
-			SiteOrigin:     siteDomain.PublicOrigin,
+			SiteHost:       siteHost,
+			SiteOrigin:     siteOrigin,
 			ExpiresAt:      invitation.ExpiresAt,
 		}
 		return nil
@@ -1514,7 +1584,7 @@ func ReissueOwnerInvitation(tenantID int64, operatorID int) (*OwnerInvitationRes
 		if tenant.Type == TenantTypePlatform {
 			return ErrPlatformTenantProtected
 		}
-		siteDomain, err := verifiedSiteDomainForActivationTx(tx, tenantID)
+		siteHost, siteOrigin, err := ownerInvitationSiteTx(tx, &tenant)
 		if err != nil {
 			return err
 		}
@@ -1545,8 +1615,8 @@ func ReissueOwnerInvitation(tenantID int64, operatorID int) (*OwnerInvitationRes
 			User:           &user,
 			Token:          rawToken,
 			ActivationPath: "/owner-invitation?token=" + rawToken,
-			SiteHost:       siteDomain.Host,
-			SiteOrigin:     siteDomain.PublicOrigin,
+			SiteHost:       siteHost,
+			SiteOrigin:     siteOrigin,
 			ExpiresAt:      invitation.ExpiresAt,
 		}
 		return nil
@@ -1587,8 +1657,16 @@ func lookupPendingOwnerInvitationTx(tx *gorm.DB, tenantID int64, token string, h
 		}
 		return nil, nil, err
 	}
-	if _, err := hostMatchesTenantSiteTx(tx, tenant.Id, host); err != nil {
+	siteHost, _, err := ownerInvitationSiteTx(tx, &tenant)
+	if err != nil {
 		return nil, nil, err
+	}
+	// Path-mode tenants have no bound site domain; the invitation token itself
+	// scopes activation to the tenant path.
+	if siteHost != "" {
+		if _, err := hostMatchesTenantSiteTx(tx, tenant.Id, host); err != nil {
+			return nil, nil, err
+		}
 	}
 	var user User
 	if err := tx.First(&user, invitation.UserId).Error; err != nil {

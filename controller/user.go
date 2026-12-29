@@ -203,7 +203,7 @@ func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin
 func writeLoginResponse(c *gin.Context, user *model.User, bundle *service.AuthBundle) {
 	c.Set("login_method", bundle.Session.LoginMethod)
 	model.UpdateUserLastLoginAt(user.Id)
-	service.WriteRefreshCookie(c, bundle.RefreshToken)
+	service.WriteRefreshCookieForTenant(c, bundle.RefreshToken, tenantCookieCode(c))
 	setAuthNoStore(c)
 	recordLoginAudit(user, c)
 	c.JSON(http.StatusOK, gin.H{
@@ -1016,7 +1016,7 @@ func DeleteSelf(c *gin.Context) {
 		revokedAccessTokens = 0
 	}
 	succeeded = true
-	service.ClearRefreshCookie(c)
+	service.ClearRefreshCookieForTenant(c, tenantCookieCode(c))
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

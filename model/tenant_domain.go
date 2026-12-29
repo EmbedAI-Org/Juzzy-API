@@ -44,6 +44,23 @@ func GetTenantById(id int64) (*Tenant, error) {
 	return &tenant, nil
 }
 
+// GetTenantByCode resolves a tenant from its stable public code (the first
+// URL path segment in path mode). Soft-deleted tenants are excluded.
+func GetTenantByCode(code string) (*Tenant, error) {
+	code = normalizeTenantCode(code)
+	if code == "" {
+		return nil, ErrTenantNotFound
+	}
+	var tenant Tenant
+	if err := DB.Where("code = ?", code).First(&tenant).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrTenantNotFound
+		}
+		return nil, err
+	}
+	return &tenant, nil
+}
+
 func GetTenantDomainById(id int64) (*TenantDomain, error) {
 	if id <= 0 {
 		return nil, ErrDomainNotFound

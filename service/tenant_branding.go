@@ -32,8 +32,13 @@ func TenantPublicOrigin(tenantID int64) string {
 					return strings.TrimRight(domain.PublicOrigin, "/")
 				}
 			}
+			base := strings.TrimRight(system_setting.ServerAddress, "/")
 			if tenant.Type == model.TenantTypePlatform && tenant.ActiveDomainId == nil && tenant.ActiveApiDomainId == nil {
-				return strings.TrimRight(system_setting.ServerAddress, "/")
+				return base
+			}
+			// Path mode (phase 3 default): tenant links live under /<code>.
+			if tenant.Code != "" {
+				return base + "/" + tenant.Code
 			}
 			return ""
 		}

@@ -8021,6 +8021,12 @@
     "Username must be at most 20 characters": "Le nom d'utilisateur ne doit pas dépasser 20 caractères",
     "username is invalid": "Le nom d'utilisateur est invalide",
     "username is already in use in this tenant": "Ce nom d'utilisateur est déjà utilisé dans ce locataire",
-    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "Propriétaire {{username}} (ID utilisateur : {{user_id}}) créé pour le locataire {{tenant_id}}"
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "Propriétaire {{username}} (ID utilisateur : {{user_id}}) créé pour le locataire {{tenant_id}}",
+    "Tenant address": "Adresse du locataire",
+    "Tenants are reached by URL path. Domains are disabled in the first release.": "Les locataires sont accessibles par chemin URL. Les domaines sont désactivés dans la première version.",
+    "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.": "L'activation nécessite au moins un propriétaire actif et une règle de répartition par défaut valide totalisant 10000 points de base.",
+    "Code (identifier)": "Identifiant",
+    "tenant code is reserved": "Le code du locataire est réservé",
+    "tenant content must be filtered Markdown without raw HTML or embedded pages": "Le contenu locataire ne prend en charge que le Markdown filtré, sans HTML brut ni pages intégrées"
   }
 }

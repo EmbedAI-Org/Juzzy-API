@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -443,4 +444,33 @@ func TestUserAuthVersionInvalidatesExistingSession(t *testing.T) {
 	assert.ErrorIs(t, err, ErrLoginSessionRevoked)
 	_, err = CreateLoginSessionAtAuthVersion(user.Id, identity.UserAuthVersion, "2fa", "127.0.0.1", "test-agent")
 	assert.ErrorIs(t, err, ErrLoginSessionRevoked, "a pending 2FA flow must not survive an auth-version change")
+}
+
+func TestTenantScopedSessionCookieNamesAndPaths(t *testing.T) {
+	assert.Equal(t, RefreshCookieName, RefreshCookieNameForTenant(""))
+	assert.Equal(t, SessionHintCookieName, SessionHintCookieNameForTenant(""))
+	assert.Equal(t, "new_api_refresh_acme", RefreshCookieNameForTenant("acme"))
+	assert.Equal(t, "new_api_refresh_my_tenant", RefreshCookieNameForTenant("my-tenant"))
+	assert.Equal(t, "new_api_has_session_my_tenant", SessionHintCookieNameForTenant("my-tenant"))
+	assert.Equal(t, "/api/user/auth", RefreshCookiePathForTenant(""))
+	assert.Equal(t, "/my-tenant", RefreshCookiePathForTenant("my-tenant"))
+	assert.Equal(t, "/", SessionHintCookiePathForTenant(""))
+	assert.Equal(t, "/my-tenant", SessionHintCookiePathForTenant("my-tenant"))
+}
+
+func TestTenantPublicOriginUsesPathPrefixWithoutDomains(t *testing.T) {
+	user := setupAuthSessionTestDB(t)
+	previousAddress := system_setting.ServerAddress
+	system_setting.ServerAddress = "http://panel.test:3000/"
+	t.Cleanup(func() { system_setting.ServerAddress = previousAddress })
+
+	tenant := &model.Tenant{Code: "acme", Type: model.TenantTypeDistributor, Name: "Acme", Status: model.TenantStatusEnabled}
+	require.NoError(t, model.DB.Create(tenant).Error)
+	platformID := model.ResolvePlatformTenantId()
+	require.Greater(t, platformID, int64(0))
+	assert.Equal(t, "http://panel.test:3000/acme", TenantPublicOrigin(tenant.Id))
+	assert.Equal(t, "http://panel.test:3000", TenantPublicOrigin(platformID))
+
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("tenant_id", tenant.Id).Error)
+	assert.Equal(t, "http://panel.test:3000/acme", TenantPublicOriginForUser(user.Id))
 }

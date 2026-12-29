@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { tenantScopedKey } from '@/lib/tenant-path'
 
 interface NotificationState {
   // Last read Notice content signature (full trimmed message)
@@ -77,9 +78,11 @@ export const useNotificationStore = create<NotificationState>()(
       },
     }),
     {
-      name: `notification-storage:${
-        typeof window === 'undefined' ? 'server' : window.location.host
-      }`,
+      name: tenantScopedKey(
+        `notification-storage:${
+          typeof window === 'undefined' ? 'server' : window.location.host
+        }`
+      ),
       partialize: (state) => ({
         lastReadNotice: state.lastReadNotice,
         readAnnouncementKeys: state.readAnnouncementKeys,

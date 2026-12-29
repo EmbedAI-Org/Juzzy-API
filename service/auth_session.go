@@ -22,6 +22,49 @@ const SessionHintCookieName = "new_api_has_session"
 // SessionHintCookieValue is the only value the hint ever carries.
 const SessionHintCookieValue = "1"
 
+func normalizeSessionTenantCode(tenantCode string) string {
+	return strings.TrimSpace(strings.ToLower(tenantCode))
+}
+
+// RefreshCookieNameForTenant returns the refresh cookie name for a path-mode
+// tenant. The platform/root entry keeps the original name.
+func RefreshCookieNameForTenant(tenantCode string) string {
+	code := normalizeSessionTenantCode(tenantCode)
+	if code == "" {
+		return RefreshCookieName
+	}
+	return RefreshCookieName + "_" + strings.ReplaceAll(code, "-", "_")
+}
+
+// SessionHintCookieNameForTenant mirrors RefreshCookieNameForTenant.
+func SessionHintCookieNameForTenant(tenantCode string) string {
+	code := normalizeSessionTenantCode(tenantCode)
+	if code == "" {
+		return SessionHintCookieName
+	}
+	return SessionHintCookieName + "_" + strings.ReplaceAll(code, "-", "_")
+}
+
+// RefreshCookiePathForTenant scopes the refresh cookie to /<code> for
+// path-mode tenants, and keeps the legacy path for the platform entry.
+func RefreshCookiePathForTenant(tenantCode string) string {
+	code := normalizeSessionTenantCode(tenantCode)
+	if code == "" {
+		return "/api/user/auth"
+	}
+	return "/" + code
+}
+
+// SessionHintCookiePathForTenant scopes the hint cookie to /<code> in path
+// mode so a tenant cannot read another tenant's hint.
+func SessionHintCookiePathForTenant(tenantCode string) string {
+	code := normalizeSessionTenantCode(tenantCode)
+	if code == "" {
+		return "/"
+	}
+	return "/" + code
+}
+
 var (
 	ErrLoginSessionInvalid  = errors.New("login session is invalid")
 	ErrLoginSessionRevoked  = errors.New("login session is revoked")
@@ -395,6 +438,12 @@ func ListLoginSessions(userID int, currentSID string) ([]LoginSessionView, error
 }
 
 func WriteRefreshCookie(c *gin.Context, rawToken string) {
+	WriteRefreshCookieForTenant(c, rawToken, "")
+}
+
+// WriteRefreshCookieForTenant writes the refresh cookie using a tenant-scoped
+// name and Path (Path=/<code>) in path mode.
+func WriteRefreshCookieForTenant(c *gin.Context, rawToken, tenantCode string) {
 	expiresAt := time.Now().Add(LoginSessionTTL)
 	if sid, _, ok := splitRefreshToken(rawToken); ok {
 		if session, err := model.GetUserSessionCached(sid); err == nil && session.ExpiresAt > time.Now().Unix() {
@@ -403,30 +452,34 @@ func WriteRefreshCookie(c *gin.Context, rawToken string) {
 	}
 	maxAge := max(int(time.Until(expiresAt)/time.Second), 1)
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     RefreshCookieName,
+		Name:     RefreshCookieNameForTenant(tenantCode),
 		Value:    rawToken,
-		Path:     "/api/user/auth",
+		Path:     RefreshCookiePathForTenant(tenantCode),
 		MaxAge:   maxAge,
 		Expires:  expiresAt,
 		HttpOnly: true,
 		Secure:   common.SessionCookieSecure,
 		SameSite: http.SameSiteStrictMode,
 	})
-	writeSessionHintCookie(c, maxAge, expiresAt)
+	writeSessionHintCookie(c, tenantCode, maxAge, expiresAt)
 }
 
 func ClearRefreshCookie(c *gin.Context) {
+	ClearRefreshCookieForTenant(c, "")
+}
+
+func ClearRefreshCookieForTenant(c *gin.Context, tenantCode string) {
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     RefreshCookieName,
+		Name:     RefreshCookieNameForTenant(tenantCode),
 		Value:    "",
-		Path:     "/api/user/auth",
+		Path:     RefreshCookiePathForTenant(tenantCode),
 		MaxAge:   -1,
 		Expires:  time.Unix(1, 0),
 		HttpOnly: true,
 		Secure:   common.SessionCookieSecure,
 		SameSite: http.SameSiteStrictMode,
 	})
-	clearSessionHintCookie(c)
+	clearSessionHintCookie(c, tenantCode)
 }
 
 // writeSessionHintCookie mirrors the Refresh Cookie's lifetime with a
@@ -446,11 +499,11 @@ func ClearRefreshCookie(c *gin.Context) {
 // why it lives inside these two helpers rather than at their call sites: both
 // cookies then ride the same response with the same expiry, and no login path
 // can set one without the other.
-func writeSessionHintCookie(c *gin.Context, maxAge int, expiresAt time.Time) {
+func writeSessionHintCookie(c *gin.Context, tenantCode string, maxAge int, expiresAt time.Time) {
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     SessionHintCookieName,
+		Name:     SessionHintCookieNameForTenant(tenantCode),
 		Value:    SessionHintCookieValue,
-		Path:     "/",
+		Path:     SessionHintCookiePathForTenant(tenantCode),
 		MaxAge:   maxAge,
 		Expires:  expiresAt,
 		HttpOnly: false,
@@ -459,11 +512,11 @@ func writeSessionHintCookie(c *gin.Context, maxAge int, expiresAt time.Time) {
 	})
 }
 
-func clearSessionHintCookie(c *gin.Context) {
+func clearSessionHintCookie(c *gin.Context, tenantCode string) {
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     SessionHintCookieName,
+		Name:     SessionHintCookieNameForTenant(tenantCode),
 		Value:    "",
-		Path:     "/",
+		Path:     SessionHintCookiePathForTenant(tenantCode),
 		MaxAge:   -1,
 		Expires:  time.Unix(1, 0),
 		HttpOnly: false,

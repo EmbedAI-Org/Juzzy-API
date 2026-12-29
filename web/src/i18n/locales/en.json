@@ -8021,6 +8021,12 @@
     "Username must be at most 20 characters": "Username must be at most 20 characters",
     "username is invalid": "username is invalid",
     "username is already in use in this tenant": "username is already in use in this tenant",
-    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}"
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}",
+    "Tenant address": "Tenant address",
+    "Tenants are reached by URL path. Domains are disabled in the first release.": "Tenants are reached by URL path. Domains are disabled in the first release.",
+    "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.": "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.",
+    "Code (identifier)": "Code (identifier)",
+    "tenant code is reserved": "tenant code is reserved",
+    "tenant content must be filtered Markdown without raw HTML or embedded pages": "tenant content must be filtered Markdown without raw HTML or embedded pages"
   }
 }

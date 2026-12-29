@@ -20,7 +20,8 @@ import (
 func writeTenantOwnerError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, model.ErrTenantSettingUnknown), errors.Is(err, model.ErrTenantSettingInvalidValue),
-		errors.Is(err, model.ErrTenantSettingInvalid), errors.Is(err, model.ErrTenantSettingsPayloadInvalid):
+		errors.Is(err, model.ErrTenantSettingInvalid), errors.Is(err, model.ErrTenantSettingsPayloadInvalid),
+		errors.Is(err, model.ErrTenantSettingUnsafeContent):
 		common.ApiErrorStatus(c, http.StatusBadRequest, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantSettingReadOnly), errors.Is(err, model.ErrTenantSettingGlobalOnly),
 		errors.Is(err, model.ErrTenantChannelTypeNotAllowed), errors.Is(err, model.ErrTenantPricingReadOnly):

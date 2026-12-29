@@ -8021,6 +8021,12 @@
     "Username must be at most 20 characters": "Имя пользователя должно быть не длиннее 20 символов",
     "username is invalid": "Недопустимое имя пользователя",
     "username is already in use in this tenant": "Это имя пользователя уже используется в этом тенанте",
-    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "Создан владелец {{username}} (ID пользователя: {{user_id}}) для тенанта {{tenant_id}}"
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "Создан владелец {{username}} (ID пользователя: {{user_id}}) для тенанта {{tenant_id}}",
+    "Tenant address": "Адрес арендатора",
+    "Tenants are reached by URL path. Domains are disabled in the first release.": "Арендаторы доступны по URL-пути. Домены отключены в первом выпуске.",
+    "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.": "Для включения нужен хотя бы один активный владелец и действующее правило распределения по умолчанию на 10000 б.п.",
+    "Code (identifier)": "Идентификатор",
+    "tenant code is reserved": "Код арендатора зарезервирован",
+    "tenant content must be filtered Markdown without raw HTML or embedded pages": "Контент арендатора допускает только отфильтрованный Markdown без необработанного HTML и встроенных страниц"
   }
 }

@@ -24,6 +24,7 @@ import { PublicLayout } from '@/components/layout'
 import { RichContent } from '@/components/rich-content'
 import { Skeleton } from '@/components/ui/skeleton'
 import { isHttpUrl, isLikelyHtml } from '@/lib/content-format'
+import { tenantCode } from '@/lib/tenant-path'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { getAboutContent } from './api'
@@ -122,8 +123,9 @@ export function About() {
 
   const rawContent = data?.data?.trim() ?? ''
   const hasContent = rawContent.length > 0
-  const isUrl = hasContent && isHttpUrl(rawContent)
-  const contentIsHtml = hasContent && isLikelyHtml(rawContent)
+  const tenantSafe = tenantCode() !== ''
+  const isUrl = !tenantSafe && hasContent && isHttpUrl(rawContent)
+  const contentIsHtml = !tenantSafe && hasContent && isLikelyHtml(rawContent)
 
   if (isLoading) {
     return (
@@ -177,6 +179,7 @@ export function About() {
       <div className='mx-auto max-w-6xl px-4 py-8'>
         <RichContent
           mode='markdown'
+          tenantSafe={tenantSafe}
           content={rawContent}
           className='prose-neutral dark:prose-invert max-w-none'
         />

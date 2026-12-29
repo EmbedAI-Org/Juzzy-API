@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
@@ -26,6 +27,7 @@ var tenantTranslatedErrors = []error{
 	model.ErrTenantNotFound,
 	model.ErrTenantCodeExists,
 	model.ErrTenantCodeInvalid,
+	model.ErrTenantCodeReserved,
 	model.ErrTenantTypeInvalid,
 	model.ErrTenantCodeImmutable,
 	model.ErrTenantTypeImmutable,
@@ -73,6 +75,7 @@ var tenantTranslatedErrors = []error{
 	model.ErrTenantSettingGlobalOnly,
 	model.ErrTenantSettingInvalidValue,
 	model.ErrTenantSettingInvalid,
+	model.ErrTenantSettingUnsafeContent,
 	model.ErrTenantSettingsPayloadInvalid,
 	model.ErrTenantChannelTypeNotAllowed,
 	model.ErrTenantChannelNotImplemented,
@@ -116,7 +119,7 @@ func writeTenantAdminError(c *gin.Context, err error) {
 		errors.Is(err, model.ErrOwnerInvitationNotPending), errors.Is(err, model.ErrOwnerAlreadyAssigned),
 		errors.Is(err, model.ErrOwnerUsernameInUse):
 		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
-	case errors.Is(err, model.ErrTenantCodeInvalid), errors.Is(err, model.ErrTenantTypeInvalid),
+	case errors.Is(err, model.ErrTenantCodeInvalid), errors.Is(err, model.ErrTenantCodeReserved), errors.Is(err, model.ErrTenantTypeInvalid),
 		errors.Is(err, model.ErrTenantDomainInvalid), errors.Is(err, model.ErrDomainOwnershipMismatch),
 		errors.Is(err, model.ErrDomainPurposeInvalid), errors.Is(err, model.ErrDomainNotVerified),
 		errors.Is(err, model.ErrDomainPointerMismatch), errors.Is(err, model.ErrDomainNotTransferable),
@@ -127,6 +130,7 @@ func writeTenantAdminError(c *gin.Context, err error) {
 		errors.Is(err, common.ErrAccountPasswordLength), errors.Is(err, common.ErrPasswordLegacyLimit),
 		errors.Is(err, model.ErrLastOwnerRemoval),
 		errors.Is(err, model.ErrSettlementRuleInvalid), errors.Is(err, model.ErrSettlementRuleContinuity),
+		errors.Is(err, model.ErrTenantSettingUnsafeContent),
 		errors.Is(err, model.ErrTenantSiteDomainRequired), errors.Is(err, model.ErrTenantOwnerRequired),
 		errors.Is(err, model.ErrTenantDefaultRuleRequired), errors.Is(err, model.ErrTenantAlreadyEnabled),
 		errors.Is(err, model.ErrOwnerInvitationExpired):
@@ -344,6 +348,22 @@ func TransferTenantDomain(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"domain_id": req.DomainID, "to_tenant_id": id})
 }
 
+// applyPathModeInvitationOrigin points the invitation link at the public
+// origin the Root console is being served from (plus /<code>) when the tenant
+// has no verified site domain, matching how other tenant links are shown.
+func applyPathModeInvitationOrigin(c *gin.Context, tenantID int64, result *model.OwnerInvitationResult) {
+	if result == nil || result.SiteHost != "" {
+		return
+	}
+	tenant, err := model.GetTenantById(tenantID)
+	if err != nil || tenant.Code == "" {
+		return
+	}
+	if origin, ok := middleware.TenantPublicOriginForRequest(c); ok && origin != "" {
+		result.SiteOrigin = strings.TrimRight(origin, "/") + "/" + tenant.Code
+	}
+}
+
 func CreateTenantOwnerInvitation(c *gin.Context) {
 	id, ok := parseTenantIDParam(c)
 	if !ok {
@@ -361,6 +381,7 @@ func CreateTenantOwnerInvitation(c *gin.Context) {
 		writeTenantAdminError(c, err)
 		return
 	}
+	applyPathModeInvitationOrigin(c, id, result)
 	common.ApiSuccess(c, result)
 }
 
@@ -414,6 +435,7 @@ func ReissueTenantOwnerInvitation(c *gin.Context) {
 		writeTenantAdminError(c, err)
 		return
 	}
+	applyPathModeInvitationOrigin(c, id, result)
 	common.ApiSuccess(c, result)
 }
 

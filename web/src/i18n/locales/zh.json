@@ -8021,6 +8021,12 @@
     "Username must be at most 20 characters": "账号最多 20 个字符",
     "username is invalid": "账号无效",
     "username is already in use in this tenant": "该账号在本租户内已被使用",
-    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "为租户 {{tenant_id}} 创建负责人 {{username}}（用户 ID：{{user_id}}）"
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "为租户 {{tenant_id}} 创建负责人 {{username}}（用户 ID：{{user_id}}）",
+    "Tenant address": "租户地址",
+    "Tenants are reached by URL path. Domains are disabled in the first release.": "租户通过网址路径访问，首版已停用域名入口。",
+    "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.": "启用需要至少一位已激活的负责人，以及合计 10000 个基点的有效默认分成规则。",
+    "Code (identifier)": "编号",
+    "tenant code is reserved": "租户编号已被系统保留",
+    "tenant content must be filtered Markdown without raw HTML or embedded pages": "租户内容只支持过滤后的 Markdown，不能包含原始 HTML 或嵌入网页"
   }
 }

@@ -61,9 +61,14 @@ func GetStatus(c *gin.Context) {
 		tenantID = model.ResolvePlatformTenantId()
 	}
 
+	tenantCode := ""
+	if ctx, ok := middleware.GetTenantContext(c); ok && ctx.PathMode {
+		tenantCode = ctx.TenantCode
+	}
 	data := gin.H{
 		"tenant_id":                   tenantID,
 		"tenant_type":                 tenantType,
+		"tenant_code":                 tenantCode,
 		"version":                     common.Version,
 		"start_time":                  common.StartTime,
 		"email_verification":          common.EmailVerificationEnabled,
@@ -237,9 +242,13 @@ func SendEmailVerification(c *gin.Context) {
 func tenantPublicOrigin(c *gin.Context) string {
 	if ctx, ok := middleware.GetTenantContext(c); ok {
 		if origin, ok := middleware.TenantPublicOriginForRequest(c); ok && origin != "" {
-			return strings.TrimRight(origin, "/")
+			base := strings.TrimRight(origin, "/")
+			if ctx.PathMode && ctx.TenantCode != "" {
+				return base + "/" + ctx.TenantCode
+			}
+			return base
 		}
-		if !ctx.LocalPlatform {
+		if !ctx.LocalPlatform && !ctx.PathMode {
 			return ""
 		}
 	}
@@ -357,6 +366,15 @@ func decodeTenantSettingJSONList(raw string) ([]map[string]any, bool) {
 
 func tenantApiOriginResponse(c *gin.Context) string {
 	if ctx, ok := middleware.GetTenantContext(c); ok {
+		if ctx.PathMode {
+			if origin, ok := middleware.TenantPublicOriginForRequest(c); ok && origin != "" {
+				base := strings.TrimRight(origin, "/")
+				if ctx.TenantCode != "" {
+					return base + "/" + ctx.TenantCode
+				}
+				return base
+			}
+		}
 		if ctx.ApiOrigin != "" {
 			return strings.TrimRight(ctx.ApiOrigin, "/")
 		}

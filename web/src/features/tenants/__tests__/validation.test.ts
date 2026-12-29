@@ -32,8 +32,8 @@ describe('tenant form validation', () => {
     }
   })
 
-  it('rejects missing domains, single host, identical hosts and invalid codes', () => {
-    expect(tenantCreateSchema.safeParse(base).success).toBe(false)
+  it('accepts omitted domains in path mode and rejects single, identical hosts and invalid codes', () => {
+    expect(tenantCreateSchema.safeParse(base).success).toBe(true)
     expect(
       tenantCreateSchema.safeParse({ ...base, site_host: 'acme.example.com' })
         .success

@@ -1,6 +1,7 @@
 package router
 
 import (
+	"bytes"
 	"embed"
 	"net/http"
 	"strings"
@@ -41,7 +42,34 @@ func SetWebRouter(router *gin.Engine, assets WebAssets, pluginDispatcher gin.Han
 				return
 			}
 			c.Header("Cache-Control", "no-cache")
-			c.Data(http.StatusOK, "text/html; charset=utf-8", assets.IndexPage)
+			c.Data(http.StatusOK, "text/html; charset=utf-8", indexPageForTenant(c, assets.IndexPage))
 		},
 	)
+}
+
+// indexPageForTenant injects the resolved path-mode tenant code before the SPA
+// boots so the frontend can configure its router basepath, API prefix and
+// tenant-scoped storage keys.
+func indexPageForTenant(c *gin.Context, indexPage []byte) []byte {
+	ctx, ok := middleware.GetTenantContext(c)
+	if !ok || !ctx.PathMode || ctx.TenantCode == "" {
+		return indexPage
+	}
+	script := []byte(`<script>window.__TENANT_CODE__="` + ctx.TenantCode + `";</script>`)
+	lower := bytes.ToLower(indexPage)
+	headIndex := bytes.Index(lower, []byte("<head"))
+	if headIndex >= 0 {
+		if relativeEnd := bytes.IndexByte(indexPage[headIndex:], '>'); relativeEnd >= 0 {
+			insertAt := headIndex + relativeEnd + 1
+			result := make([]byte, 0, len(indexPage)+len(script))
+			result = append(result, indexPage[:insertAt]...)
+			result = append(result, script...)
+			result = append(result, indexPage[insertAt:]...)
+			return result
+		}
+	}
+	result := make([]byte, 0, len(script)+len(indexPage))
+	result = append(result, script...)
+	result = append(result, indexPage...)
+	return result
 }

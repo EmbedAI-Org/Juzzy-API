@@ -16,13 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { tenantScopedKey } from '@/lib/tenant-path'
 import { useState, useEffect, useCallback } from 'react'
 
 const STORAGE_KEY = 'table_compact_modes'
 
 function getCompactMode(tableKey: string): boolean {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(tenantScopedKey(STORAGE_KEY))
     if (!raw) return false
     const modes = JSON.parse(raw) as Record<string, boolean>
     return Boolean(modes[tableKey])
@@ -33,10 +34,10 @@ function getCompactMode(tableKey: string): boolean {
 
 function setCompactMode(value: boolean, tableKey: string) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(tenantScopedKey(STORAGE_KEY))
     const modes = raw ? (JSON.parse(raw) as Record<string, boolean>) : {}
     modes[tableKey] = value
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(modes))
+    localStorage.setItem(tenantScopedKey(STORAGE_KEY), JSON.stringify(modes))
   } catch {
     /* ignore */
   }
@@ -61,7 +62,7 @@ export function useTableCompactMode(
 
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY) {
+      if (e.key === tenantScopedKey(STORAGE_KEY)) {
         try {
           const modes = JSON.parse(e.newValue || '{}') as Record<
             string,

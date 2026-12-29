@@ -8021,6 +8021,12 @@
     "Username must be at most 20 characters": "Tên đăng nhập tối đa 20 ký tự",
     "username is invalid": "Tên đăng nhập không hợp lệ",
     "username is already in use in this tenant": "Tên đăng nhập này đã được sử dụng trong đối tác này",
-    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "Đã tạo chủ sở hữu {{username}} (ID người dùng: {{user_id}}) cho đối tác {{tenant_id}}"
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "Đã tạo chủ sở hữu {{username}} (ID người dùng: {{user_id}}) cho đối tác {{tenant_id}}",
+    "Tenant address": "Địa chỉ tenant",
+    "Tenants are reached by URL path. Domains are disabled in the first release.": "Tenant được truy cập theo đường dẫn URL. Tên miền bị tắt trong bản phát hành đầu tiên.",
+    "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.": "Bật yêu cầu ít nhất một chủ sở hữu đang hoạt động và quy tắc phân bổ mặc định hợp lệ tổng 10000 bps.",
+    "Code (identifier)": "Mã định danh",
+    "tenant code is reserved": "Mã tenant đã được hệ thống giữ chỗ",
+    "tenant content must be filtered Markdown without raw HTML or embedded pages": "Nội dung tenant chỉ hỗ trợ Markdown đã lọc, không cho phép HTML thô hoặc trang nhúng"
   }
 }

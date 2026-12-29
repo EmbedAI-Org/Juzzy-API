@@ -58,6 +58,7 @@ import {
   createServerError,
   translateServerText,
 } from '@/lib/server-error-message'
+import { withTenantPath } from '@/lib/tenant-path'
 import { truncateText } from '@/lib/utils'
 
 import { getCodexUsage, updateChannelBalance } from '../api'
@@ -944,7 +945,9 @@ export function useChannelsColumns(
                             if (!deploymentId) {
                               return
                             }
-                            const targetUrl = `/models/deployments?dFilter=${encodeURIComponent(String(deploymentId))}`
+                            const targetUrl = withTenantPath(
+                              `/models/deployments?dFilter=${encodeURIComponent(String(deploymentId))}`
+                            )
                             window.open(targetUrl, '_blank', 'noopener')
                           }}
                         />

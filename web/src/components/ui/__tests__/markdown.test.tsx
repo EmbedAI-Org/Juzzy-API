@@ -66,3 +66,36 @@ test('does not load math resources when trust is inherited from a polluted proto
     }
   }
 })
+
+test('tenantSafe escapes raw HTML and strips unsafe Markdown output', () => {
+  const view = render(
+    <Markdown tenantSafe>
+      {[
+        '# Tenant title',
+        '',
+        '<script>alert(1)</script>',
+        '',
+        '<iframe src="https://evil.example"></iframe>',
+        '',
+        '<div style="position:fixed">overlay</div>',
+        '',
+        '<style>body{display:none}</style>',
+        '',
+        '[safe](https://example.com)',
+        '',
+        '[unsafe](javascript:alert(1))',
+      ].join('\n')}
+    </Markdown>
+  )
+
+  expect(view.container.querySelector('script')).toBeNull()
+  expect(view.container.querySelector('iframe')).toBeNull()
+  expect(view.container.querySelector('style')).toBeNull()
+  expect(view.container.querySelector('div[style]')).toBeNull()
+  expect(view.container.querySelector('[style]')).toBeNull()
+  expect(view.container.querySelector('h1')).toHaveTextContent('Tenant title')
+  expect(view.container.querySelector('a[href="https://example.com"]')).not.toBeNull()
+  for (const link of view.container.querySelectorAll('a')) {
+    expect(link.getAttribute('href') ?? '').not.toContain('javascript:')
+  }
+})

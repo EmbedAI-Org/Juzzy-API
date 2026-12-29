@@ -20,6 +20,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
+import { withTenantPath } from '@/lib/tenant-path'
 import { cn } from '@/lib/utils'
 
 import type { SystemStatus } from '../types'
@@ -70,7 +71,7 @@ export function LegalConsent({
           {t('I have read and agree to the')}{' '}
           {hasUserAgreement && (
             <a
-              href='/user-agreement'
+              href={withTenantPath('/user-agreement')}
               target='_blank'
               rel='noopener noreferrer'
               className='text-primary hover:underline'
@@ -81,7 +82,7 @@ export function LegalConsent({
           {hasUserAgreement && hasPrivacyPolicy && ` ${t('and')} `}
           {hasPrivacyPolicy && (
             <a
-              href='/privacy-policy'
+              href={withTenantPath('/privacy-policy')}
               target='_blank'
               rel='noopener noreferrer'
               className='text-primary hover:underline'

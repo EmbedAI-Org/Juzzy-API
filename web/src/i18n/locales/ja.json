@@ -8021,6 +8021,12 @@
     "Username must be at most 20 characters": "ユーザー名は20文字以内で入力してください",
     "username is invalid": "ユーザー名が無効です",
     "username is already in use in this tenant": "このユーザー名はこのテナントで既に使用されています",
-    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "テナント {{tenant_id}} にオーナー {{username}}（ユーザー ID：{{user_id}}）を作成しました"
+    "Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}": "テナント {{tenant_id}} にオーナー {{username}}（ユーザー ID：{{user_id}}）を作成しました",
+    "Tenant address": "テナントアドレス",
+    "Tenants are reached by URL path. Domains are disabled in the first release.": "テナントは URL パスでアクセスします。初回リリースではドメイン設定を無効にしています。",
+    "Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.": "有効化には有効なオーナーが少なくとも1人と、合計 10000 bps の有効な既定の分配ルールが必要です。",
+    "Code (identifier)": "識別子",
+    "tenant code is reserved": "テナントコードは予約されています",
+    "tenant content must be filtered Markdown without raw HTML or embedded pages": "テナントコンテンツはフィルタ済み Markdown のみ対応し、生の HTML や埋め込みページは許可されません"
   }
 }

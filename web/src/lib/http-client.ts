@@ -31,6 +31,7 @@ import {
   safeServerErrorMessage,
 } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
+import { tenantBasePath, withTenantPath } from '@/lib/tenant-path'
 
 declare module 'axios' {
   export interface AxiosRequestConfig {
@@ -47,7 +48,7 @@ declare module 'axios' {
 export type ApiRequestConfig = AxiosRequestConfig
 
 export const api = axios.create({
-  baseURL: '',
+  baseURL: tenantBasePath(),
   withCredentials: true,
   headers: {
     // no-store forbids storage; no-cache also revalidates any older cached response.
@@ -75,11 +76,10 @@ api.get = ((url: string, config: ApiRequestConfig = {}) => {
 }) as typeof api.get
 
 function redirectToSignIn(): void {
-  if (
-    typeof window !== 'undefined' &&
-    window.location.pathname !== '/sign-in'
-  ) {
-    window.location.replace('/sign-in')
+  if (typeof window === 'undefined') return
+  const target = withTenantPath('/sign-in')
+  if (window.location.pathname !== target) {
+    window.location.replace(target)
   }
 }
 

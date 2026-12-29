@@ -20,6 +20,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
 import { RichContent } from '@/components/rich-content'
+import { tenantCode } from '@/lib/tenant-path'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { formatDateTimeObject } from '@/lib/time'
 
@@ -60,7 +61,7 @@ export function AnnouncementDetailModal({
           {announcement?.content && (
             <div>
               <h4 className='mb-2 font-medium'>{t('Content')}</h4>
-              <RichContent breaks content={announcement.content} />
+              <RichContent breaks tenantSafe={tenantCode() !== ''} content={announcement.content} />
             </div>
           )}
           {announcement?.extra && (
@@ -70,6 +71,7 @@ export function AnnouncementDetailModal({
               </h4>
               <RichContent
                 breaks
+                tenantSafe={tenantCode() !== ''}
                 content={announcement.extra}
                 className='text-muted-foreground'
               />

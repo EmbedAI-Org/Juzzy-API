@@ -22,6 +22,7 @@ import { t } from 'i18next'
 
 import { publishAuthSessionEvent } from '@/lib/auth-session-sync'
 import { hasSessionHint } from '@/lib/session-hint'
+import { tenantBasePath, tenantScopedKey } from '@/lib/tenant-path'
 import {
   useAuthStore,
   type AuthBootstrapState,
@@ -69,7 +70,7 @@ export class AuthRotationError extends Error {
 }
 
 const authClient = axios.create({
-  baseURL: '',
+  baseURL: tenantBasePath(),
   withCredentials: true,
   headers: {
     // no-store forbids storage; no-cache also revalidates any older cached response.
@@ -78,7 +79,7 @@ const authClient = axios.create({
 })
 
 const refreshRaceDelays = [80, 200, 500] as const
-const AUTH_CSRF_STORAGE_KEY = 'new-api:csrf-token'
+const AUTH_CSRF_STORAGE_KEY = tenantScopedKey('new-api:csrf-token')
 
 function rememberCSRFToken(token: string | undefined): void {
   if (typeof window === 'undefined') return

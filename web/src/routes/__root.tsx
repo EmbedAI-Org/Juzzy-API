@@ -22,6 +22,7 @@ import {
   createRootRouteWithContext,
   Outlet,
   redirect,
+  useLocation,
   useNavigate,
 } from '@tanstack/react-router'
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
@@ -46,10 +47,12 @@ import { useAuthStore } from '@/stores/auth-store'
 
 function RootComponent() {
   const navigate = useNavigate()
+  const pathname = useLocation({ select: (location) => location.pathname })
   const queryClient = useQueryClient()
 
-  // Load system configuration (logo, system name, etc.) from backend
-  useSystemConfig({ autoLoad: true })
+  // The owner invitation page must load for a still-disabled tenant, whose
+  // status endpoint is intentionally rejected until activation.
+  useSystemConfig({ autoLoad: !pathname.startsWith('/owner-invitation') })
 
   useEffect(() => {
     const aff = new URLSearchParams(window.location.search).get('aff')?.trim()
@@ -121,8 +124,11 @@ export const Route = createRootRouteWithContext<{
     }
 
     const pathname = location?.pathname || ''
+    const isOwnerInvitation = pathname.startsWith('/owner-invitation')
     const needsSetupCheck =
-      !setupStatusChecked && !pathname.startsWith('/setup')
+      !setupStatusChecked &&
+      !pathname.startsWith('/setup') &&
+      !isOwnerInvitation
     const authBootstrap = bootstrapAuthentication()
 
     // 只检查 setup 状态（如果需要）

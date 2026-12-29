@@ -44,6 +44,7 @@ import {
 } from '@/components/ui/tooltip'
 import { encodeChannelConnectionInfo } from '@/lib/channel-connection-info'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
+import { tenantBasePath } from '@/lib/tenant-path'
 import { handleServerError } from '@/lib/handle-server-error'
 import { STATUS_STORAGE_KEY } from '@/lib/status-query'
 
@@ -62,7 +63,7 @@ function getServerAddress(): string {
   } catch {
     /* empty */
   }
-  return window.location.origin
+  return `${window.location.origin}${tenantBasePath()}`
 }
 
 type DataTableRowActionsProps<TData> = {

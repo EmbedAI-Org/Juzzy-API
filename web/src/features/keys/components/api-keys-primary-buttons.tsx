@@ -37,6 +37,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { useStatus } from '@/hooks/use-status'
+import { tenantBasePath } from '@/lib/tenant-path'
 
 import { useApiKeys } from './api-keys-provider'
 
@@ -53,7 +54,8 @@ export function ApiKeysPrimaryButtons() {
   const fallbackAddress = apiOrigin || serverAddress
   const addresses = [
     {
-      url: fallbackAddress || window.location.origin,
+      url:
+        fallbackAddress || `${window.location.origin}${tenantBasePath()}`,
       route: fallbackAddress ? t('Default API address') : t('Current domain'),
       description: '',
     },

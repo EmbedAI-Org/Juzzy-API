@@ -39,9 +39,6 @@ import { handleServerError } from '@/lib/handle-server-error'
 
 import {
   assignTenantOwner,
-  beginDomainVerification,
-  bindTenantDomain,
-  confirmDomainVerification,
   createOwnerInvitation,
   createTenant,
   createTenantOwner,
@@ -50,24 +47,18 @@ import {
   getTenantDetail,
   listTenants,
   reissueOwnerInvitation,
-  releaseTenantDomain,
   removeTenantOwner,
   revokeOwnerInvitation,
   softDeleteTenant,
-  transferTenantDomain,
   updateTenant,
   upsertSettlementRule,
 } from './api'
 import type {
-  DomainVerificationChallenge,
   SettlementRuleItemPayload,
   Tenant,
-  TenantDomain,
   TenantOwnerInvitationResult,
 } from './types'
 import {
-  domainPurposeLabel,
-  domainStatusLabel,
   tenantTypeLabel,
   beneficiaryTypeLabel,
 } from './labels'
@@ -109,23 +100,6 @@ function tenantStatusLabel(t: (key: string) => string, status: number): string {
   return status === 1 ? t('Enabled') : t('Disabled')
 }
 
-function domainStatusVariant(
-  status: string
-): 'default' | 'secondary' | 'destructive' | 'outline' {
-  switch (status) {
-    case 'active':
-      return 'default'
-    case 'pending':
-      return 'secondary'
-    case 'grace':
-      return 'outline'
-    case 'retired':
-    case 'released':
-      return 'destructive'
-    default:
-      return 'outline'
-  }
-}
 
 type CreateFormState = {
   code: string
@@ -168,22 +142,8 @@ export function Tenants() {
   const [ownerUsername, setOwnerUsername] = useState('')
   const [ownerPassword, setOwnerPassword] = useState('')
   const [ownerError, setOwnerError] = useState('')
-  const [domainPurpose, setDomainPurpose] = useState<'site' | 'api'>('site')
-  const [domainHost, setDomainHost] = useState('')
-  const [domainOrigin, setDomainOrigin] = useState('')
-  const [challenge, setChallenge] = useState<DomainVerificationChallenge | null>(
-    null
-  )
-  const [verifyToken, setVerifyToken] = useState('')
-  const [transferFrom, setTransferFrom] = useState('')
-  const [transferReason, setTransferReason] = useState('')
-  const [transferRef, setTransferRef] = useState('')
   const [assignUserId, setAssignUserId] = useState('')
   const [pendingDelete, setPendingDelete] = useState<Tenant | null>(null)
-  const [pendingPlatformDomain, setPendingPlatformDomain] = useState<{
-    host: string
-    origin: string
-  } | null>(null)
   const [ratios, setRatios] = useState<Record<number, string>>({})
   const [newBeneficiaries, setNewBeneficiaries] = useState<
     NewBeneficiaryRow[]
@@ -269,8 +229,6 @@ export function Tenants() {
 
   const handleSelect = (id: number) => {
     setSelectedId(id)
-    setChallenge(null)
-    setVerifyToken('')
     setInvitation(null)
     setEmail('')
     setEmailError('')
@@ -357,104 +315,6 @@ export function Tenants() {
       setSelectedId(null)
       await refreshAll()
       toast.success(t('Tenant deleted'))
-    } catch {
-      /* handled */
-    }
-  }
-
-  const executeBindDomain = async () => {
-    if (!detail || !domainHost.trim()) return
-    try {
-      await runAction(() =>
-        bindTenantDomain(detail.tenant.id, {
-          purpose: domainPurpose,
-          host: domainHost.trim(),
-          public_origin: domainOrigin.trim() || undefined,
-        })
-      )
-      setDomainHost('')
-      setDomainOrigin('')
-      await refreshAll(detail.tenant.id)
-      toast.success(t('Domain bound'))
-    } catch {
-      /* handled */
-    }
-  }
-
-  const handleBindDomain = async () => {
-    if (!detail || !domainHost.trim()) return
-    if (detail.tenant.type === 'platform') {
-      setPendingPlatformDomain({
-        host: domainHost.trim(),
-        origin: window.location.origin,
-      })
-      return
-    }
-    await executeBindDomain()
-  }
-
-  const handleConfirmPlatformDomain = async () => {
-    setPendingPlatformDomain(null)
-    await executeBindDomain()
-  }
-
-  const handleBeginVerification = async (domain: TenantDomain) => {
-    if (!detail) return
-    try {
-      const result = await runAction(() =>
-        beginDomainVerification(detail.tenant.id, domain.id)
-      )
-      setChallenge(result as DomainVerificationChallenge)
-      setVerifyToken('')
-      await refreshAll(detail.tenant.id)
-    } catch {
-      /* handled */
-    }
-  }
-
-  const handleConfirmVerification = async (domain: TenantDomain) => {
-    if (!detail || !verifyToken.trim()) return
-    try {
-      await runAction(() =>
-        confirmDomainVerification(detail.tenant.id, domain.id, verifyToken.trim())
-      )
-      setChallenge(null)
-      setVerifyToken('')
-      await refreshAll(detail.tenant.id)
-      toast.success(t('Domain verified'))
-    } catch {
-      /* handled */
-    }
-  }
-
-  const handleReleaseDomain = async (domain: TenantDomain) => {
-    if (!detail) return
-    try {
-      await runAction(() =>
-        releaseTenantDomain(detail.tenant.id, domain.id)
-      )
-      await refreshAll(detail.tenant.id)
-      toast.success(t('Domain released'))
-    } catch {
-      /* handled */
-    }
-  }
-
-  const handleTransferDomain = async (domain: TenantDomain) => {
-    if (!detail) return
-    const fromId = Number(transferFrom)
-    if (!fromId) return
-    try {
-      await runAction(() =>
-        transferTenantDomain(detail.tenant.id, {
-          from_tenant_id: fromId,
-          domain_id: domain.id,
-          reason: transferReason.trim() || 'transfer',
-          verification_ref: transferRef.trim() || 'root-transfer',
-        })
-      )
-      await refreshAll(detail.tenant.id)
-      toast.success(t('Domain transferred'))
     } catch {
       /* handled */
     }
@@ -680,7 +540,7 @@ export function Tenants() {
                     {detail.tenant.status !== 1 && (
                       <p className='text-muted-foreground text-xs'>
                         {t(
-                          'Enable requires verified site and API domains, at least one activated owner, and a valid default settlement rule totaling 10000 bps.'
+                          'Enable requires at least one activated owner and a valid default settlement rule totaling 10000 bps.'
                         )}
                       </p>
                     )}
@@ -727,153 +587,19 @@ export function Tenants() {
 
                 <Card>
                   <CardHeader>
-                    <CardTitle>{t('Domains')}</CardTitle>
+                    <CardTitle>{t('Tenant address')}</CardTitle>
                   </CardHeader>
-                  <CardContent className='space-y-3'>
-                    {detail.domains.length === 0 ? (
-                      <p className='text-muted-foreground text-sm'>
-                        {t('No domains bound')}
-                      </p>
-                    ) : (
-                      detail.domains.map((domain) => (
-                        <div
-                          key={domain.id}
-                          className='space-y-2 rounded-md border p-3'
-                        >
-                          <div className='flex flex-wrap items-center justify-between gap-2'>
-                            <div className='min-w-0'>
-                              <div className='font-medium break-all'>
-                                {domain.host}
-                              </div>
-                              <div className='text-muted-foreground text-xs'>
-                                {domainPurposeLabel(t, domain.purpose)} ·{' '}
-                                {domain.public_origin}
-                              </div>
-                            </div>
-                            <Badge variant={domainStatusVariant(domain.status)}>
-                              {domainStatusLabel(t, domain.status)}
-                            </Badge>
-                          </div>
-                          <div className='flex flex-wrap items-center gap-2'>
-                            <Button
-                              size='sm'
-                              variant='outline'
-                              onClick={() => handleBeginVerification(domain)}
-                              disabled={pending}
-                            >
-                              {t('Begin verification')}
-                            </Button>
-                            <Input
-                              className='h-8 w-48'
-                              placeholder={t('Verification token')}
-                              value={verifyToken}
-                              onChange={(event) =>
-                                setVerifyToken(event.target.value)
-                              }
-                            />
-                            <Button
-                              size='sm'
-                              onClick={() => handleConfirmVerification(domain)}
-                              disabled={pending || !verifyToken.trim()}
-                            >
-                              {t('Confirm verification')}
-                            </Button>
-                            {domain.status === 'pending' && (
-                              <Button
-                                size='sm'
-                                variant='destructive'
-                                onClick={() => handleReleaseDomain(domain)}
-                                disabled={pending}
-                              >
-                                {t('Release')}
-                              </Button>
-                            )}
-                          </div>
-                          <div className='flex flex-wrap items-center gap-2'>
-                            <Input
-                              className='h-8 w-28'
-                              placeholder={t('From tenant ID')}
-                              value={transferFrom}
-                              onChange={(event) =>
-                                setTransferFrom(event.target.value)
-                              }
-                            />
-                            <Input
-                              className='h-8 w-40'
-                              placeholder={t('Transfer reason')}
-                              value={transferReason}
-                              onChange={(event) =>
-                                setTransferReason(event.target.value)
-                              }
-                            />
-                            <Input
-                              className='h-8 w-40'
-                              placeholder={t('Verification reference')}
-                              value={transferRef}
-                              onChange={(event) =>
-                                setTransferRef(event.target.value)
-                              }
-                            />
-                            <Button
-                              size='sm'
-                              variant='outline'
-                              onClick={() => handleTransferDomain(domain)}
-                              disabled={pending}
-                            >
-                              {t('Transfer')}
-                            </Button>
-                          </div>
-                        </div>
-                      ))
-                    )}
-
-                    {challenge && (
-                      <div className='bg-muted space-y-1 rounded-md p-3 text-sm'>
-                        <div className='font-medium'>
-                          {t('Verification challenge')}: {challenge.host}
-                        </div>
-                        <div>
-                          {t('Record key')}: <code>{challenge.record_key}</code>
-                        </div>
-                        <div>
-                          {t('Token')}: <code>{challenge.token}</code>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className='grid gap-2 sm:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)_auto]'>
-                      <Select
-                        value={domainPurpose}
-                        onValueChange={(value) =>
-                          setDomainPurpose(value as 'site' | 'api')
-                        }
-                      >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value='site'>{t('Site')}</SelectItem>
-                          <SelectItem value='api'>{t('API')}</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <Input
-                        placeholder={t('Host')}
-                        value={domainHost}
-                        onChange={(event) => setDomainHost(event.target.value)}
-                      />
-                      <Input
-                        placeholder={t('Public origin (optional)')}
-                        value={domainOrigin}
-                        onChange={(event) => setDomainOrigin(event.target.value)}
-                      />
-                      <Button
-                        size='sm'
-                        onClick={handleBindDomain}
-                        disabled={pending || !domainHost.trim()}
-                      >
-                        {t('Bind domain')}
-                      </Button>
-                    </div>
+                  <CardContent className='space-y-2'>
+                    <code className='block text-sm break-all'>
+                      {typeof window === 'undefined'
+                        ? `/${detail.tenant.code}`
+                        : `${window.location.origin}/${detail.tenant.code}`}
+                    </code>
+                    <p className='text-muted-foreground text-xs'>
+                      {t(
+                        'Tenants are reached by URL path. Domains are disabled in the first release.'
+                      )}
+                    </p>
                   </CardContent>
                 </Card>
 
@@ -922,8 +648,7 @@ export function Tenants() {
                           {t('Invitation link')}:{' '}
                           <code className='break-all'>
                             {invitation.site_origin}
-                            {invitation.activation_path}?token=
-                            {invitation.token}
+                            {invitation.activation_path}
                           </code>
                         </div>
                         <div>
@@ -934,7 +659,7 @@ export function Tenants() {
                           variant='outline'
                           onClick={() => {
                             void navigator.clipboard?.writeText(
-                              `${invitation.site_origin}${invitation.activation_path}?token=${invitation.token}`
+                              `${invitation.site_origin}${invitation.activation_path}`
                             )
                             toast.success(t('Copied'))
                           }}
@@ -1086,7 +811,9 @@ export function Tenants() {
                             className='h-8 w-36'
                             aria-label={t('Beneficiary type')}
                           >
-                            <SelectValue />
+                            <SelectValue>
+                              {beneficiaryTypeLabel(t, row.type)}
+                            </SelectValue>
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value='platform'>
@@ -1106,7 +833,7 @@ export function Tenants() {
                         <Input
                           className='h-8 min-w-0 flex-1'
                           aria-label={t('Beneficiary code')}
-                          placeholder={t('Code')}
+                          placeholder={t('Code (identifier)')}
                           value={row.code}
                           onChange={(event) =>
                             updateNewBeneficiary(row.key, {
@@ -1213,7 +940,9 @@ export function Tenants() {
                       }
                     >
                       <SelectTrigger className='w-full'>
-                        <SelectValue />
+                        <SelectValue>
+                          {tenantTypeLabel(t, createForm.type)}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value='distributor'>
@@ -1261,54 +990,6 @@ export function Tenants() {
                       }
                     />
                   </div>
-                  <div className='space-y-1'>
-                    <Label>{t('Prefix')}</Label>
-                    <Input
-                      value={createForm.prefix}
-                      onChange={(event) =>
-                        setCreateForm((prev) => ({
-                          ...prev,
-                          prefix: event.target.value,
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className='space-y-1'>
-                    <Label>{t('Root domain')}</Label>
-                    <Input
-                      value={createForm.root_domain}
-                      onChange={(event) =>
-                        setCreateForm((prev) => ({
-                          ...prev,
-                          root_domain: event.target.value,
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className='space-y-1'>
-                    <Label>{t('Site host')}</Label>
-                    <Input
-                      value={createForm.site_host}
-                      onChange={(event) =>
-                        setCreateForm((prev) => ({
-                          ...prev,
-                          site_host: event.target.value,
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className='space-y-1'>
-                    <Label>{t('API host')}</Label>
-                    <Input
-                      value={createForm.api_host}
-                      onChange={(event) =>
-                        setCreateForm((prev) => ({
-                          ...prev,
-                          api_host: event.target.value,
-                        }))
-                      }
-                    />
-                  </div>
                 </div>
                 {createError && (
                   <p className='text-destructive text-sm'>{createError}</p>
@@ -1345,37 +1026,6 @@ export function Tenants() {
           handleConfirm={handleDelete}
         />
 
-        <ConfirmDialog
-          open={pendingPlatformDomain !== null}
-          onOpenChange={(open) => !open && setPendingPlatformDomain(null)}
-          title={t('Confirm platform domain switch')}
-          desc={
-            <div className='space-y-2 text-sm'>
-              <p>
-                {t(
-                  'Binding this platform domain can switch the active site and API addresses immediately.'
-                )}
-              </p>
-              {pendingPlatformDomain && (
-                <p>
-                  {t(
-                    'New host: {{host}}. Current address: {{origin}}.',
-                    pendingPlatformDomain
-                  )}
-                </p>
-              )}
-              <p className='text-foreground font-medium'>
-                {t(
-                  'Once both platform domains take effect, the current address will stop working. Make sure the new site and API domains are ready and reachable before continuing.'
-                )}
-              </p>
-            </div>
-          }
-          destructive
-          confirmText={t('Confirm and bind')}
-          isLoading={pending}
-          handleConfirm={handleConfirmPlatformDomain}
-        />
       </SectionPageLayout.Content>
     </SectionPageLayout>
   )

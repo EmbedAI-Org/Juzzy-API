@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -12,12 +13,82 @@ import (
 )
 
 var (
-	ErrTenantSettingUnknown      = errors.New("tenant setting key is not in the whitelist")
-	ErrTenantSettingReadOnly     = errors.New("tenant setting is root-managed and cannot be changed by a tenant")
-	ErrTenantSettingGlobalOnly   = errors.New("tenant setting is global-only and cannot be stored per tenant")
-	ErrTenantSettingInvalidValue = errors.New("tenant setting value does not match its declared type")
-	ErrTenantSettingInvalid      = errors.New("tenant setting request is invalid")
+	ErrTenantSettingUnknown       = errors.New("tenant setting key is not in the whitelist")
+	ErrTenantSettingReadOnly      = errors.New("tenant setting is root-managed and cannot be changed by a tenant")
+	ErrTenantSettingGlobalOnly    = errors.New("tenant setting is global-only and cannot be stored per tenant")
+	ErrTenantSettingInvalidValue  = errors.New("tenant setting value does not match its declared type")
+	ErrTenantSettingInvalid       = errors.New("tenant setting request is invalid")
+	ErrTenantSettingUnsafeContent = errors.New("tenant content must be filtered Markdown without raw HTML or embedded pages")
 )
+
+var (
+	tenantRawHTMLStartPattern = regexp.MustCompile(`(?i)<\s*/?\s*[a-z]`)
+	tenantDeclPattern         = regexp.MustCompile(`(?i)<\s*[!?]`)
+	tenantSafeAutolinkPattern = regexp.MustCompile(`(?i)<(?:https?://|mailto:)[^<>\s]+>|<[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}>`)
+	tenantDangerousURLPattern = regexp.MustCompile(`(?i)\b(javascript|vbscript)\s*:|data\s*:\s*text/html`)
+	tenantExternalURLPattern  = regexp.MustCompile(`(?i)^(https?:)?//\S+$`)
+)
+
+func containsUnsafeTenantMarkup(value string) bool {
+	withoutAutolinks := tenantSafeAutolinkPattern.ReplaceAllString(value, "")
+	if tenantRawHTMLStartPattern.MatchString(withoutAutolinks) ||
+		tenantDeclPattern.MatchString(withoutAutolinks) ||
+		tenantDangerousURLPattern.MatchString(value) {
+		return true
+	}
+	return false
+}
+
+func validateTenantMarkdownValue(value string, allowExternalURLOnly bool) error {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	if containsUnsafeTenantMarkup(trimmed) {
+		return ErrTenantSettingUnsafeContent
+	}
+	if !allowExternalURLOnly && tenantExternalURLPattern.MatchString(trimmed) {
+		return ErrTenantSettingUnsafeContent
+	}
+	return nil
+}
+
+func validateTenantSettingContent(key, valueJSON string) error {
+	switch key {
+	case "brand.home_page_content":
+		var value string
+		if err := json.Unmarshal([]byte(valueJSON), &value); err != nil {
+			return ErrTenantSettingInvalidValue
+		}
+		return validateTenantMarkdownValue(value, false)
+	case "brand.footer_html", "brand.about", "brand.user_agreement", "brand.privacy_policy":
+		var value string
+		if err := json.Unmarshal([]byte(valueJSON), &value); err != nil {
+			return ErrTenantSettingInvalidValue
+		}
+		return validateTenantMarkdownValue(value, true)
+	case "console.announcements":
+		raw := []byte(valueJSON)
+		var encoded string
+		if err := json.Unmarshal(raw, &encoded); err == nil {
+			raw = []byte(encoded)
+		}
+		var list []map[string]any
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return ErrTenantSettingInvalidValue
+		}
+		for _, item := range list {
+			for _, field := range []string{"content", "extra"} {
+				if value, ok := item[field].(string); ok {
+					if err := validateTenantMarkdownValue(value, true); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
 
 func validateTenantSettingValue(definition setting.TenantSettingDefinition, valueJSON string) error {
 	valueJSON = strings.TrimSpace(valueJSON)
@@ -106,6 +177,9 @@ func SetTenantSetting(tenantID int64, key, valueJSON string) error {
 	}
 	valueJSON = strings.TrimSpace(valueJSON)
 	if err := validateTenantSettingValue(definition, valueJSON); err != nil {
+		return err
+	}
+	if err := validateTenantSettingContent(key, valueJSON); err != nil {
 		return err
 	}
 	valueJSON = canonicalTenantSettingJSON(definition, valueJSON)
