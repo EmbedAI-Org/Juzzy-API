@@ -61,7 +61,7 @@ func GetTenantSetting(tenantID int64, key string) (valueJSON string, ok bool, er
 		return "", false, ErrTenantSettingReadOnly
 	}
 	var row TenantSetting
-	err = DB.Where("tenant_id = ? AND key = ?", tenantID, key).First(&row).Error
+	err = DB.Where(map[string]any{"tenant_id": tenantID, "key": key}).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", false, nil
 	}
@@ -77,7 +77,9 @@ func ListTenantSettings(tenantID int64) ([]TenantSetting, error) {
 		return nil, ErrTenantSettingInvalid
 	}
 	var rows []TenantSetting
-	if err := DB.Where("tenant_id = ?", tenantID).Order("key asc").Find(&rows).Error; err != nil {
+	if err := DB.Where("tenant_id = ?", tenantID).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "key"}}).
+		Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -116,7 +118,7 @@ func SetTenantSetting(tenantID int64, key, valueJSON string) error {
 		Columns: []clause.Column{{Name: "tenant_id"}, {Name: "key"}},
 		DoUpdates: clause.Assignments(map[string]any{
 			"value_json": valueJSON,
-			"version":    gorm.Expr("version + 1"),
+			"version":    gorm.Expr("tenant_settings.version + 1"),
 			"updated_at": common.GetTimestamp(),
 		}),
 	}).Create(&row).Error
@@ -131,5 +133,5 @@ func DeleteTenantSetting(tenantID int64, key string) error {
 	if _, known := setting.LookupTenantSetting(key); !known {
 		return ErrTenantSettingUnknown
 	}
-	return DB.Where("tenant_id = ? AND key = ?", tenantID, key).Delete(&TenantSetting{}).Error
+	return DB.Where(map[string]any{"tenant_id": tenantID, "key": key}).Delete(&TenantSetting{}).Error
 }

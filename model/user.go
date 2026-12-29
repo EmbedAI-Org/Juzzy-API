@@ -595,7 +595,7 @@ func GetSelfUserById(id int) (*User, error) {
 		HasPassword bool `gorm:"column:has_password"`
 	}
 	err := DB.Model(&User{}).Select([]string{
-		"id", "username", "display_name", "role", "status", "email",
+		"id", "tenant_id", "username", "display_name", "role", "status", "email",
 		"github_id", "discord_id", "oidc_id", "wechat_id", "telegram_id",
 		"group", "quota", "used_quota", "request_count", "aff_code", "aff_count",
 		"aff_quota", "aff_history", "inviter_id", "linux_do_id", "setting",
@@ -649,6 +649,20 @@ func inviteUser(inviterId int) error {
 }
 
 func (user *User) prepareForInsert(tx *gorm.DB) error {
+	if user.TenantId == 0 {
+		if tenantID := GetPlatformTenantId(); tenantID > 0 {
+			user.TenantId = tenantID
+		} else {
+			var platform Tenant
+			if err := tx.Where("type = ? AND status = ?", TenantTypePlatform, TenantStatusEnabled).First(&platform).Error; err != nil {
+				return errors.New("user tenant is required")
+			}
+			user.TenantId = platform.Id
+		}
+	}
+	if err := lockTenantForUserInsert(tx, user.TenantId); err != nil {
+		return err
+	}
 	user.Email = NormalizeEmail(user.Email)
 	if err := ValidateUserIdentityAllowed(user.Username, user.Email); err != nil {
 		return err
@@ -662,6 +676,29 @@ func (user *User) prepareForInsert(tx *gorm.DB) error {
 	var err error
 	user.Password, err = common.HashAccountPassword(user.Password)
 	return err
+}
+
+// lockTenantForUserInsert serializes user creation against tenant soft-delete
+// and rejects creating users under a missing or soft-deleted tenant.
+func lockTenantForUserInsert(tx *gorm.DB, tenantID int64) error {
+	if tenantID <= 0 {
+		return ErrTenantNotFound
+	}
+	query := tx.Unscoped().Select("id", "status", "deleted_at")
+	if !common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	var tenant Tenant
+	if err := query.First(&tenant, tenantID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrTenantNotFound
+		}
+		return err
+	}
+	if tenant.DeletedAt.Valid {
+		return ErrTenantNotFound
+	}
+	return nil
 }
 
 // BindEmailToUser atomically checks email availability and assigns it to the

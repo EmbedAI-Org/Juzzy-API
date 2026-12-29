@@ -60,16 +60,16 @@ func jsonBoolValue(value bool) string {
 	return "false"
 }
 
-func globalTenantSettingValue(key string) (string, bool) {
+func defaultTenantSettingValue(tenantID int64, key string) (string, bool) {
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
 	legal := system_setting.GetLegalSettings()
 	cs := console_setting.GetConsoleSetting()
 	switch key {
 	case "brand.platform_name":
-		return jsonStringValue(common.SystemName), true
+		return jsonStringValue(model.TenantBrandValue(tenantID, key, common.SystemName)), true
 	case "brand.logo_url":
-		return jsonStringValue(common.Logo), true
+		return jsonStringValue(model.TenantBrandValue(tenantID, key, common.Logo)), true
 	case "brand.footer_html":
 		return jsonStringValue(common.Footer), true
 	case "brand.about":
@@ -133,7 +133,7 @@ func effectiveTenantSettings(tenantID int64) (map[string]json.RawMessage, map[st
 			effective[definition.Key] = raw
 			continue
 		}
-		if fallback, ok := globalTenantSettingValue(definition.Key); ok {
+		if fallback, ok := defaultTenantSettingValue(tenantID, definition.Key); ok {
 			effective[definition.Key] = json.RawMessage(fallback)
 		}
 	}

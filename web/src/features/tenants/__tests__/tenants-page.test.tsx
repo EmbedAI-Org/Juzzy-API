@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,6 +7,7 @@ import { Tenants } from '../index'
 
 const listTenants = vi.fn()
 const getTenantDetail = vi.fn()
+const upsertSettlementRule = vi.fn()
 
 vi.mock('../api', () => ({
   listTenants: (...args: unknown[]) => listTenants(...args),
@@ -24,7 +25,7 @@ vi.mock('../api', () => ({
   createOwnerInvitation: vi.fn(),
   revokeOwnerInvitation: vi.fn(),
   reissueOwnerInvitation: vi.fn(),
-  upsertSettlementRule: vi.fn(),
+  upsertSettlementRule: (...args: unknown[]) => upsertSettlementRule(...args),
   assignTenantOwner: vi.fn(),
   removeTenantOwner: vi.fn(),
 }))
@@ -110,5 +111,25 @@ describe('Tenants admin page', () => {
     expect(
       await screen.findByText('Code must be 3-63 lowercase letters, digits or hyphens')
     ).toBeVisible()
+  })
+
+  it('saves a first default settlement rule for a tenant without beneficiaries', async () => {
+    const user = userEvent.setup()
+    upsertSettlementRule.mockResolvedValue({})
+    renderTenants()
+    await user.click(await screen.findByText('Acme'))
+    const codeInput = await screen.findByLabelText('Beneficiary code')
+    await user.type(codeInput, 'platform')
+    const ratioInput = screen.getByLabelText('Ratio (bps)')
+    await user.clear(ratioInput)
+    await user.type(ratioInput, '10000')
+    await user.click(
+      screen.getByRole('button', { name: 'Save settlement rule' })
+    )
+    await waitFor(() =>
+      expect(upsertSettlementRule).toHaveBeenCalledWith(2, {
+        items: [{ type: 'platform', code: 'platform', ratio_bps: 10000 }],
+      })
+    )
   })
 })

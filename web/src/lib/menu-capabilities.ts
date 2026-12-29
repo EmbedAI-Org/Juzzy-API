@@ -73,7 +73,7 @@ const ROUTE_ACCESS_RULES: RouteAccessRule[] = [
     tenantTypes: ['compute_center'],
   },
   { prefix: '/channels', platformAdminOnly: true },
-  { prefix: '/models', platformAdminOnly: true },
+  { prefix: '/models', rootOnly: true },
   { prefix: '/users', platformAdminOnly: true },
   { prefix: '/redemption-codes', platformAdminOnly: true },
   { prefix: '/subscriptions', platformAdminOnly: true },

@@ -33,6 +33,7 @@ func setupTenantAdminTest(t *testing.T) *tenantAdminFixture {
 		&model.TenantSettlementBeneficiary{}, &model.TenantSettlementRuleItem{}, &model.User{},
 		&model.UserSession{}, &model.UserAccessToken{}, &model.Token{}, &model.AuthFlow{},
 		&model.Setup{}, &model.Option{}, &model.DomainTransfer{},
+		&model.TopUp{}, &model.SubscriptionOrder{},
 	))
 	oldDB, oldLog := model.DB, model.LOG_DB
 	oldMain, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
@@ -104,6 +105,9 @@ func TestCreateTenantRejectsPlatformAndInvalidInput(t *testing.T) {
 	assert.ErrorIs(t, err, model.ErrTenantCodeInvalid)
 	_, _, err = model.CreateTenant(model.CreateTenantInput{Code: "acme", Type: model.TenantTypeDistributor, Name: "acme", Prefix: "acme-api", RootDomain: "example.test"})
 	assert.ErrorIs(t, err, model.ErrTenantDomainInvalid)
+	_, domains, err := model.CreateTenant(model.CreateTenantInput{Code: "empty", Type: model.TenantTypeDistributor, Name: "Empty"})
+	assert.ErrorIs(t, err, model.ErrTenantDomainInvalid)
+	assert.Empty(t, domains)
 
 	tenant, domains, err := model.CreateTenant(model.CreateTenantInput{
 		Code: "acme", Type: model.TenantTypeDistributor, Name: "Acme", Prefix: "acme", RootDomain: "example.test",
@@ -117,8 +121,15 @@ func TestCreateTenantRejectsPlatformAndInvalidInput(t *testing.T) {
 	}
 	assert.Equal(t, "acme.example.test", domains[0].Host)
 	assert.Equal(t, "acme-api.example.test", domains[1].Host)
-	_, _, err = model.CreateTenant(model.CreateTenantInput{Code: "acme", Type: model.TenantTypeDistributor, Name: "Acme 2"})
+	_, _, err = model.CreateTenant(model.CreateTenantInput{Code: "acme", Type: model.TenantTypeDistributor, Name: "Acme 2", Prefix: "acme", RootDomain: "example.test"})
 	assert.ErrorIs(t, err, model.ErrTenantCodeExists)
+	_, derivedDomains, err := model.CreateTenant(model.CreateTenantInput{
+		Code: "derived", Type: model.TenantTypeDistributor, Name: "Derived", Prefix: "derived",
+	})
+	require.NoError(t, err)
+	require.Len(t, derivedDomains, 2)
+	assert.Equal(t, "derived.example.test", derivedDomains[0].Host)
+	assert.Equal(t, "derived-api.example.test", derivedDomains[1].Host)
 }
 
 func TestEnableTenantGateAndLifecycle(t *testing.T) {
@@ -197,6 +208,61 @@ func TestEnableTenantGateAndLifecycle(t *testing.T) {
 	reenabled, err := model.EnableTenant(tenant.Id)
 	require.NoError(t, err)
 	assert.Equal(t, model.TenantStatusEnabled, reenabled.Status)
+}
+
+func TestDefaultSettlementRuleContinuity(t *testing.T) {
+	f := setupTenantAdminTest(t)
+	tenant := f.newSubdomainTenant(t, "rules", "rules")
+	f.createActiveOwner(t, tenant, "owner@rules.test")
+	f.addDefaultRule(t, tenant, 10000)
+	_, err := model.EnableTenant(tenant.Id)
+	require.NoError(t, err)
+
+	// An enabled tenant cannot save a last rule that expires without a successor.
+	validTo := time.Now().Unix() + 120
+	_, err = model.UpsertDefaultSettlementRule(tenant.Id, model.UpsertSettlementRuleInput{
+		ValidTo: &validTo,
+		Items: []model.SettlementRuleItemInput{
+			{Type: model.TenantTypePlatform, Code: "platform", TenantID: &f.platform.Id, RatioBps: 10000},
+		},
+	})
+	assert.ErrorIs(t, err, model.ErrSettlementRuleContinuity)
+	current, err := model.GetDefaultSettlementRule(tenant.Id)
+	require.NoError(t, err)
+	assert.Nil(t, current.Rule.ValidTo)
+
+	// Open-ended successors remain allowed.
+	nextStart := time.Now().Unix() + 5
+	_, err = model.UpsertDefaultSettlementRule(tenant.Id, model.UpsertSettlementRuleInput{
+		ValidFrom: nextStart,
+		Items: []model.SettlementRuleItemInput{
+			{Type: model.TenantTypePlatform, Code: "platform-next", TenantID: &f.platform.Id, RatioBps: 10000},
+		},
+	})
+	require.NoError(t, err)
+
+	// A future successor cannot leave a gap after the current rule ends.
+	gapTenant := f.newSubdomainTenant(t, "gaprule", "gaprule")
+	f.createActiveOwner(t, gapTenant, "owner@gaprule.test")
+	gapEnd := time.Now().Unix() + 60
+	_, err = model.UpsertDefaultSettlementRule(gapTenant.Id, model.UpsertSettlementRuleInput{
+		ValidFrom: time.Now().Unix(),
+		ValidTo:   &gapEnd,
+		Items: []model.SettlementRuleItemInput{
+			{Type: model.TenantTypePlatform, Code: "platform-gap", TenantID: &f.platform.Id, RatioBps: 10000},
+		},
+	})
+	require.NoError(t, err)
+	_, err = model.UpsertDefaultSettlementRule(gapTenant.Id, model.UpsertSettlementRuleInput{
+		ValidFrom: gapEnd + 5,
+		Items: []model.SettlementRuleItemInput{
+			{Type: model.TenantTypePlatform, Code: "platform-gap-next", TenantID: &f.platform.Id, RatioBps: 10000},
+		},
+	})
+	assert.ErrorIs(t, err, model.ErrSettlementRuleContinuity)
+	// Enabling is rejected while the only rule would eventually lapse.
+	_, err = model.EnableTenant(gapTenant.Id)
+	assert.ErrorIs(t, err, model.ErrTenantDefaultRuleRequired)
 }
 
 func TestOwnerInvitationLifecycle(t *testing.T) {
@@ -283,6 +349,7 @@ func TestDomainVerificationFlowAndRelease(t *testing.T) {
 	f := setupTenantAdminTest(t)
 	tenant, _, err := model.CreateTenant(model.CreateTenantInput{
 		Code: "domainflow", Type: model.TenantTypeComputeCenter, Name: "Domain Flow",
+		SiteHost: "seed-site.domainflow.test", ApiHost: "seed-api.domainflow.test",
 	})
 	require.NoError(t, err)
 	domain, err := model.BindTenantDomain(tenant.Id, model.TenantDomainPurposeSite, "site.domainflow.test", "")
@@ -420,6 +487,20 @@ func TestSoftDeleteGating(t *testing.T) {
 
 	// Seed credentials to verify revocation.
 	now := time.Now().Unix()
+	// Unsettled pending payment orders block soft delete.
+	require.NoError(t, f.db.Create(&model.TopUp{
+		UserId: owner.Id, TradeNo: "softdel-topup", Amount: 1, Money: 1,
+		Status: common.TopUpStatusPending, CreateTime: now,
+	}).Error)
+	err = model.SoftDeleteTenant(tenant.Id, 1)
+	assert.ErrorIs(t, err, model.ErrTenantHasUnsettledAccounting)
+	domains, err := model.ListTenantDomains(tenant.Id)
+	require.NoError(t, err)
+	for _, domain := range domains {
+		assert.NotEqual(t, model.TenantDomainStatusRetired, domain.Status)
+	}
+	require.NoError(t, f.db.Model(&model.TopUp{}).Where("trade_no = ?", "softdel-topup").Update("status", common.TopUpStatusFailed).Error)
+
 	require.NoError(t, f.db.Create(&model.UserSession{SID: "softdel-sid", UserID: owner.Id, TenantId: tenant.Id, Version: 1, UserAuthVersion: 1, Status: model.UserSessionStatusActive, RefreshHash: "hash", ExpiresAt: now + 3600}).Error)
 	require.NoError(t, f.db.Create(&model.Token{UserId: owner.Id, TenantId: tenant.Id, Key: "softdel-key", Name: "k", Status: common.TokenStatusEnabled, CreatedTime: now, AccessedTime: now}).Error)
 	require.NoError(t, f.db.Create(&model.TenantOwnerInvitation{TenantId: tenant.Id, UserId: owner.Id, NormalizedEmail: "owner@softdel.test", TokenHash: "pending-hash", ExpiresAt: now + 100, Status: model.TenantOwnerInvitationStatusPending, CreatedRootId: 1, Version: 1}).Error)
@@ -428,7 +509,7 @@ func TestSoftDeleteGating(t *testing.T) {
 	_, err = model.GetTenantById(tenant.Id)
 	assert.Error(t, err)
 
-	domains, err := model.ListTenantDomains(tenant.Id)
+	domains, err = model.ListTenantDomains(tenant.Id)
 	require.NoError(t, err)
 	require.NotEmpty(t, domains)
 	for _, domain := range domains {

@@ -31,6 +31,7 @@ func writeTenantAdminError(c *gin.Context, err error) {
 		errors.Is(err, model.ErrTenantCodeImmutable), errors.Is(err, model.ErrTenantTypeImmutable),
 		errors.Is(err, model.ErrTenantStatusImmutable), errors.Is(err, model.ErrTenantNotDisabled),
 		errors.Is(err, model.ErrTenantHasActiveUsers), errors.Is(err, model.ErrTenantHasBalance),
+		errors.Is(err, model.ErrTenantHasUnsettledAccounting),
 		errors.Is(err, model.ErrTenantDomainInUse), errors.Is(err, model.ErrDomainVersionConflict),
 		errors.Is(err, model.ErrOwnerInvitationNotPending), errors.Is(err, model.ErrOwnerAlreadyAssigned):
 		common.ApiErrorStatus(c, http.StatusConflict, err)

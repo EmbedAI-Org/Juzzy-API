@@ -101,7 +101,7 @@ export function OwnerInvitation({ token }: OwnerInvitationProps) {
           </CardHeader>
           <CardContent className='space-y-4'>
             <p className='text-sm'>
-              {t('Your owner account is ready. Sign in with your email or username.')}
+              {t('Your owner account is ready. Sign in with your email.')}
             </p>
             <p className='text-muted-foreground text-sm'>
               {activated.username} · {activated.email}

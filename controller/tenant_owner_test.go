@@ -84,6 +84,14 @@ func TestTenantOwnerAuthScopeAndPermissionRevocation(t *testing.T) {
 	tenantB := f.newSubdomainTenant(t, "beta", "beta")
 	ownerA := f.createActiveOwner(t, tenantA, "owner-a@example.test")
 	ownerB := f.createActiveOwner(t, tenantB, "owner-b@example.test")
+	profileA, err := model.GetSelfUserById(ownerA.Id)
+	require.NoError(t, err)
+	assert.Equal(t, tenantA.Id, profileA.TenantId)
+	assert.Equal(t, true, buildSelfUserData(profileA)["is_management_account"])
+	profileB, err := model.GetSelfUserById(ownerB.Id)
+	require.NoError(t, err)
+	assert.Equal(t, tenantB.Id, profileB.TenantId)
+	assert.Equal(t, true, buildSelfUserData(profileB)["is_management_account"])
 	memberA := model.User{TenantId: tenantA.Id, Username: "member-a", Email: "member-a@example.test", AffCode: "member-a-aff", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1}
 	require.NoError(t, f.db.Create(&memberA).Error)
 	require.NoError(t, f.db.Create(&model.TenantMember{TenantId: tenantA.Id, UserId: memberA.Id, Role: "member"}).Error)
@@ -116,10 +124,38 @@ func TestTenantOwnerAuthScopeAndPermissionRevocation(t *testing.T) {
 
 func TestTenantBrandAndSettingsIsolation(t *testing.T) {
 	f := setupTenantAdminTest(t)
-	tenantA := f.newSubdomainTenant(t, "branda", "branda")
-	tenantB := f.newSubdomainTenant(t, "brandb", "brandb")
+	tenantA, _, err := model.CreateTenant(model.CreateTenantInput{
+		Code: "branda", Type: model.TenantTypeDistributor, Name: "Brand A",
+		PlatformName: "Alpha Root Brand", LogoUrl: "https://alpha.example/root-logo.png",
+		Prefix: "branda", RootDomain: "example.test",
+	})
+	require.NoError(t, err)
+	tenantB, _, err := model.CreateTenant(model.CreateTenantInput{
+		Code: "brandb", Type: model.TenantTypeDistributor, Name: "Brand B",
+		PlatformName: "Beta Root Brand", LogoUrl: "https://beta.example/root-logo.png",
+		Prefix: "brandb", RootDomain: "example.test",
+	})
+	require.NoError(t, err)
 	ownerA := f.createActiveOwner(t, tenantA, "owner-brand-a@example.test")
 	ownerB := f.createActiveOwner(t, tenantB, "owner-brand-b@example.test")
+
+	// Root-created tenant brand columns are the fallback when no override exists.
+	cBDefault, recBDefault := tenantOwnerTestContext(t, tenantB.Id, http.MethodGet, "/api/tenant/brand", "")
+	cBDefault.Set("id", ownerB.Id)
+	GetTenantBrand(cBDefault)
+	require.Equal(t, http.StatusOK, recBDefault.Code, recBDefault.Body.String())
+	var defaultPayload struct {
+		Values map[string]json.RawMessage `json:"values"`
+	}
+	require.NoError(t, json.Unmarshal(extractDataField(t, recBDefault.Body.Bytes()), &defaultPayload))
+	var defaultName, defaultLogo string
+	require.NoError(t, json.Unmarshal(defaultPayload.Values["brand.platform_name"], &defaultName))
+	require.NoError(t, json.Unmarshal(defaultPayload.Values["brand.logo_url"], &defaultLogo))
+	assert.Equal(t, "Beta Root Brand", defaultName)
+	assert.Equal(t, "https://beta.example/root-logo.png", defaultLogo)
+	statusBDefault := getTenantStatus(t, tenantB.Id, "brandb.example.test")
+	assert.Equal(t, "Beta Root Brand", statusBDefault["system_name"])
+	assert.Equal(t, "https://beta.example/root-logo.png", statusBDefault["logo"])
 
 	c, rec := tenantOwnerTestContext(t, tenantA.Id, http.MethodPut, "/api/tenant/brand",
 		`{"brand.platform_name":"Alpha Mall","brand.logo_url":"https://alpha.example/logo.png","console.announcements_enabled":false}`)
@@ -148,6 +184,8 @@ func TestTenantBrandAndSettingsIsolation(t *testing.T) {
 	assert.Equal(t, "https://alpha.example/logo.png", statusA["logo"])
 	assert.Equal(t, false, statusA["announcements_enabled"])
 	assert.NotEqual(t, "Alpha Mall", statusB["system_name"])
+	assert.Equal(t, "Beta Root Brand", statusB["system_name"])
+	assert.Equal(t, "https://beta.example/root-logo.png", statusB["logo"])
 
 	// Global-only and root-managed keys are rejected; invalid value types too.
 	cReject, recReject := tenantOwnerTestContext(t, tenantA.Id, http.MethodPut, "/api/tenant/brand",

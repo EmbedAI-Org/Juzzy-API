@@ -79,7 +79,7 @@ func GetStatus(c *gin.Context) {
 		"telegram_bot_name":           "",
 		"theme":                       "default",
 		"system_name":                 tenantBrandName(c),
-		"logo":                        tenantSettingString(c, "brand.logo_url", common.Logo),
+		"logo":                        tenantBrandLogo(c),
 		"footer_html":                 tenantSettingString(c, "brand.footer_html", common.Footer),
 		"wechat_qrcode":               "",
 		"wechat_login":                false,
@@ -268,6 +268,10 @@ func tenantBrandName(c *gin.Context) string {
 		}
 	}
 	return common.SystemName
+}
+
+func tenantBrandLogo(c *gin.Context) string {
+	return model.TenantBrandValue(tenantEntryID(c), "brand.logo_url", common.Logo)
 }
 
 func tenantSettingString(c *gin.Context, key, fallback string) string {

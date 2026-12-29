@@ -40,6 +40,7 @@ var (
 	ErrTenantNotDisabled            = errors.New("tenant must be disabled first")
 	ErrTenantHasActiveUsers         = errors.New("tenant still has non-owner users")
 	ErrTenantHasBalance             = errors.New("tenant owner still has unsettled balance")
+	ErrTenantHasUnsettledAccounting = errors.New("tenant still has unsettled accounting")
 	ErrTenantDomainDuplicate        = errors.New("tenant domain already exists")
 	ErrTenantDomainInvalid          = errors.New("tenant domain is invalid")
 	ErrTenantDomainChallengeExpired = errors.New("domain verification challenge has expired")
@@ -161,7 +162,7 @@ func tenantRootDomainTx(tx *gorm.DB) string {
 	if platformID <= 0 {
 		return ""
 	}
-	if err := tx.Where("tenant_id = ? AND key = ?", platformID, TenantRootDomainSettingKey).First(&setting).Error; err != nil {
+	if err := tx.Where(map[string]any{"tenant_id": platformID, "key": TenantRootDomainSettingKey}).First(&setting).Error; err != nil {
 		return ""
 	}
 	root := strings.ToLower(strings.TrimSpace(setting.ValueJson))
@@ -339,6 +340,8 @@ func CreateTenant(input CreateTenantInput) (*Tenant, []TenantDomain, error) {
 		if siteHost == apiHost {
 			return nil, nil, ErrTenantDomainInvalid
 		}
+	} else {
+		return nil, nil, ErrTenantDomainInvalid
 	}
 
 	var tenant Tenant
@@ -721,10 +724,34 @@ func SoftDeleteTenant(id int64, operatorID int) error {
 			if !ownerSet[user.Id] {
 				return ErrTenantHasActiveUsers
 			}
-			if user.Quota != 0 {
+			if user.Quota != 0 || user.AffQuota != 0 {
 				return ErrTenantHasBalance
 			}
 			ownerIDs = append(ownerIDs, user.Id)
+		}
+		var tenantUserIDs []int
+		if err := tx.Unscoped().Model(&User{}).Where("tenant_id = ?", id).Pluck("id", &tenantUserIDs).Error; err != nil {
+			return err
+		}
+		if len(tenantUserIDs) > 0 {
+			var pendingTopUps int64
+			if err := tx.Model(&TopUp{}).
+				Where("user_id IN ? AND status = ?", tenantUserIDs, common.TopUpStatusPending).
+				Count(&pendingTopUps).Error; err != nil {
+				return err
+			}
+			if pendingTopUps > 0 {
+				return ErrTenantHasUnsettledAccounting
+			}
+			var pendingSubscriptionOrders int64
+			if err := tx.Model(&SubscriptionOrder{}).
+				Where("user_id IN ? AND status = ?", tenantUserIDs, common.TopUpStatusPending).
+				Count(&pendingSubscriptionOrders).Error; err != nil {
+				return err
+			}
+			if pendingSubscriptionOrders > 0 {
+				return ErrTenantHasUnsettledAccounting
+			}
 		}
 		for _, userID := range ownerIDs {
 			authVersion, err := IncrementUserAuthVersionWithTx(tx, userID)
@@ -790,6 +817,15 @@ func SoftDeleteTenant(id int64, operatorID int) error {
 			"deleted_at":           time.Unix(now, 0),
 		}).Error; err != nil {
 			return err
+		}
+		var remaining []User
+		if err := tx.Unscoped().Select("id").Where("tenant_id = ? AND deleted_at IS NULL", id).Find(&remaining).Error; err != nil {
+			return err
+		}
+		for _, user := range remaining {
+			if !ownerSet[user.Id] {
+				return ErrTenantHasActiveUsers
+			}
 		}
 		return nil
 	})
@@ -1684,6 +1720,23 @@ func ruleRatioTotalTx(tx *gorm.DB, ruleID int64) (int, int, error) {
 	return total, len(items), nil
 }
 
+func validDefaultSettlementRuleItemsTx(tx *gorm.DB, ruleID int64) (bool, error) {
+	total, count, err := ruleRatioTotalTx(tx, ruleID)
+	if err != nil {
+		return false, err
+	}
+	if count == 0 || total != 10000 {
+		return false, nil
+	}
+	var inactive int64
+	if err := tx.Table("tenant_settlement_rule_items AS i").
+		Joins("JOIN tenant_settlement_beneficiaries AS b ON b.id = i.beneficiary_id").
+		Where("i.rule_id = ? AND b.status <> ?", ruleID, "active").Count(&inactive).Error; err != nil {
+		return false, err
+	}
+	return inactive == 0, nil
+}
+
 func hasValidDefaultSettlementRuleTx(tx *gorm.DB, tenantID, now int64) (bool, error) {
 	var scope TenantSettlementScope
 	err := tx.Where("scope_key = ?", defaultSettlementScopeKey(tenantID)).First(&scope).Error
@@ -1696,24 +1749,44 @@ func hasValidDefaultSettlementRuleTx(tx *gorm.DB, tenantID, now int64) (bool, er
 	if scope.Status != "active" || scope.TenantId != tenantID || scope.RuleType != "default" {
 		return false, nil
 	}
-	rule, err := currentDefaultRuleTx(tx, scope.Id, now)
-	if err != nil || rule == nil {
+	var rules []TenantSettlementRule
+	if err := tx.Where("scope_id = ? AND status = ?", scope.Id, "active").
+		Order("valid_from asc").Find(&rules).Error; err != nil {
 		return false, err
 	}
-	total, count, err := ruleRatioTotalTx(tx, rule.Id)
-	if err != nil {
-		return false, err
+	start := -1
+	for i := range rules {
+		if rules[i].ValidFrom <= now && (rules[i].ValidTo == nil || *rules[i].ValidTo > now) {
+			start = i
+		}
 	}
-	if count == 0 || total != 10000 {
+	if start < 0 {
 		return false, nil
 	}
-	var inactive int64
-	if err := tx.Table("tenant_settlement_rule_items AS i").
-		Joins("JOIN tenant_settlement_beneficiaries AS b ON b.id = i.beneficiary_id").
-		Where("i.rule_id = ? AND b.status <> ?", rule.Id, "active").Count(&inactive).Error; err != nil {
-		return false, err
+	// The effective rule and any scheduled successors must cover the tenant
+	// without a gap and end with an open-ended rule; otherwise an enabled
+	// tenant would eventually be left without a valid default rule.
+	coveredUntil := now
+	for i := start; i < len(rules); i++ {
+		rule := &rules[i]
+		if rule.ValidFrom > coveredUntil {
+			return false, nil
+		}
+		validItems, err := validDefaultSettlementRuleItemsTx(tx, rule.Id)
+		if err != nil {
+			return false, err
+		}
+		if !validItems {
+			return false, nil
+		}
+		if rule.ValidTo == nil {
+			return true, nil
+		}
+		if *rule.ValidTo > coveredUntil {
+			coveredUntil = *rule.ValidTo
+		}
 	}
-	return inactive == 0, nil
+	return false, nil
 }
 
 func settlementRuleViewWithDB(db *gorm.DB, scope TenantSettlementScope, rule *TenantSettlementRule) (*SettlementRuleView, error) {
@@ -1808,6 +1881,11 @@ func UpsertDefaultSettlementRule(tenantID int64, input UpsertSettlementRuleInput
 			}
 			return err
 		}
+		// An enabled tenant cannot save a last rule that expires without a
+		// successor; every new rule becomes the latest rule for this scope.
+		if tenant.Status == TenantStatusEnabled && input.ValidTo != nil {
+			return ErrSettlementRuleContinuity
+		}
 		scopeKey := defaultSettlementScopeKey(tenantID)
 		var scope TenantSettlementScope
 		err := lockForUpdate(tx).Where("scope_key = ?", scopeKey).First(&scope).Error
@@ -1860,7 +1938,7 @@ func UpsertDefaultSettlementRule(tenantID int64, input UpsertSettlementRuleInput
 			if err != nil {
 				return err
 			}
-			if current == nil {
+			if current == nil || (current.ValidTo != nil && *current.ValidTo < validFrom) {
 				return ErrSettlementRuleContinuity
 			}
 		}

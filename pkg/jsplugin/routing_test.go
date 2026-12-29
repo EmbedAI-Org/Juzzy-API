@@ -676,3 +676,10 @@ func TestReservedRouteNamespacesCoverConsolePages(t *testing.T) {
 		assert.Contains(t, reservedRouteNamespaces, "/"+name, "console page /%s", name)
 	}
 }
+
+func TestReservedRouteNamespacesCoverOwnerInvitationPage(t *testing.T) {
+	if _, err := os.Stat("../../web/src/routes/owner-invitation.tsx"); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the web sources are not in this tree")
+	}
+	assert.Contains(t, reservedRouteNamespaces, "/owner-invitation")
+}

@@ -67,8 +67,12 @@ describe('tenant console capability rules', () => {
     const platformAdmin = user({ role: ROLE.ADMIN })
     expect(canAccessPath(platformAdmin, '/users')).toBe(true)
     expect(canAccessPath(platformAdmin, '/channels')).toBe(true)
+    expect(canAccessPath(platformAdmin, '/models/metadata')).toBe(false)
     expect(canAccessPath(platformAdmin, '/tenants')).toBe(false)
     expect(canAccessPath(platformAdmin, '/system-settings/site')).toBe(false)
+    expect(
+      canAccessPath(user({ role: ROLE.SUPER_ADMIN }), '/models/metadata')
+    ).toBe(true)
     expect(canAccessPath(user({ role: ROLE.SUPER_ADMIN }), '/tenants')).toBe(true)
   })
 })

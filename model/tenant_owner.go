@@ -83,7 +83,7 @@ func TenantUsageSummary(tenantID int64) (userCount int64, quotaSum int64, usedQu
 }
 
 // TenantBrandValue resolves a brand setting with a tenant override falling back
-// to fallback.
+// to the tenant row brand columns and then fallback.
 func TenantBrandValue(tenantID int64, key, fallback string) string {
 	if tenantID > 0 {
 		if value, ok, err := GetTenantSetting(tenantID, key); err == nil && ok {
@@ -92,8 +92,31 @@ func TenantBrandValue(tenantID int64, key, fallback string) string {
 				return strings.TrimSpace(decoded)
 			}
 		}
+		if value := tenantBrandColumnValue(tenantID, key); value != "" {
+			return value
+		}
 	}
 	return fallback
+}
+
+func tenantBrandColumnValue(tenantID int64, key string) string {
+	var column string
+	switch key {
+	case "brand.platform_name":
+		column = "platform_name"
+	case "brand.logo_url":
+		column = "logo_url"
+	default:
+		return ""
+	}
+	var tenant Tenant
+	if err := DB.Select(column).First(&tenant, tenantID).Error; err != nil {
+		return ""
+	}
+	if column == "platform_name" {
+		return strings.TrimSpace(tenant.PlatformName)
+	}
+	return strings.TrimSpace(tenant.LogoUrl)
 }
 
 // UpdateTenantBrandColumns mirrors tenant-overridden brand fields onto the

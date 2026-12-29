@@ -13,8 +13,14 @@ describe('tenant form validation', () => {
     name: 'Acme',
   }
 
-  it('accepts a minimal tenant and paired hosts', () => {
-    expect(tenantCreateSchema.safeParse(base).success).toBe(true)
+  it('accepts prefix-generated domains and paired hosts', () => {
+    expect(
+      tenantCreateSchema.safeParse({
+        ...base,
+        prefix: 'acme',
+        root_domain: 'example.com',
+      }).success
+    ).toBe(true)
     const paired = tenantCreateSchema.safeParse({
       ...base,
       site_host: 'acme.example.com',
@@ -26,7 +32,8 @@ describe('tenant form validation', () => {
     }
   })
 
-  it('rejects a single host, identical hosts and invalid codes', () => {
+  it('rejects missing domains, single host, identical hosts and invalid codes', () => {
+    expect(tenantCreateSchema.safeParse(base).success).toBe(false)
     expect(
       tenantCreateSchema.safeParse({ ...base, site_host: 'acme.example.com' })
         .success

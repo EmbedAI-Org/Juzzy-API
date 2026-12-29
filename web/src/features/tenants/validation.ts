@@ -53,7 +53,14 @@ export const tenantCreateSchema = z
       }
       return
     }
-    if (value.site_host === '' && value.api_host === '') return
+    if (value.site_host === '' && value.api_host === '') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['site_host'],
+        message: 'Provide a subdomain prefix or both site and API hosts',
+      })
+      return
+    }
     if (value.site_host === '' || value.api_host === '') {
       ctx.addIssue({
         code: 'custom',
