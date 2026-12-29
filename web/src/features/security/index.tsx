@@ -31,12 +31,12 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { TitledCard } from '@/components/ui/titled-card'
 import { useProfile } from '@/features/profile/hooks/use-profile'
+import { ROLE } from '@/lib/roles'
 
 import { AccessTokensCard } from './components/access-tokens-card'
 import { AccountActionCard } from './components/account-action-card'
 import { AccountBindings } from './components/account-bindings'
 import { LoginSessionsCard } from './components/login-sessions-card'
-import { PasskeyCard } from './components/passkey-card'
 import { PrivacyCard } from './components/privacy-card'
 import { TwoFACard } from './components/two-fa-card'
 
@@ -72,6 +72,8 @@ export function Security() {
       </Empty>
     )
   } else {
+    const isManagement =
+      profile.is_management_account === true || profile.role >= ROLE.ADMIN
     content = (
       <div className='grid gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.46fr)] xl:items-start'>
         <div className='min-w-0 space-y-4 sm:space-y-6'>
@@ -105,7 +107,7 @@ export function Security() {
               {t('Sessions & Access')}
             </h3>
             <LoginSessionsCard />
-            <AccessTokensCard />
+            {isManagement && <AccessTokensCard />}
           </section>
           <section aria-labelledby='security-account' className='space-y-4'>
             <h3 id='security-account' className='text-sm font-semibold'>
@@ -118,13 +120,14 @@ export function Security() {
           aria-labelledby='security-verification'
           className='min-w-0 space-y-4 sm:space-y-6 xl:sticky xl:top-0'
         >
-          <div className='space-y-3'>
-            <h3 id='security-verification' className='text-sm font-semibold'>
-              {t('Security verification')}
-            </h3>
-            <PasskeyCard loading={loading} />
-            <TwoFACard loading={loading} />
-          </div>
+          {isManagement && (
+            <div className='space-y-3'>
+              <h3 id='security-verification' className='text-sm font-semibold'>
+                {t('Security verification')}
+              </h3>
+              <TwoFACard loading={loading} />
+            </div>
+          )}
           <section aria-labelledby='security-privacy' className='space-y-4'>
             <h3 id='security-privacy' className='text-sm font-semibold'>
               {t('Privacy')}

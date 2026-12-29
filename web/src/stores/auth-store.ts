@@ -29,6 +29,7 @@ export type UserPermissions = {
 
 export interface AuthUser {
   has_password?: boolean
+  is_management_account?: boolean
   id: number
   username: string
   display_name?: string
@@ -72,6 +73,7 @@ export interface AuthBundle {
   access_token: string
   token_type: 'Bearer' | string
   access_expires_at: number
+  csrf_token?: string
   user: AuthUser
   session: LoginSession
 }
@@ -88,6 +90,7 @@ interface AuthState {
     user: AuthUser | null
     accessToken: string | null
     accessExpiresAt: number | null
+    csrfToken: string | null
     session: LoginSession | null
     pendingLoginVerification: PendingLoginVerification | null
     bootstrapState: AuthBootstrapState
@@ -106,6 +109,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
     user: null,
     accessToken: null,
     accessExpiresAt: null,
+    csrfToken: null,
     session: null,
     pendingLoginVerification: null,
     bootstrapState: 'idle',
@@ -117,6 +121,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
           user: bundle.user,
           accessToken: bundle.access_token,
           accessExpiresAt: bundle.access_expires_at,
+          csrfToken: bundle.csrf_token ?? state.auth.csrfToken,
           session: bundle.session,
           pendingLoginVerification: null,
           bootstrapState: 'complete',
@@ -152,6 +157,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
           user: null,
           accessToken: null,
           accessExpiresAt: null,
+          csrfToken: null,
           session: null,
           pendingLoginVerification: null,
           bootstrapState,

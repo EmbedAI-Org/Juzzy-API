@@ -111,25 +111,51 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function renderPage(path = '/security') {
+async function renderPage(
+  path = '/security',
+  profileOverrides: Partial<UserProfile> = {}
+) {
+  const currentProfile = { ...profile, ...profileOverrides }
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/user/access_tokens') {
+      return { data: { success: true, data: { items: [], legacy: null } } }
+    }
+    if (url === '/api/user/access_tokens/catalog') {
+      return {
+        data: {
+          success: true,
+          data: { groups: [], max_tokens: 20, default_expiry_days: 30 },
+        },
+      }
+    }
+    if (url === '/api/user/self') {
+      return { data: { success: true, data: currentProfile } }
+    }
+    if (url === '/api/user/2fa/status') {
+      return {
+        data: {
+          success: true,
+          data: { enabled: false, locked: false, backup_codes_remaining: 0 },
+        },
+      }
+    }
+    if (url === '/api/user/sessions') {
+      return { data: { success: true, data: [] } }
+    }
+    throw new Error(`Unexpected GET ${url}`)
+  })
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   client.setQueryData(['status'], {
     checkin_enabled: false,
-    wechat_login: true,
-    github_oauth: true,
-    oidc_enabled: true,
-    custom_oauth_providers: [
-      {
-        id: 1,
-        name: 'Gitea',
-        slug: 'gitea',
-        client_id: 'test-client',
-        authorization_endpoint: 'https://example.com/oauth/authorize',
-        scopes: 'openid',
-      },
-    ],
+    wechat_login: false,
+    github_oauth: false,
+    discord_oauth: false,
+    oidc_enabled: false,
+    telegram_oauth: false,
+    linuxdo_oauth: false,
+    passkey_login: false,
   })
   const root = createRootRoute()
   const security = createRoute({
@@ -156,7 +182,7 @@ async function renderPage(path = '/security') {
 }
 
 describe('security page migration', () => {
-  it('places account management on the left and verification and privacy on the right', async () => {
+  it('hides management credentials and MFA from an ordinary user', async () => {
     await renderPage()
     const login = await screen.findByRole('region', {
       name: 'Login & Authentication',
@@ -175,23 +201,15 @@ describe('security page migration', () => {
       within(login).getByRole('button', { name: 'Change Password' })
     ).toBeVisible()
     expect(within(login).getByText('Account Bindings')).toBeVisible()
-    const verification = screen.getByRole('complementary', {
-      name: 'Security verification',
-    })
-    expect(await within(verification).findByText('Passkey Login')).toBeVisible()
+    expect(screen.queryByText('Passkey Login')).not.toBeInTheDocument()
     expect(
-      await within(verification).findByText('Two-Factor Authentication')
-    ).toBeVisible()
+      screen.queryByText('Two-Factor Authentication')
+    ).not.toBeInTheDocument()
     expect(
-      within(verification).getByRole('switch', { name: 'Record IP Address' })
-    ).toBeVisible()
-    expect(verification).toHaveClass('xl:sticky', 'xl:top-0')
-    expect(verification.parentElement).toHaveClass(
-      'grid',
-      'xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.46fr)]'
-    )
+      screen.queryByRole('complementary', { name: 'Security verification' })
+    ).not.toBeInTheDocument()
     const access = screen.getByRole('region', { name: 'Sessions & Access' })
-    expect(within(access).getByText('Access tokens')).toBeVisible()
+    expect(within(access).queryByText('Access tokens')).not.toBeInTheDocument()
     expect(
       await within(access).findByText('No active login sessions')
     ).toBeVisible()
@@ -206,13 +224,34 @@ describe('security page migration', () => {
     ).toBeVisible()
   })
 
-  it('built-in and custom bindings share one compact responsive grid', async () => {
+  it('shows two-factor and access tokens to a management account without passkey', async () => {
+    await renderPage('/security', { is_management_account: true })
+    const verification = await screen.findByRole('complementary', {
+      name: 'Security verification',
+    })
+    expect(
+      await within(verification).findByText('Two-Factor Authentication')
+    ).toBeVisible()
+    expect(
+      within(verification).queryByText('Passkey Login')
+    ).not.toBeInTheDocument()
+    expect(verification).toHaveClass('xl:sticky', 'xl:top-0')
+    expect(verification.parentElement).toHaveClass(
+      'grid',
+      'xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.46fr)]'
+    )
+    const access = screen.getByRole('region', { name: 'Sessions & Access' })
+    expect(await within(access).findByText('Access tokens')).toBeVisible()
+  })
+
+  it('only offers the email binding while third-party login is disabled', async () => {
     await renderPage()
     const bindings = await screen.findByRole('list', {
       name: 'Account Bindings',
     })
-    expect(within(bindings).getAllByRole('listitem')).toHaveLength(5)
-    expect(within(bindings).getByText('Gitea')).toBeVisible()
+    expect(within(bindings).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(bindings).getByText('Email')).toBeVisible()
+    expect(within(bindings).queryByText('Gitea')).not.toBeInTheDocument()
     expect(bindings).toHaveClass(
       'grid-cols-1',
       'sm:grid-cols-2',
