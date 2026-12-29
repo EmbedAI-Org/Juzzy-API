@@ -75,9 +75,13 @@ func IsRelayPath(path string) bool {
 	case "/v1", "/v1beta", "/pg", "/mj", "/v1/models":
 		return true
 	}
-	// /:mode/mj legacy Midjourney routes.
-	trimmed := strings.TrimPrefix(path, "/")
-	if strings.HasSuffix(trimmed, "/mj") && strings.Count(trimmed, "/") == 1 {
+	// /:mode/mj legacy Midjourney routes (for example /fast/mj/submit/imagine).
+	// /api/mj is the dashboard's Midjourney management API, not a relay route.
+	if path == "/api" || strings.HasPrefix(path, "/api/") {
+		return false
+	}
+	segments := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	if len(segments) >= 2 && segments[0] != "" && segments[1] == "mj" {
 		return true
 	}
 	return false

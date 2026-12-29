@@ -89,6 +89,39 @@ func TestEmailAndUsernameIsolationAcrossTenants(t *testing.T) {
 	assert.False(t, available, "the restored account still owns its email")
 }
 
+func TestFinishInsertInitializesSidebarWithinCreatedTenant(t *testing.T) {
+	f := setupAccountIsolation(t)
+	oldNew, oldInvitee, oldInviter := common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter
+	common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter = 0, 0, 0
+	t.Cleanup(func() {
+		common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter = oldNew, oldInvitee, oldInviter
+	})
+
+	platformRoot := &User{Username: "root", Email: "root-platform@example.com", AffCode: "plat", Setting: `{"sidebar_modules":"platform-marker"}`, Status: common.UserStatusEnabled, AuthVersion: 1, TenantId: f.platform.Id}
+	require.NoError(t, f.db.Create(platformRoot).Error)
+
+	tenantRoot := &User{Username: "root", Email: "root@tenant-b.example.com", Password: "Password123!", Status: common.UserStatusEnabled, AuthVersion: 1, TenantId: f.tenantB.Id}
+	require.NoError(t, tenantRoot.Insert(0))
+
+	var storedPlatform User
+	require.NoError(t, f.db.First(&storedPlatform, platformRoot.Id).Error)
+	assert.Equal(t, "platform-marker", storedPlatform.GetSetting().SidebarModules, "a same-name user in another tenant must not be modified")
+
+	var storedTenantRoot User
+	require.NoError(t, f.db.First(&storedTenantRoot, tenantRoot.Id).Error)
+	tenantSidebar := storedTenantRoot.GetSetting().SidebarModules
+	require.NotEmpty(t, tenantSidebar)
+	assert.NotEqual(t, "platform-marker", tenantSidebar)
+	assert.Contains(t, tenantSidebar, "chat")
+
+	tenantAUser := &User{Username: "solo", Email: "solo@tenant-a.example.com", Password: "Password123!", Status: common.UserStatusEnabled, AuthVersion: 1, TenantId: f.tenantA.Id}
+	require.NoError(t, tenantAUser.Insert(0))
+
+	var storedTenantAUser User
+	require.NoError(t, f.db.First(&storedTenantAUser, tenantAUser.Id).Error)
+	assert.NotEmpty(t, storedTenantAUser.GetSetting().SidebarModules)
+}
+
 func TestCleanAccountDeletionAnonymizesAndReleasesIdentity(t *testing.T) {
 	f := setupAccountIsolation(t)
 	hash, err := common.HashAccountPassword("Password123!")

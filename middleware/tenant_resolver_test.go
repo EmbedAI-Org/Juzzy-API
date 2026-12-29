@@ -202,6 +202,43 @@ func TestResolverHealthBypass(t *testing.T) {
 	assert.Equal(t, int64(0), ctx.TenantID)
 }
 
+func TestIsRelayPathLegacyMidjourneyMode(t *testing.T) {
+	cases := map[string]bool{
+		"/mj":                     true,
+		"/mj/submit/imagine":      true,
+		"/fast/mj":                true,
+		"/fast/mj/submit/imagine": true,
+		"/relax/mj/task/1/fetch":  true,
+		"/v1/chat/completions":    true,
+		"/api/mj":                 false,
+		"/api/mj/":                false,
+		"/api/mj/self":            false,
+		"/api/status":             false,
+		"/":                       false,
+	}
+	for path, want := range cases {
+		assert.Equal(t, want, IsRelayPath(path), path)
+	}
+}
+
+func TestResolverModeMjRelayRouting(t *testing.T) {
+	setupResolverFixture(t)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(TenantResolver())
+	handler := func(c *gin.Context) { c.Status(http.StatusOK) }
+	router.POST("/mj/submit/imagine", handler)
+	router.POST("/:mode/mj/submit/imagine", handler)
+	router.GET("/api/mj/self", handler)
+
+	assert.Equal(t, http.StatusOK, serveResolver(t, router, http.MethodPost, "api.acme.example.com", "/fast/mj/submit/imagine", nil).Code)
+	assert.Equal(t, http.StatusOK, serveResolver(t, router, http.MethodPost, "api.acme.example.com", "/mj/submit/imagine", nil).Code)
+	assert.Equal(t, http.StatusForbidden, serveResolver(t, router, http.MethodPost, "acme.example.com", "/fast/mj/submit/imagine", nil).Code)
+	assert.Equal(t, http.StatusForbidden, serveResolver(t, router, http.MethodPost, "acme.example.com", "/mj/submit/imagine", nil).Code)
+	assert.Equal(t, http.StatusOK, serveResolver(t, router, http.MethodGet, "acme.example.com", "/api/mj/self", nil).Code)
+	assert.Equal(t, http.StatusForbidden, serveResolver(t, router, http.MethodGet, "api.acme.example.com", "/api/mj/self", nil).Code)
+}
+
 func ptrNow() *int64 {
 	now := time.Now().Unix()
 	return &now
