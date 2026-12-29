@@ -42,7 +42,9 @@ import {
  */
 export const STATUS_QUERY_KEY = ['status'] as const
 
-export const STATUS_STORAGE_KEY = 'status'
+export const STATUS_STORAGE_KEY = `status:${
+  typeof window === 'undefined' ? 'server' : window.location.host
+}`
 
 /** Status payload shape — loose on purpose; the backend map is open-ended. */
 export type StatusData = Record<string, unknown>

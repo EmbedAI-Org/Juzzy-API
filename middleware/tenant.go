@@ -103,7 +103,16 @@ func isPendingActivationPath(method, path string) bool {
 			return true
 		}
 	}
-	return false
+	if path == "/api" || strings.HasPrefix(path, "/api/") {
+		return false
+	}
+	// A pending verified site host still serves the SPA shell and static
+	// assets so the invitation activation page can load in a browser; relay
+	// surface remains rejected.
+	if IsRelayPath(path) {
+		return false
+	}
+	return true
 }
 
 func isHealthPath(path string) bool {

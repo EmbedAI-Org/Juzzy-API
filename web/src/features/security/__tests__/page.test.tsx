@@ -148,7 +148,6 @@ async function renderPage(
     defaultOptions: { queries: { retry: false } },
   })
   client.setQueryData(['status'], {
-    checkin_enabled: false,
     wechat_login: false,
     github_oauth: false,
     discord_oauth: false,

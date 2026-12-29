@@ -36,7 +36,6 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import { useApiInfo } from '@/features/dashboard/hooks/use-status-data'
 import { useStatus } from '@/hooks/use-status'
 
 import { useApiKeys } from './api-keys-provider'
@@ -45,20 +44,20 @@ export function ApiKeysPrimaryButtons() {
   const { t } = useTranslation()
   const { setOpen } = useApiKeys()
   const { status, loading } = useStatus()
-  const { items } = useApiInfo()
+  const apiOrigin =
+    (typeof status?.api_origin === 'string' && status.api_origin.trim()) || ''
   const serverAddress =
     (typeof status?.server_address === 'string' &&
       status.server_address.trim()) ||
     ''
-  const addresses = items.length
-    ? items
-    : [
-        {
-          url: serverAddress || window.location.origin,
-          route: serverAddress ? t('Default API address') : t('Current domain'),
-          description: '',
-        },
-      ]
+  const fallbackAddress = apiOrigin || serverAddress
+  const addresses = [
+    {
+      url: fallbackAddress || window.location.origin,
+      route: fallbackAddress ? t('Default API address') : t('Current domain'),
+      description: '',
+    },
+  ]
 
   return (
     <div className='flex flex-wrap gap-2'>

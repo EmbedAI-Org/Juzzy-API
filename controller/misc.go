@@ -51,8 +51,19 @@ func GetStatus(c *gin.Context) {
 	defer common.OptionMapRWMutex.RUnlock()
 
 	legalSetting := system_setting.GetLegalSettings()
+	tenantID := tenantEntryID(c)
+	tenantType := model.TenantTypePlatform
+	if tenantID > 0 {
+		if tenant, err := model.GetTenantById(tenantID); err == nil && tenant.Type != "" {
+			tenantType = tenant.Type
+		}
+	} else {
+		tenantID = model.ResolvePlatformTenantId()
+	}
 
 	data := gin.H{
+		"tenant_id":                   tenantID,
+		"tenant_type":                 tenantType,
 		"version":                     common.Version,
 		"start_time":                  common.StartTime,
 		"email_verification":          common.EmailVerificationEnabled,

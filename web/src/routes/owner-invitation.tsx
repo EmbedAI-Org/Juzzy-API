@@ -16,27 +16,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-export function sendToFluent(apiKey: string, serverAddress?: string): boolean {
-  if (typeof window === 'undefined') {
-    return false
-  }
+import { createFileRoute } from '@tanstack/react-router'
+import { z } from 'zod'
 
-  const container = document.getElementById('fluent-new-api-container')
-  if (!container) {
-    return false
-  }
+import { OwnerInvitation } from '@/features/tenants/owner-invitation'
 
-  const payload = {
-    id: 'new-api',
-    baseUrl: serverAddress || window.location.origin,
-    apiKey: `sk-${apiKey}`,
-  }
+const searchSchema = z.object({
+  token: z.string().optional().catch(''),
+})
 
-  container.dispatchEvent(
-    new CustomEvent('fluent:prefill', {
-      detail: payload,
-    })
-  )
-
-  return true
+function OwnerInvitationRoute() {
+  const { token } = Route.useSearch()
+  return <OwnerInvitation token={token ?? ''} />
 }
+
+export const Route = createFileRoute('/owner-invitation')({
+  validateSearch: searchSchema,
+  component: OwnerInvitationRoute,
+})

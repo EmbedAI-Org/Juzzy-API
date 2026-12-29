@@ -18,7 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   Activity,
+  BarChart3,
   Box,
+  Building2,
   ClipboardList,
   CreditCard,
   FileText,
@@ -26,12 +28,13 @@ import {
   Key,
   LayoutDashboard,
   ListTodo,
-  MessageSquare,
+  Palette,
   PlugZap,
   Radio,
   ServerCog,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Ticket,
   User,
   Users,
@@ -41,7 +44,13 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
+import { useStatus } from '@/hooks/use-status'
+import {
+  canAccessPath,
+  isTenantOwnerConsole,
+} from '@/lib/menu-capabilities'
 import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 /**
  * Root navigation groups for the application sidebar.
@@ -51,84 +60,131 @@ import { ROLE } from '@/lib/roles'
  */
 export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
   const { t } = useTranslation()
+  const user = useAuthStore((s) => s.auth.user)
+  const { status } = useStatus()
+  const tenantOwner = isTenantOwnerConsole(user)
+
+  const generalGroup = {
+    id: 'general',
+    title: t('General'),
+    items: [
+      {
+        title: t('Playground'),
+        url: '/playground',
+        icon: FlaskConical,
+      },
+      {
+        title: t('Overview'),
+        url: '/dashboard/overview',
+        icon: Activity,
+      },
+      {
+        title: t('Dashboard'),
+        url: '/dashboard/models',
+        icon: LayoutDashboard,
+      },
+      {
+        title: t('API Keys'),
+        url: '/keys',
+        icon: Key,
+      },
+      {
+        title: t('Usage Logs'),
+        url: '/usage-logs/common',
+        icon: FileText,
+      },
+      {
+        title: t('Audit Logs'),
+        url: '/usage-logs/audit',
+        icon: ClipboardList,
+      },
+      {
+        title: t('Task Logs'),
+        url: '/usage-logs/task',
+        activeUrls: ['/usage-logs/drawing'],
+        configUrls: ['/usage-logs/drawing', '/usage-logs/task'],
+        icon: ListTodo,
+      },
+    ],
+  }
+
+  const personalGroup = {
+    id: 'personal',
+    title: t('Personal'),
+    items: [
+      {
+        title: t('Wallet'),
+        url: '/wallet',
+        icon: Wallet,
+      },
+      {
+        title: t('Profile'),
+        url: '/profile',
+        icon: User,
+      },
+      {
+        title: t('Security & Access'),
+        url: '/security',
+        icon: ShieldCheck,
+      },
+    ],
+  }
+
+  if (tenantOwner) {
+    const tenantItems = [
+      {
+        title: t('Brand'),
+        url: '/tenant/brand',
+        icon: Palette,
+      },
+      {
+        title: t('Tenant Settings'),
+        url: '/tenant/settings',
+        icon: SlidersHorizontal,
+      },
+      {
+        title: t('Tenant Users'),
+        url: '/tenant/users',
+        icon: Users,
+      },
+      {
+        title: t('Tenant Redemptions'),
+        url: '/tenant/redemptions',
+        icon: Ticket,
+      },
+      {
+        title: t('Tenant Reports'),
+        url: '/tenant/reports',
+        icon: BarChart3,
+      },
+      {
+        title: t('Tenant Models'),
+        url: '/tenant/models',
+        icon: Box,
+      },
+      {
+        title: t('Tenant Channels'),
+        url: '/tenant/channels',
+        icon: Radio,
+      },
+    ].filter((item) => canAccessPath(user, item.url, status))
+
+    const groups = [generalGroup]
+    if (tenantItems.length > 0) {
+      groups.push({
+        id: 'tenant',
+        title: t('Tenant Console'),
+        items: tenantItems,
+      })
+    }
+    groups.push(personalGroup)
+    return { navGroups: groups }
+  }
 
   return {
     navGroups: [
-      {
-        id: 'chat',
-        title: t('Chat'),
-        items: [
-          {
-            title: t('Playground'),
-            url: '/playground',
-            icon: FlaskConical,
-          },
-          {
-            title: t('Chat'),
-            icon: MessageSquare,
-            type: 'chat-presets',
-          },
-        ],
-      },
-      {
-        id: 'general',
-        title: t('General'),
-        items: [
-          {
-            title: t('Overview'),
-            url: '/dashboard/overview',
-            icon: Activity,
-          },
-          {
-            title: t('Dashboard'),
-            url: '/dashboard/models',
-            icon: LayoutDashboard,
-          },
-          {
-            title: t('API Keys'),
-            url: '/keys',
-            icon: Key,
-          },
-          {
-            title: t('Usage Logs'),
-            url: '/usage-logs/common',
-            icon: FileText,
-          },
-          {
-            title: t('Audit Logs'),
-            url: '/usage-logs/audit',
-            icon: ClipboardList,
-          },
-          {
-            title: t('Task Logs'),
-            url: '/usage-logs/task',
-            activeUrls: ['/usage-logs/drawing'],
-            configUrls: ['/usage-logs/drawing', '/usage-logs/task'],
-            icon: ListTodo,
-          },
-        ],
-      },
-      {
-        id: 'personal',
-        title: t('Personal'),
-        items: [
-          {
-            title: t('Wallet'),
-            url: '/wallet',
-            icon: Wallet,
-          },
-          {
-            title: t('Profile'),
-            url: '/profile',
-            icon: User,
-          },
-          {
-            title: t('Security & Access'),
-            url: '/security',
-            icon: ShieldCheck,
-          },
-        ],
-      },
+      generalGroup,
+      personalGroup,
       {
         id: 'admin',
         title: t('Admin'),
@@ -157,6 +213,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Subscriptions'),
             url: '/subscriptions',
             icon: CreditCard,
+          },
+          {
+            title: t('Tenants'),
+            url: '/tenants',
+            icon: Building2,
+            requiredRole: ROLE.SUPER_ADMIN,
           },
           {
             title: t('System Info'),

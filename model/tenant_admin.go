@@ -68,28 +68,28 @@ var tenantPrefixPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])
 // CreateTenantInput carries the Root-controlled fields for creating a new
 // distributor or compute-center tenant. Platform creation is always rejected.
 type CreateTenantInput struct {
-	Code         string
-	Type         string
-	Name         string
-	PlatformName string
-	LogoUrl      string
-	BrandConfig  string
-	Prefix       string
-	RootDomain   string
-	SiteHost     string
-	ApiHost      string
+	Code         string `json:"code"`
+	Type         string `json:"type"`
+	Name         string `json:"name"`
+	PlatformName string `json:"platform_name"`
+	LogoUrl      string `json:"logo_url"`
+	BrandConfig  string `json:"brand_config"`
+	Prefix       string `json:"prefix"`
+	RootDomain   string `json:"root_domain"`
+	SiteHost     string `json:"site_host"`
+	ApiHost      string `json:"api_host"`
 }
 
 // UpdateTenantInput carries editable tenant fields. Code, Type and Status are
 // accepted only so conflicting attempts can be rejected explicitly.
 type UpdateTenantInput struct {
-	Code         string
-	Type         string
-	Name         *string
-	PlatformName *string
-	LogoUrl      *string
-	BrandConfig  *string
-	Status       *int
+	Code         string  `json:"code"`
+	Type         string  `json:"type"`
+	Name         *string `json:"name"`
+	PlatformName *string `json:"platform_name"`
+	LogoUrl      *string `json:"logo_url"`
+	BrandConfig  *string `json:"brand_config"`
+	Status       *int    `json:"status"`
 }
 
 func normalizeTenantCode(code string) string {

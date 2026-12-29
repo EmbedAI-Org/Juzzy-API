@@ -70,6 +70,9 @@ func (f *resolverFixture) router(t *testing.T) (*gin.Engine, *TenantContext) {
 	router.POST("/api/user/login", handler)
 	router.Any("/v1/*path", handler)
 	router.GET("/health", handler)
+	router.GET("/", handler)
+	router.GET("/owner-invitation", handler)
+	router.GET("/assets/*path", handler)
 	_ = &capturedOK
 	return router, &captured
 }
@@ -127,6 +130,10 @@ func TestResolverPendingSiteLimitsRoutes(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, serveResolver(t, router, http.MethodGet, "pending.example.com", "/api/setup", nil).Code)
 	assert.Equal(t, http.StatusForbidden, serveResolver(t, router, http.MethodPost, "pending.example.com", "/api/user/login", nil).Code)
 	assert.Equal(t, http.StatusForbidden, serveResolver(t, router, http.MethodGet, "pending.example.com", "/v1/models", nil).Code)
+	assert.Equal(t, http.StatusOK, serveResolver(t, router, http.MethodGet, "pending.example.com", "/", nil).Code)
+	assert.Equal(t, http.StatusOK, serveResolver(t, router, http.MethodGet, "pending.example.com", "/owner-invitation", nil).Code)
+	assert.Equal(t, http.StatusOK, serveResolver(t, router, http.MethodGet, "pending.example.com", "/assets/app.js", nil).Code)
+	assert.Equal(t, http.StatusForbidden, serveResolver(t, router, http.MethodGet, "pending.example.com", "/v1/chat/completions", nil).Code)
 
 	unverified := &model.TenantDomain{TenantId: &f.tenant.Id, Host: "unverified.example.com", PublicOrigin: "https://unverified.example.com", Purpose: model.TenantDomainPurposeSite, Status: model.TenantDomainStatusPending, Version: 1}
 	require.NoError(t, f.db.Create(unverified).Error)

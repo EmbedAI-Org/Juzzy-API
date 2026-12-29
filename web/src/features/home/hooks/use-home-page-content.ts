@@ -25,7 +25,9 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { getHomePageContent } from '../api'
 import type { HomePageContentResult } from '../types'
 
-const STORAGE_KEY = 'home_page_content'
+const STORAGE_KEY = `home_page_content:${
+  typeof window === 'undefined' ? 'server' : window.location.host
+}`
 
 /**
  * Hook to load and manage custom home page content

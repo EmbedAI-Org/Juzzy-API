@@ -167,22 +167,6 @@ export interface ProcessedFlowData {
 }
 
 // ============================================================================
-// Uptime Monitoring Types
-// ============================================================================
-
-export interface UptimeMonitor {
-  name: string
-  uptime: number
-  status: number
-  group?: string
-}
-
-export interface UptimeGroupResult {
-  categoryName: string
-  monitors: UptimeMonitor[]
-}
-
-// ============================================================================
 // Dashboard Filter Types
 // ============================================================================
 
@@ -211,25 +195,6 @@ export interface UserChartsFilters {
   selectedRange: number
   topUserLimit: number
 }
-
-// ============================================================================
-// API Info Types
-// ============================================================================
-
-export interface ApiInfoItem {
-  url: string
-  route: string
-  description: string
-  color: string
-}
-
-export interface PingStatus {
-  latency: number | null
-  testing: boolean
-  error: boolean
-}
-
-export type PingStatusMap = Record<string, PingStatus>
 
 // ============================================================================
 // Chart Types

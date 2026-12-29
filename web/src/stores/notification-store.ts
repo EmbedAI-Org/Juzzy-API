@@ -77,7 +77,9 @@ export const useNotificationStore = create<NotificationState>()(
       },
     }),
     {
-      name: 'notification-storage',
+      name: `notification-storage:${
+        typeof window === 'undefined' ? 'server' : window.location.host
+      }`,
       partialize: (state) => ({
         lastReadNotice: state.lastReadNotice,
         readAnnouncementKeys: state.readAnnouncementKeys,
