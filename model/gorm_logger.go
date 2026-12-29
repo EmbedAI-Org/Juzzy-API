@@ -41,23 +41,22 @@ func newGormLogger(w io.Writer) logger.Interface {
 		SlowThreshold:             time.Duration(slowThresholdMs) * time.Millisecond,
 		LogLevel:                  logger.Warn,
 		IgnoreRecordNotFoundError: true,
-		ParameterizedQueries:      !common.DebugEnabled,
+		ParameterizedQueries:      true,
 		Colorful:                  true,
 	})
 }
 
-// ParameterizedQueries 只过滤 SQL 字符串,驱动错误消息(如 MySQL 1062)同样会
-// 内联数据值,在这里收敛为错误码;DEBUG=true 保留原文。
+// ParameterizedQueries filters interpolated SQL strings; driver errors (such as
+// MySQL 1062) can also inline values and are reduced to error codes. DEBUG adds
+// query volume and caller detail, never secret parameter values.
 type sanitizedLogWriter struct {
 	delegate *log.Logger
 }
 
 func (s *sanitizedLogWriter) Printf(format string, args ...any) {
-	if !common.DebugEnabled {
-		for i, arg := range args {
-			if err, ok := arg.(error); ok {
-				args[i] = sanitizeDBError(err)
-			}
+	for i, arg := range args {
+		if err, ok := arg.(error); ok {
+			args[i] = sanitizeDBError(err)
 		}
 	}
 	s.delegate.Printf(format, args...)

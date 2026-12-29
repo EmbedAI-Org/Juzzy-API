@@ -52,7 +52,7 @@ func modelManagementDB(t *testing.T, kind, dsn string) *gorm.DB {
 		{ratio_setting.AudioRatio2JSONString(), ratio_setting.UpdateAudioRatioByJSONString},
 		{ratio_setting.AudioCompletionRatio2JSONString(), ratio_setting.UpdateAudioCompletionRatioByJSONString},
 	}
-	common.IsMasterNode = false
+	common.IsMasterNode = true
 	common.RedisEnabled, common.MemoryCacheEnabled = false, false
 	common.OptionMap = map[string]string{}
 	if kind == "sqlite" {
@@ -61,6 +61,9 @@ func modelManagementDB(t *testing.T, kind, dsn string) *gorm.DB {
 	}
 	t.Setenv("SQL_DSN", isolatedDSN)
 	t.Setenv("LOG_SQL_DSN", "")
+	t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
+	t.Setenv("ALLOW_INSECURE_HTTP", "true")
+
 	require.NoError(t, model.InitDB())
 	database = model.DB
 	model.LOG_DB = database
@@ -110,9 +113,6 @@ func modelManagementRequest(t *testing.T, handler gin.HandlerFunc, method, path 
 }
 
 func TestModelPricingConversionDatabaseMatrix(t *testing.T) {
-	previousQuota := common.QuotaPerUnit
-	common.QuotaPerUnit = 500000
-	t.Cleanup(func() { common.QuotaPerUnit = previousQuota })
 	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.kind, func(t *testing.T) {
 			if dialect.env != "" && os.Getenv(dialect.env) == "" {

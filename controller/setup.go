@@ -1,12 +1,13 @@
 package controller
 
 import (
-	"time"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -16,129 +17,68 @@ type Setup struct {
 	DatabaseType string `json:"database_type"`
 }
 
-type SetupRequest struct {
-	Username           string `json:"username"`
-	Password           string `json:"password"`
-	ConfirmPassword    string `json:"confirmPassword"`
-	SelfUseModeEnabled bool   `json:"SelfUseModeEnabled"`
-	DemoSiteEnabled    bool   `json:"DemoSiteEnabled"`
-}
-
 func GetSetup(c *gin.Context) {
-	setup := Setup{
-		Status: constant.Setup,
-	}
-	if constant.Setup {
-		c.JSON(200, gin.H{
-			"success": true,
-			"data":    setup,
-		})
+	state, err := model.ReadSetupState()
+	if err != nil {
+		common.ApiError(c, err)
 		return
 	}
-	setup.RootInit = model.RootUserExists()
-	setup.DatabaseType = string(common.MainDatabaseType())
-	c.JSON(200, gin.H{
-		"success": true,
-		"data":    setup,
-	})
+	setup := Setup{
+		Status:       state.Status,
+		RootInit:     state.RootInit,
+		DatabaseType: string(common.MainDatabaseType()),
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": setup})
 }
 
 func PostSetup(c *gin.Context) {
-	// Check if setup is already completed
-	if constant.Setup {
-		common.ApiErrorT(c, "The system is already initialized")
+	if c.ContentType() != "application/json" || c.GetHeader("Sec-Fetch-Site") == "cross-site" {
+		c.AbortWithStatus(http.StatusForbidden)
 		return
 	}
-
-	// Check if root user already exists
-	rootExists := model.RootUserExists()
-
-	var req SetupRequest
-	err := c.ShouldBindJSON(&req)
-	if err != nil {
+	if origins := c.Request.Header.Values("Origin"); len(origins) > 0 {
+		origin, err := url.Parse(origins[0])
+		if len(origins) != 1 || err != nil || (origin.Scheme != "http" && origin.Scheme != "https") || !strings.EqualFold(origin.Host, c.Request.Host) {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+	}
+	var req struct {
+		Username           string `json:"username"`
+		Password           string `json:"password"`
+		ConfirmPassword    string `json:"confirmPassword"`
+		SelfUseModeEnabled bool
+		DemoSiteEnabled    bool
+	}
+	if c.ShouldBindJSON(&req) != nil || strings.TrimSpace(req.Username) == "" || len(req.Username) > 12 || (req.SelfUseModeEnabled && req.DemoSiteEnabled) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-
-	// If root doesn't exist, validate and create admin account
-	if !rootExists {
-		// Validate username length: max 12 characters to align with model.User validation
-		if len(req.Username) > 12 {
-			common.ApiErrorT(c, "Username must be {{max}} characters or fewer", map[string]any{"max": 12})
-			return
-		}
-		// Validate password
-		if req.Password != req.ConfirmPassword {
-			common.ApiErrorT(c, "Passwords do not match")
-			return
-		}
-
-		if err := common.ValidateNewAccountPassword(req.Password); err != nil {
-			c.JSON(200, gin.H{
-				"success": false,
-				"message": err.Error(),
-			})
-			return
-		}
-
-		// Create root user
-		hashedPassword, err := common.HashAccountPassword(req.Password)
-		if err != nil {
-			common.ApiErrorT(c, "System error: {{error}}", map[string]any{"error": err.Error()})
-			return
-		}
-		rootUser := model.User{
-			Username:    req.Username,
-			Password:    hashedPassword,
-			Role:        common.RoleRootUser,
-			Status:      common.UserStatusEnabled,
-			DisplayName: "Root User",
-			AccessToken: nil,
-			Quota:       100000000,
-		}
-		err = model.DB.Create(&rootUser).Error
-		if err != nil {
-			common.ApiErrorT(c, "Failed to create the administrator account: {{error}}", map[string]any{"error": err.Error()})
-			return
-		}
-	}
-
-	// Set operation modes
-	operation_setting.SelfUseModeEnabled = req.SelfUseModeEnabled
-	operation_setting.DemoSiteEnabled = req.DemoSiteEnabled
-
-	// Save operation modes to database for persistence
-	err = model.UpdateOption("SelfUseModeEnabled", boolToString(req.SelfUseModeEnabled))
-	if err != nil {
-		common.ApiErrorT(c, "Failed to save the self-use mode setting: {{error}}", map[string]any{"error": err.Error()})
+	if req.Password != req.ConfirmPassword {
+		common.ApiErrorT(c, "Passwords do not match")
 		return
 	}
-
-	err = model.UpdateOption("DemoSiteEnabled", boolToString(req.DemoSiteEnabled))
-	if err != nil {
-		common.ApiErrorT(c, "Failed to save the demo site mode setting: {{error}}", map[string]any{"error": err.Error()})
+	if err := common.ValidateNewAccountPassword(req.Password); err != nil {
+		common.ApiErrorT(c, "Password must contain between 8 and 128 characters.")
 		return
 	}
-
-	// Update setup status
-	constant.Setup = true
-
-	setup := model.Setup{
-		Version:       common.Version,
-		InitializedAt: time.Now().Unix(),
-	}
-	err = model.DB.Create(&setup).Error
+	state, err := model.ReadSetupState()
 	if err != nil {
-		common.ApiErrorT(c, "Failed to initialize the system: {{error}}", map[string]any{"error": err.Error()})
+		common.ApiErrorT(c, "Database error, please contact the administrator")
 		return
 	}
-
+	if state.Status {
+		common.ApiErrorT(c, "The system is already initialized")
+		return
+	}
+	err = model.CompleteSetup(strings.TrimSpace(req.Username), req.Password, req.SelfUseModeEnabled, req.DemoSiteEnabled)
+	if errors.Is(err, model.ErrSetupComplete) {
+		common.ApiErrorT(c, "The system is already initialized")
+		return
+	}
+	if err != nil {
+		common.ApiErrorT(c, "Database error, please contact the administrator")
+		return
+	}
 	common.ApiSuccessT(c, "System initialized successfully", nil)
-}
-
-func boolToString(b bool) string {
-	if b {
-		return "true"
-	}
-	return "false"
 }

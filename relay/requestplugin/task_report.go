@@ -184,7 +184,7 @@ func ReportTask(task *model.Task) {
 			DurationMs:     time.Now().UnixMilli() - stored.StartedAt,
 			Request:        reportRequest{Body: stored.Request, Media: stored.Media},
 			Task:           &reportTask{ID: task.TaskID, Status: string(task.Status), FinishedAt: task.FinishTime * 1000},
-			Cost:           reportCost{Quota: task.Quota, USD: float64(task.Quota) / common.QuotaPerUnit},
+			Cost:           reportCost{Quota: task.Quota, USD: float64(task.Quota) / float64(common.QuotaPerUnit)},
 			RequestPlugins: stored.Record,
 		},
 	}

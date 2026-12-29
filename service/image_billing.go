@@ -21,7 +21,7 @@ func PrepareImageBillingForRequest(c *gin.Context, info *relaycommon.RelayInfo, 
 		return types.NewErrorWithStatusCode(fmt.Errorf("image_count must be an integer between 1 and %d", dto.MaxImageN), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 	info.ImageRequestCount = count
-	var quota int
+	var quota int64
 	var err error
 	if snap := info.TieredBillingSnapshot; snap != nil && snap.BillingMode == "tiered_expr" {
 		// Token-only image expressions must not acquire a quantity multiplier.
@@ -39,7 +39,7 @@ func PrepareImageBillingForRequest(c *gin.Context, info *relaycommon.RelayInfo, 
 		if runErr != nil {
 			return types.NewErrorWithStatusCode(runErr, types.ErrorCodeModelPriceError, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
-		beforeGroup := cost / 1_000_000 * snap.QuotaPerUnit
+		beforeGroup := cost / 1_000_000 * float64(snap.QuotaPerUnit)
 		if trace.BillingUnit != billingexpr.BillingUnitRequest && snap.PreConsumeMultiplier != 0 {
 			beforeGroup *= snap.PreConsumeMultiplier
 		}
@@ -63,7 +63,7 @@ func PrepareImageBillingForRequest(c *gin.Context, info *relaycommon.RelayInfo, 
 		info.PriceData.AddOtherRatio("n", float64(quantity))
 		base := info.ImageQuotaBeforeGroup
 		if info.PriceData.UsePrice {
-			base = info.PriceData.ModelPrice * common.QuotaPerUnit
+			base = info.PriceData.ModelPrice * float64(common.QuotaPerUnit)
 		}
 		quota, err = common.QuotaFromFloatStrict(info.PriceData.ApplyOtherRatiosToFloat(base * info.PriceData.GroupRatioInfo.GroupRatio))
 	}

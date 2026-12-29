@@ -75,7 +75,7 @@ func TestServeTaskPluginProtocolWaitsForDurableSubmissionBeforeWriting(t *testin
 	case <-time.After(2 * time.Second):
 		require.FailNow(t, "protocol handler did not finish")
 	}
-	assert.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
+	assert.EqualValues(t, "text/event-stream", recorder.Header().Get("Content-Type"))
 	assert.Contains(t, recorder.Body.String(), "event: response.created\n")
 	assert.NotContains(t, recorder.Body.String(), "must_not")
 }
@@ -219,13 +219,13 @@ func TestServeTaskPluginProtocolDisconnectBeforeDurableBarrierPersistsAndSettles
 		require.FailNow(t, "detached submission did not finish")
 	}
 
-	assert.Equal(t, []string{"reserve", "insert", "settle"}, events)
+	assert.EqualValues(t, []string{"reserve", "insert", "settle"}, events)
 	assert.Zero(t, billing.refunds)
 	var persisted model.Task
 	require.NoError(t, database.Where("task_id = ?", "task_disconnect_persisted").First(&persisted).Error)
-	assert.Equal(t, model.TaskStatus(model.TaskStatusNotStart), persisted.Status)
-	assert.Equal(t, 7, persisted.Quota)
-	assert.Equal(t, "upstream_disconnect_persisted", persisted.PrivateData.UpstreamTaskID)
+	assert.EqualValues(t, model.TaskStatus(model.TaskStatusNotStart), persisted.Status)
+	assert.EqualValues(t, 7, persisted.Quota)
+	assert.EqualValues(t, "upstream_disconnect_persisted", persisted.PrivateData.UpstreamTaskID)
 	assert.Empty(t, recorder.Header().Get("Content-Type"))
 	assert.Empty(t, recorder.Body.String())
 	assert.False(t, recorder.Flushed)
@@ -344,7 +344,7 @@ func TestServeTaskPluginProtocolDisconnectDuringTerminalSettlementStopsOnlyObser
 	case <-time.After(2 * time.Second):
 		require.FailNow(t, "protocol observation did not stop after terminal disconnect")
 	}
-	assert.Equal(t, []string{"response.created"}, pluginProtocolTestSSEEventTypes(recorder.Body.String()))
+	assert.EqualValues(t, []string{"response.created"}, pluginProtocolTestSSEEventTypes(recorder.Body.String()))
 	assert.Zero(t, billing.refunds)
 
 	close(releaseSettlement)
@@ -356,9 +356,9 @@ func TestServeTaskPluginProtocolDisconnectDuringTerminalSettlementStopsOnlyObser
 
 	var persisted model.Task
 	require.NoError(t, database.Where("task_id = ?", task.TaskID).First(&persisted).Error)
-	assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), persisted.Status)
-	assert.Equal(t, "100%", persisted.Progress)
-	assert.Equal(t, 10, persisted.Quota)
+	assert.EqualValues(t, model.TaskStatus(model.TaskStatusSuccess), persisted.Status)
+	assert.EqualValues(t, "100%", persisted.Progress)
+	assert.EqualValues(t, 10, persisted.Quota)
 	assert.True(t, adaptor.completed)
 	assert.Empty(t, billingEvents)
 }
@@ -385,7 +385,7 @@ func (a *terminalSettlementPollingAdaptor) ParseTaskResult(*model.Task, *http.Re
 	}, nil
 }
 
-func (a *terminalSettlementPollingAdaptor) AdjustBillingOnComplete(task *model.Task, _ *relaycommon.TaskInfo) int {
+func (a *terminalSettlementPollingAdaptor) AdjustBillingOnComplete(task *model.Task, _ *relaycommon.TaskInfo) int64 {
 	close(a.started)
 	<-a.release
 	a.completed = true
@@ -401,7 +401,7 @@ func TestPluginProtocolBridgeBoundsDatabaseReadBelowHeartbeat(t *testing.T) {
 		admissionTimeout:   time.Second,
 	}.withDefaults()
 
-	assert.Equal(t, 2*time.Second, deps.loadTimeout)
+	assert.EqualValues(t, 2*time.Second, deps.loadTimeout)
 }
 
 func TestServeTaskPluginProtocolPostDurableObservationFailureUsesCanonicalResponse(t *testing.T) {
@@ -422,15 +422,15 @@ func TestServeTaskPluginProtocolPostDurableObservationFailureUsesCanonicalRespon
 
 	serveTaskPluginProtocol(c, pinned, deps)
 
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	var response dto.PluginResponsesResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	assert.Equal(t, "failed", response.Status)
+	assert.EqualValues(t, "failed", response.Status)
 	require.NotNil(t, response.Error)
-	assert.Equal(t, "server_error", response.Error.Code)
-	assert.Equal(t, "The task could not be observed.", response.Error.Message)
-	assert.Equal(t, "queued", response.Metadata["task_status"])
-	assert.Equal(t, "/v1/responses/resp_observation_failure", response.Metadata["retrieval_path"])
+	assert.EqualValues(t, "server_error", response.Error.Code)
+	assert.EqualValues(t, "The task could not be observed.", response.Error.Message)
+	assert.EqualValues(t, "queued", response.Metadata["task_status"])
+	assert.EqualValues(t, "/v1/responses/resp_observation_failure", response.Metadata["retrieval_path"])
 	assert.NotContains(t, recorder.Body.String(), "secret")
 	assert.NotContains(t, recorder.Body.String(), "database.invalid")
 }
@@ -478,9 +478,9 @@ func TestServeTaskPluginProtocolStreamsPinnedGenerationWithHostFraming(t *testin
 	}
 	deps.loadTask = func(_ context.Context, userID int, platform constant.TaskPlatform, taskID string) (*model.Task, bool, error) {
 		loadCount++
-		assert.Equal(t, 71, userID)
-		assert.Equal(t, constant.TaskPlatform(oldPinned.Plugin.Meta.Key), platform)
-		assert.Equal(t, "task_generation", taskID)
+		assert.EqualValues(t, 71, userID)
+		assert.EqualValues(t, constant.TaskPlatform(oldPinned.Plugin.Meta.Key), platform)
+		assert.EqualValues(t, "task_generation", taskID)
 		status := model.TaskStatus(model.TaskStatusInProgress)
 		if loadCount == 2 {
 			status = model.TaskStatus(model.TaskStatusSuccess)
@@ -495,10 +495,10 @@ func TestServeTaskPluginProtocolStreamsPinnedGenerationWithHostFraming(t *testin
 
 	serveTaskPluginProtocol(c, oldPinned, deps)
 
-	assert.Equal(t, 2, loadCount)
+	assert.EqualValues(t, 2, loadCount)
 	assert.True(t, recorder.Flushed)
-	assert.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
-	assert.Equal(t, []string{
+	assert.EqualValues(t, "text/event-stream", recorder.Header().Get("Content-Type"))
+	assert.EqualValues(t, []string{
 		"response.created",
 		"response.output_item.added",
 		"response.content_part.added",
@@ -541,7 +541,7 @@ func TestServeTaskPluginProtocolStreamMissingRenderEventsUsesFailureEnvelope(t *
 
 			serveTaskPluginProtocol(c, pinned, deps)
 
-			assert.Equal(t, []string{"response.created", "response.failed"}, pluginProtocolTestSSEEventTypes(recorder.Body.String()))
+			assert.EqualValues(t, []string{"response.created", "response.failed"}, pluginProtocolTestSSEEventTypes(recorder.Body.String()))
 			assert.NotContains(t, recorder.Body.String(), "stream must not call")
 		})
 	}
@@ -590,15 +590,15 @@ func TestServeTaskPluginProtocolStreamInjectsHostArtifactCapabilities(t *testing
 		return task, true, nil
 	}
 	deps.artifactContentURL = func(taskID, artifactKey string) (string, error) {
-		assert.Equal(t, "task_stream_artifact", taskID)
-		assert.Equal(t, "video", artifactKey)
+		assert.EqualValues(t, "task_stream_artifact", taskID)
+		assert.EqualValues(t, "video", artifactKey)
 		return "https://gateway.example/v1/tasks/task_stream_artifact/artifacts/video/content?access=host-capability", nil
 	}
 
 	serveTaskPluginProtocol(c, pinned, deps)
 
-	assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), task.Status)
-	assert.Equal(t, []string{
+	assert.EqualValues(t, model.TaskStatus(model.TaskStatusSuccess), task.Status)
+	assert.EqualValues(t, []string{
 		"response.created",
 		"response.output_item.added",
 		"response.content_part.added",
@@ -620,7 +620,7 @@ func TestTaskPluginProtocolHeartbeatDoesNotDispatchEmptySDKEvent(t *testing.T) {
 
 	require.NoError(t, writeTaskPluginProtocolHeartbeat(c))
 
-	assert.Equal(t, ": PING\n", recorder.Body.String())
+	assert.EqualValues(t, ": PING\n", recorder.Body.String())
 	assert.True(t, recorder.Flushed)
 }
 
@@ -679,22 +679,22 @@ func TestServeTaskPluginProtocolNonStreamUsesFinalHookAndHostEnvelope(t *testing
 
 	serveTaskPluginProtocol(c, pinned, deps)
 
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	assert.NotEqual(t, "text/event-stream", recorder.Header().Get("Content-Type"))
 	var response dto.PluginResponsesResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	assert.Equal(t, "resp_final", response.ID)
-	assert.Equal(t, "response", response.Object)
-	assert.Equal(t, "completed", response.Status)
-	assert.Equal(t, "video-model", response.Model)
-	assert.Equal(t, "task_final", response.Metadata["task_id"])
-	assert.Equal(t, "kept", response.Metadata["plugin_field"])
+	assert.EqualValues(t, "resp_final", response.ID)
+	assert.EqualValues(t, "response", response.Object)
+	assert.EqualValues(t, "completed", response.Status)
+	assert.EqualValues(t, "video-model", response.Model)
+	assert.EqualValues(t, "task_final", response.Metadata["task_id"])
+	assert.EqualValues(t, "kept", response.Metadata["plugin_field"])
 	require.Len(t, response.Output, 1)
-	assert.Equal(t, "item_task_final_0", response.Output[0].ID)
-	assert.Equal(t, "completed", response.Output[0].Status)
+	assert.EqualValues(t, "item_task_final_0", response.Output[0].ID)
+	assert.EqualValues(t, "completed", response.Output[0].Status)
 	require.Len(t, response.Output[0].Content, 1)
-	assert.Equal(t, "content_task_final_0_0", response.Output[0].Content[0].ID)
-	assert.Equal(t, "plugin-semantic-result", response.Output[0].Content[0].Text)
+	assert.EqualValues(t, "content_task_final_0_0", response.Output[0].Content[0].ID)
+	assert.EqualValues(t, "plugin-semantic-result", response.Output[0].Content[0].Text)
 	assert.Contains(t, recorder.Body.String(), `"custom_field":"kept"`)
 	assert.NotContains(t, recorder.Body.String(), "plugin-controlled-id")
 	assert.NotContains(t, recorder.Body.String(), "client_response_secret")
@@ -747,17 +747,17 @@ func TestServeTaskPluginProtocolNonStreamInjectsHostArtifactCapabilities(t *test
 		return task, true, nil
 	}
 	deps.artifactContentURL = func(taskID, artifactKey string) (string, error) {
-		assert.Equal(t, "task_final_artifact", taskID)
-		assert.Equal(t, "video", artifactKey)
+		assert.EqualValues(t, "task_final_artifact", taskID)
+		assert.EqualValues(t, "video", artifactKey)
 		return "https://gateway.example/v1/tasks/task_final_artifact/artifacts/video/content?access=host-capability", nil
 	}
 
 	serveTaskPluginProtocol(c, pinned, deps)
 
-	assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), task.Status)
+	assert.EqualValues(t, model.TaskStatus(model.TaskStatusSuccess), task.Status)
 	var response dto.PluginResponsesResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	assert.Equal(t, "completed", response.Status)
+	assert.EqualValues(t, "completed", response.Status)
 	require.Len(t, response.Output, 1)
 	require.Len(t, response.Output[0].Content, 1)
 	assert.Contains(t, response.Output[0].Content[0].Text, "host-capability")
@@ -802,18 +802,18 @@ func TestServeTaskPluginProtocolArtifactURLFailureOnlyFailsCurrentRendering(t *t
 
 			serveTaskPluginProtocol(c, pinned, deps)
 
-			assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), task.Status)
+			assert.EqualValues(t, model.TaskStatus(model.TaskStatusSuccess), task.Status)
 			assert.NotContains(t, recorder.Body.String(), "must-not-render")
 			assert.NotContains(t, recorder.Body.String(), "public address")
 			if stream {
-				assert.Equal(t, []string{"response.created", "response.failed"}, pluginProtocolTestSSEEventTypes(recorder.Body.String()))
+				assert.EqualValues(t, []string{"response.created", "response.failed"}, pluginProtocolTestSSEEventTypes(recorder.Body.String()))
 			} else {
 				var response dto.PluginResponsesResponse
 				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-				assert.Equal(t, "failed", response.Status)
+				assert.EqualValues(t, "failed", response.Status)
 				require.NotNil(t, response.Error)
-				assert.Equal(t, "server_error", response.Error.Code)
-				assert.Equal(t, "completed", response.Metadata["task_status"])
+				assert.EqualValues(t, "server_error", response.Error.Code)
+				assert.EqualValues(t, "completed", response.Metadata["task_status"])
 			}
 		})
 	}
@@ -860,13 +860,13 @@ func TestServeTaskPluginProtocolNonStreamTaskFailureSkipsFinalHook(t *testing.T)
 
 	serveTaskPluginProtocol(c, pinned, deps)
 
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	var response dto.PluginResponsesResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	assert.Equal(t, "failed", response.Status)
+	assert.EqualValues(t, "failed", response.Status)
 	require.NotNil(t, response.Error)
-	assert.Equal(t, "server_error", response.Error.Code)
-	assert.Equal(t, "The task failed.", response.Error.Message)
+	assert.EqualValues(t, "server_error", response.Error.Code)
+	assert.EqualValues(t, "The task failed.", response.Error.Message)
 	assert.Empty(t, response.Output)
 	assert.NotContains(t, recorder.Body.String(), "secret")
 	assert.NotContains(t, recorder.Body.String(), "credential")
@@ -908,7 +908,7 @@ func TestServeTaskPluginProtocolStreamTaskFailureSuppressesPluginAndDatabaseDeta
 
 	serveTaskPluginProtocol(c, pinned, deps)
 
-	assert.Equal(t, []string{"response.created", "response.failed"}, pluginProtocolTestSSEEventTypes(recorder.Body.String()))
+	assert.EqualValues(t, []string{"response.created", "response.failed"}, pluginProtocolTestSSEEventTypes(recorder.Body.String()))
 	assert.Contains(t, recorder.Body.String(), `"code":"server_error"`)
 	assert.Contains(t, recorder.Body.String(), `"message":"The task failed."`)
 	assert.Contains(t, recorder.Body.String(), `"task_status":"failed"`)
@@ -944,7 +944,7 @@ func TestServeTaskPluginProtocolRejectsUnsupportedProtocolBeforeSubmission(t *te
 	serveTaskPluginProtocol(c, pinned, deps)
 
 	assert.False(t, submitted)
-	assert.Equal(t, http.StatusNotImplemented, recorder.Code)
+	assert.EqualValues(t, http.StatusNotImplemented, recorder.Code)
 	assert.Contains(t, recorder.Body.String(), `"code":"task_protocol_not_available"`)
 }
 
@@ -974,7 +974,7 @@ func TestServeTaskPluginProtocolRejectsObservationAdmissionBeforeSubmission(t *t
 			serveTaskPluginProtocol(c, pinned, deps)
 
 			assert.False(t, submitted)
-			assert.Equal(t, http.StatusTooManyRequests, recorder.Code)
+			assert.EqualValues(t, http.StatusTooManyRequests, recorder.Code)
 			assert.Contains(t, recorder.Body.String(), `"code":"rate_limit_exceeded"`)
 			assert.NotEqual(t, "text/event-stream", recorder.Header().Get("Content-Type"))
 		})
@@ -1002,23 +1002,23 @@ func TestServeTaskPluginProtocolBackgroundNonStreamReturnsPendingWithoutObservat
 
 	serveTaskPluginProtocol(c, pinned, deps)
 
-	assert.Equal(t, 0, loadCalls)
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, 0, loadCalls)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	var response map[string]any
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	assert.Equal(t, "resp_background", response["id"])
-	assert.Equal(t, "response", response["object"])
-	assert.Equal(t, "queued", response["status"])
-	assert.Equal(t, true, response["background"])
+	assert.EqualValues(t, "resp_background", response["id"])
+	assert.EqualValues(t, "response", response["object"])
+	assert.EqualValues(t, "queued", response["status"])
+	assert.EqualValues(t, true, response["background"])
 	assert.Nil(t, response["completed_at"])
 	assert.Nil(t, response["error"])
 	assert.Nil(t, response["usage"])
 	assert.Empty(t, response["output"])
 	metadata, ok := response["metadata"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "task_background", metadata["task_id"])
-	assert.Equal(t, "queued", metadata["task_status"])
-	assert.Equal(t, "/v1/responses/resp_background", metadata["retrieval_path"])
+	assert.EqualValues(t, "task_background", metadata["task_id"])
+	assert.EqualValues(t, "queued", metadata["task_status"])
+	assert.EqualValues(t, "/v1/responses/resp_background", metadata["retrieval_path"])
 	assert.NotEqual(t, "text/event-stream", recorder.Header().Get("Content-Type"))
 }
 
@@ -1049,7 +1049,7 @@ func TestServeTaskPluginProtocolBackgroundStreamEntersObservation(t *testing.T) 
 	serveTaskPluginProtocol(c, pinned, deps)
 
 	assert.Greater(t, loadCalls, 0)
-	assert.Equal(t, []string{
+	assert.EqualValues(t, []string{
 		"response.created",
 		"response.output_item.added",
 		"response.content_part.added",
@@ -1088,18 +1088,18 @@ func TestRetrieveTaskPluginResponsePendingSkipsRenderFinal(t *testing.T) {
 	retrieveTaskPluginResponse(c, deps)
 
 	assert.Empty(t, logs)
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	var response map[string]any
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	assert.Equal(t, "resp_retrieve_pending", response["id"])
-	assert.Equal(t, "in_progress", response["status"])
-	assert.Equal(t, "video-model", response["model"])
-	assert.Equal(t, true, response["background"])
+	assert.EqualValues(t, "resp_retrieve_pending", response["id"])
+	assert.EqualValues(t, "in_progress", response["status"])
+	assert.EqualValues(t, "video-model", response["model"])
+	assert.EqualValues(t, true, response["background"])
 	assert.Nil(t, response["completed_at"])
 	assert.Empty(t, response["output"])
 	metadata, ok := response["metadata"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "/v1/responses/resp_retrieve_pending", metadata["retrieval_path"])
+	assert.EqualValues(t, "/v1/responses/resp_retrieve_pending", metadata["retrieval_path"])
 }
 
 func TestRetrieveTaskPluginResponseEchoesOriginModelName(t *testing.T) {
@@ -1121,10 +1121,10 @@ func TestRetrieveTaskPluginResponseEchoesOriginModelName(t *testing.T) {
 
 	retrieveTaskPluginResponse(c, deps)
 
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	var response map[string]any
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	assert.Equal(t, "alias-model", response["model"])
+	assert.EqualValues(t, "alias-model", response["model"])
 }
 
 func TestRetrieveTaskPluginResponseHidesDiscardedResult(t *testing.T) {
@@ -1146,7 +1146,7 @@ func TestRetrieveTaskPluginResponseHidesDiscardedResult(t *testing.T) {
 
 	retrieveTaskPluginResponse(c, deps)
 
-	assert.Equal(t, http.StatusNotFound, recorder.Code)
+	assert.EqualValues(t, http.StatusNotFound, recorder.Code)
 	assert.Contains(t, recorder.Body.String(), `"not_found"`)
 }
 
@@ -1182,14 +1182,14 @@ func TestRetrieveTaskPluginResponseSuccessRendersFinal(t *testing.T) {
 
 	require.NotEmpty(t, logs)
 	assert.Contains(t, logs[0], "renderFinal called")
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	var response dto.PluginResponsesResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	assert.Equal(t, "completed", response.Status)
-	assert.Equal(t, "resp_retrieve_success", response.ID)
+	assert.EqualValues(t, "completed", response.Status)
+	assert.EqualValues(t, "resp_retrieve_success", response.ID)
 	require.Len(t, response.Output, 1)
 	require.Len(t, response.Output[0].Content, 1)
-	assert.Equal(t, "retrieved-final", response.Output[0].Content[0].Text)
+	assert.EqualValues(t, "retrieved-final", response.Output[0].Content[0].Text)
 }
 
 func TestRetrieveTaskPluginResponseStreamOnlySuccessSynthesizesFromEvents(t *testing.T) {
@@ -1218,10 +1218,10 @@ func TestRetrieveTaskPluginResponseStreamOnlySuccessSynthesizesFromEvents(t *tes
 
 	require.NotEmpty(t, logs)
 	assert.Contains(t, logs[0], "renderEvents called")
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	var response dto.PluginResponsesResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	assert.Equal(t, "completed", response.Status)
+	assert.EqualValues(t, "completed", response.Status)
 	require.NotEmpty(t, response.Output)
 }
 
@@ -1248,10 +1248,10 @@ func TestRetrieveTaskPluginResponseStreamOnlyPendingAndFailureStayHostEnvelopes(
 		}, true, nil)
 		retrieveTaskPluginResponse(c, deps)
 		assert.Empty(t, logs)
-		assert.Equal(t, http.StatusOK, recorder.Code)
+		assert.EqualValues(t, http.StatusOK, recorder.Code)
 		var response map[string]any
 		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-		assert.Equal(t, "in_progress", response["status"])
+		assert.EqualValues(t, "in_progress", response["status"])
 		assert.Empty(t, response["output"])
 	})
 
@@ -1267,12 +1267,12 @@ func TestRetrieveTaskPluginResponseStreamOnlyPendingAndFailureStayHostEnvelopes(
 		}, true, nil)
 		retrieveTaskPluginResponse(c, deps)
 		assert.Empty(t, logs)
-		assert.Equal(t, http.StatusOK, recorder.Code)
+		assert.EqualValues(t, http.StatusOK, recorder.Code)
 		var response dto.PluginResponsesResponse
 		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-		assert.Equal(t, "failed", response.Status)
+		assert.EqualValues(t, "failed", response.Status)
 		require.NotNil(t, response.Error)
-		assert.Equal(t, "The task failed.", response.Error.Message)
+		assert.EqualValues(t, "The task failed.", response.Error.Message)
 	})
 }
 
@@ -1296,14 +1296,14 @@ func TestRetrieveTaskPluginResponseStreamOnlyRenderErrorUsesFailureEnvelope(t *t
 
 	retrieveTaskPluginResponse(c, deps)
 
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	assert.NotContains(t, recorder.Body.String(), "retrieve boom")
 	var response dto.PluginResponsesResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	assert.Equal(t, "failed", response.Status)
+	assert.EqualValues(t, "failed", response.Status)
 	require.NotNil(t, response.Error)
-	assert.Equal(t, "server_error", response.Error.Code)
-	assert.Equal(t, "The task could not be observed.", response.Error.Message)
+	assert.EqualValues(t, "server_error", response.Error.Code)
+	assert.EqualValues(t, "The task could not be observed.", response.Error.Message)
 }
 
 func TestRetrieveTaskPluginResponseFailureUsesFailedEnvelope(t *testing.T) {
@@ -1329,13 +1329,13 @@ func TestRetrieveTaskPluginResponseFailureUsesFailedEnvelope(t *testing.T) {
 	retrieveTaskPluginResponse(c, deps)
 
 	assert.Empty(t, logs)
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.EqualValues(t, http.StatusOK, recorder.Code)
 	var response dto.PluginResponsesResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	assert.Equal(t, "failed", response.Status)
+	assert.EqualValues(t, "failed", response.Status)
 	require.NotNil(t, response.Error)
-	assert.Equal(t, "server_error", response.Error.Code)
-	assert.Equal(t, "The task failed.", response.Error.Message)
+	assert.EqualValues(t, "server_error", response.Error.Code)
+	assert.EqualValues(t, "The task failed.", response.Error.Message)
 }
 
 func TestRetrieveTaskPluginResponseNotFound(t *testing.T) {
@@ -1387,7 +1387,7 @@ func TestRetrieveTaskPluginResponseNotFound(t *testing.T) {
 
 			retrieveTaskPluginResponse(c, deps)
 
-			assert.Equal(t, http.StatusNotFound, recorder.Code)
+			assert.EqualValues(t, http.StatusNotFound, recorder.Code)
 			assert.Contains(t, recorder.Body.String(), `"code":"not_found"`)
 			assert.Contains(t, recorder.Body.String(), "No response found with id '"+testCase.responseID+"'.")
 		})
@@ -1414,7 +1414,7 @@ func TestRespondPluginProtocolSubmissionErrorPassesValidationMessage(t *testing.
 
 	serveTaskPluginProtocol(c, pinned, deps)
 
-	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.EqualValues(t, http.StatusBadRequest, recorder.Code)
 	assert.Contains(t, recorder.Body.String(), `"message":"model is required"`)
 	assert.Contains(t, recorder.Body.String(), `"code":"invalid_request_error"`)
 	assert.NotContains(t, recorder.Body.String(), "Invalid task protocol request")
@@ -1440,7 +1440,7 @@ func TestRespondPluginProtocolSubmissionErrorKeepsGenericNonValidation400(t *tes
 
 	serveTaskPluginProtocol(c, pinned, deps)
 
-	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.EqualValues(t, http.StatusBadRequest, recorder.Code)
 	assert.Contains(t, recorder.Body.String(), "Invalid task protocol request")
 	assert.NotContains(t, recorder.Body.String(), "task_origin_not_exist")
 }
@@ -1695,21 +1695,21 @@ func TestServeTaskPluginImageProtocolRendersImmediateResultAndInlinesBase64(t *t
 				return imageProtocolTestOutcome(info, model.TaskStatusSuccess, "https://cdn.example/1.png", "https://cdn.example/2.png"), nil
 			}
 			serveTaskPluginImageProtocol(c, pinned, deps)
-			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			require.EqualValues(t, http.StatusOK, recorder.Code, recorder.Body.String())
 			var response map[string]any
 			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-			assert.Equal(t, float64(1_710_000_000), response["created"])
-			assert.Equal(t, "test", response["vendor"], "plugin fields are preserved")
+			assert.EqualValues(t, float64(1_710_000_000), response["created"])
+			assert.EqualValues(t, "test", response["vendor"], "plugin fields are preserved")
 			data, ok := response["data"].([]any)
 			require.True(t, ok)
 			require.Len(t, data, 2)
 			for index, entry := range data {
 				item := entry.(map[string]any)
-				assert.Equal(t, fmt.Sprintf("https://cdn.example/%d.png", index+1), item["url"])
-				assert.Equal(t, tc.wantB64[index], item["b64_json"])
+				assert.EqualValues(t, fmt.Sprintf("https://cdn.example/%d.png", index+1), item["url"])
+				assert.EqualValues(t, tc.wantB64[index], item["b64_json"])
 			}
 			if tc.responseFormat == "b64_json" {
-				assert.Equal(t, 2, downloads)
+				assert.EqualValues(t, 2, downloads)
 			} else {
 				assert.Zero(t, downloads)
 			}
@@ -1852,7 +1852,7 @@ func TestServeTaskPluginImageProtocolAppliesChannelOverrides(t *testing.T) {
 					adaptor := taskjsplugin.New(plugin)
 					adaptor.Init(info)
 					if taskErr := adaptor.ValidateRequestAndSetAction(c, info); taskErr != nil {
-						assert.Equal(t, tc.wantNoRetry, taskErr.NoRetry)
+						assert.EqualValues(t, tc.wantNoRetry, taskErr.NoRetry)
 						return nil, taskErr
 					}
 					body, err := adaptor.BuildRequestBody(c, info)
@@ -1861,7 +1861,7 @@ func TestServeTaskPluginImageProtocolAppliesChannelOverrides(t *testing.T) {
 					require.NoError(t, common.DecodeJson(body, &upstream))
 					built++
 					assert.NotContains(t, upstream, "response_format", "the host owns Base64 conversion")
-					assert.Equal(t, info.UpstreamModelName, upstream["model"])
+					assert.EqualValues(t, info.UpstreamModelName, upstream["model"])
 					wantPrompt := "a cat"
 					if len(tc.prompts) > 0 {
 						wantPrompt = tc.prompts[index]
@@ -1875,27 +1875,27 @@ func TestServeTaskPluginImageProtocolAppliesChannelOverrides(t *testing.T) {
 							assert.EqualValues(t, expected, parameters[key], key)
 						}
 						if tc.model == "wan2.2-t2i-flash" {
-							assert.Equal(t, wantPrompt, input["prompt"])
+							assert.EqualValues(t, wantPrompt, input["prompt"])
 						} else {
 							messages := input["messages"].([]any)
 							require.Len(t, messages, 1)
 							content := messages[0].(map[string]any)["content"].([]any)
-							assert.Equal(t, wantPrompt, content[len(content)-1].(map[string]any)["text"])
+							assert.EqualValues(t, wantPrompt, content[len(content)-1].(map[string]any)["text"])
 							if tc.multipart {
 								require.Len(t, content, 2)
-								assert.Equal(t, "data:image/png;base64,QUFB", content[0].(map[string]any)["image"])
+								assert.EqualValues(t, "data:image/png;base64,QUFB", content[0].(map[string]any)["image"])
 							}
 						}
 					} else {
-						assert.Equal(t, wantPrompt, upstream["prompt"])
+						assert.EqualValues(t, wantPrompt, upstream["prompt"])
 						if tc.multipart {
-							assert.Equal(t, []any{"data:image/png;base64,QUFB"}, upstream["image"])
+							assert.EqualValues(t, []any{"data:image/png;base64,QUFB"}, upstream["image"])
 							assert.EqualValues(t, 7, upstream["seed"])
 						}
 					}
 					ratios, err := adaptor.EstimateBillingValidated(c, info)
 					require.NoError(t, err)
-					assert.Equal(t, max(1, tc.wantCount), ratios["image_count"], "usage follows the submitted request")
+					assert.EqualValues(t, max(1, tc.wantCount), ratios["image_count"], "usage follows the submitted request")
 					finalAdaptor = adaptor
 				}
 				task := &model.Task{TaskID: "task_image", Platform: constant.TaskPlatform(pluginKey), UserId: info.UserId, Status: model.TaskStatusSuccess,
@@ -1915,11 +1915,11 @@ func TestServeTaskPluginImageProtocolAppliesChannelOverrides(t *testing.T) {
 					task.PrivateData.UpstreamTaskID, task.Data = parsed.UpstreamTaskID, parsed.TaskData
 					if tc.async {
 						require.Nil(t, parsed.Immediate)
-						assert.Equal(t, "upstream_image", parsed.UpstreamTaskID)
+						assert.EqualValues(t, "upstream_image", parsed.UpstreamTaskID)
 						task.Status = model.TaskStatusSubmitted
 					} else {
 						require.NotNil(t, parsed.Immediate)
-						assert.Equal(t, "SUCCESS", parsed.Immediate.Status)
+						assert.EqualValues(t, "SUCCESS", parsed.Immediate.Status)
 						assert.EqualValues(t, 1, parsed.Immediate.UsageFacts["image_count"], "completion uses the delivered count rather than the overridden reservation")
 						assert.EqualValues(t, 1, finalAdaptor.AdjustBillingOnSubmit(info, parsed.TaskData)["image_count"])
 					}
@@ -1930,11 +1930,11 @@ func TestServeTaskPluginImageProtocolAppliesChannelOverrides(t *testing.T) {
 				deps.imagePollInterval = time.Nanosecond
 				deps.pollTask = func(_ context.Context, task *model.Task) error {
 					polls++
-					assert.Equal(t, model.TaskStatusSubmitted, string(task.Status))
+					assert.EqualValues(t, model.TaskStatusSubmitted, string(task.Status))
 					completed := []byte(`{"output":{"task_id":"upstream_image","task_status":"SUCCEEDED","results":[{"url":"https://cdn.example/image.png"}]},"usage":{"image_count":1}}`)
 					result, err := finalAdaptor.ParseTaskResult(task, &http.Response{StatusCode: http.StatusOK}, completed)
 					require.NoError(t, err)
-					assert.Equal(t, "SUCCESS", result.Status)
+					assert.EqualValues(t, "SUCCESS", result.Status)
 					assert.EqualValues(t, 1, result.UsageFacts["image_count"])
 					task.Status, task.Data = model.TaskStatus(result.Status), completed
 					return nil
@@ -1943,29 +1943,29 @@ func TestServeTaskPluginImageProtocolAppliesChannelOverrides(t *testing.T) {
 			serveTaskPluginImageProtocol(c, pinned, deps)
 			current, err := common.Marshal(request)
 			require.NoError(t, err)
-			assert.Equal(t, string(original), string(current), "original request maps remain unchanged")
-			assert.Equal(t, originalText, string(request.BodyText), "original JSON bytes remain unchanged")
+			assert.EqualValues(t, string(original), string(current), "original request maps remain unchanged")
+			assert.EqualValues(t, originalText, string(request.BodyText), "original JSON bytes remain unchanged")
 			wantStatus := tc.wantStatus
 			if wantStatus == 0 {
 				wantStatus = http.StatusOK
 			}
-			require.Equal(t, wantStatus, recorder.Code, recorder.Body.String())
+			require.EqualValues(t, wantStatus, recorder.Code, recorder.Body.String())
 			if tc.wantCode != "" {
 				var response struct {
 					Error struct{ Code string } `json:"error"`
 				}
 				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-				assert.Equal(t, tc.wantCode, response.Error.Code)
+				assert.EqualValues(t, tc.wantCode, response.Error.Code)
 				assert.Zero(t, built)
 				assert.Zero(t, downloads)
 				return
 			}
-			assert.Equal(t, len(tc.overrides), built)
+			assert.EqualValues(t, len(tc.overrides), built)
 			wantPolls := 0
 			if tc.async {
 				wantPolls = 1
 			}
-			assert.Equal(t, wantPolls, polls)
+			assert.EqualValues(t, wantPolls, polls)
 			var response struct {
 				Data []struct {
 					URL string `json:"url"`
@@ -1981,9 +1981,9 @@ func TestServeTaskPluginImageProtocolAppliesChannelOverrides(t *testing.T) {
 			} else if tc.wantB64 {
 				wantB64, wantDownloads = "QUFB", 1
 			}
-			assert.Equal(t, wantDownloads, downloads)
-			assert.Equal(t, wantB64, response.Data[0].B64)
-			assert.Equal(t, wantURL, response.Data[0].URL)
+			assert.EqualValues(t, wantDownloads, downloads)
+			assert.EqualValues(t, wantB64, response.Data[0].B64)
+			assert.EqualValues(t, wantURL, response.Data[0].URL)
 			if pluginKey == "alibaba" {
 				assert.Contains(t, response.Metadata, "output", "vendor metadata remains available with Base64 output")
 				usage, ok := response.Metadata["usage"].(map[string]any)
@@ -2023,7 +2023,7 @@ func TestImageProtocolOverridesPreservePluginJSONOrder(t *testing.T) {
 	require.NoError(t, err)
 	raw, err := io.ReadAll(body)
 	require.NoError(t, err)
-	assert.Equal(t, `{"model":"image-model","prompt":"a cat","metadata":{"zeta":1,"alpha":2},"response_format":"b64_json"}`, string(raw))
+	assert.EqualValues(t, `{"model":"image-model","prompt":"a cat","metadata":{"zeta":1,"alpha":2},"response_format":"b64_json"}`, string(raw))
 }
 
 // An asynchronous vendor task is polled inside the request until it is
@@ -2066,16 +2066,16 @@ func TestServeTaskPluginImageProtocolWaitsForAsynchronousTask(t *testing.T) {
 				return imageProtocolTestOutcome(info, model.TaskStatusSubmitted), nil
 			}
 			serveTaskPluginImageProtocol(c, pinned, deps)
-			require.Equal(t, tc.wantStatus, recorder.Code, recorder.Body.String())
+			require.EqualValues(t, tc.wantStatus, recorder.Code, recorder.Body.String())
 			var response map[string]any
 			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 			if tc.wantStatus == http.StatusOK {
 				assert.GreaterOrEqual(t, polls, 3)
-				assert.Equal(t, []any{map[string]any{"url": "https://cdn.example/polled.png"}}, response["data"])
+				assert.EqualValues(t, []any{map[string]any{"url": "https://cdn.example/polled.png"}}, response["data"])
 				return
 			}
 			errorBody := response["error"].(map[string]any)
-			assert.Equal(t, tc.wantCode, errorBody["code"])
+			assert.EqualValues(t, tc.wantCode, errorBody["code"])
 			assert.Contains(t, errorBody["message"], tc.wantMessage)
 			assert.NotContains(t, errorBody["message"], "private.example.com")
 		})
@@ -2092,12 +2092,12 @@ func TestServeTaskPluginImageProtocolSubmissionErrorUsesOpenAIEnvelope(t *testin
 		return nil, service.TaskErrorWrapper(errors.New(`{"code":"InvalidParameter","message":"n must be 1","request_id":"r"}`), "fail_to_fetch_task", http.StatusBadRequest)
 	}
 	serveTaskPluginImageProtocol(c, pinned, deps)
-	require.Equal(t, http.StatusBadRequest, recorder.Code)
+	require.EqualValues(t, http.StatusBadRequest, recorder.Code)
 	var response map[string]any
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 	errorBody := response["error"].(map[string]any)
-	assert.Equal(t, "InvalidParameter", errorBody["code"])
-	assert.Equal(t, "invalid_request_error", errorBody["type"])
+	assert.EqualValues(t, "InvalidParameter", errorBody["code"])
+	assert.EqualValues(t, "invalid_request_error", errorBody["type"])
 	assert.Contains(t, errorBody["message"], "n must be 1")
 	assert.NotContains(t, errorBody["message"], "request_id")
 }
@@ -2170,12 +2170,12 @@ func TestServeTaskPluginImageProtocolDisconnectDuringSubmissionKeepsDurableSettl
 		require.FailNow(t, "detached submission did not finish")
 	}
 
-	assert.Equal(t, []string{"reserve", "insert", "settle"}, events)
+	assert.EqualValues(t, []string{"reserve", "insert", "settle"}, events)
 	assert.Zero(t, billing.refunds)
 	var persisted model.Task
 	require.NoError(t, database.Where("task_id = ?", "task_image_disconnect").First(&persisted).Error)
-	assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), persisted.Status)
-	assert.Equal(t, 7, persisted.Quota)
+	assert.EqualValues(t, model.TaskStatus(model.TaskStatusSuccess), persisted.Status)
+	assert.EqualValues(t, 7, persisted.Quota)
 	assert.True(t, persisted.PrivateData.ResultDiscarded, "the inline image result is not retained after the barrier")
 	assert.Empty(t, persisted.Data)
 	assert.Empty(t, persisted.PrivateData.ResultURL)

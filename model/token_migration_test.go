@@ -47,7 +47,7 @@ func testTokenKeyMigrationNonPostgreSQL(t *testing.T, db *gorm.DB) {
 
 	tableDB := db.Table(tableName)
 	require.NoError(t, tableDB.AutoMigrate(&Token{}))
-	require.NoError(t, tableDB.Create(&Token{UserId: 1, Key: "preserved-key"}).Error)
+	require.NoError(t, tableDB.Session(&gorm.Session{SkipHooks: true}).Create(&Token{UserId: 1, TenantId: 1, Key: "preserved-key"}).Error)
 
 	for range 2 {
 		require.NoError(t, migrateTokenKeyUniqueness(db))

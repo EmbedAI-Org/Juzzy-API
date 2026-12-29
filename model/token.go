@@ -13,6 +13,7 @@ import (
 
 type Token struct {
 	Id                 int            `json:"id"`
+	TenantId           int64          `json:"tenant_id" gorm:"not null;index"`
 	UserId             int            `json:"user_id" gorm:"index"`
 	Key                string         `json:"key" gorm:"type:varchar(128);uniqueIndex"`
 	Status             int            `json:"status" gorm:"default:1"`
@@ -20,12 +21,12 @@ type Token struct {
 	CreatedTime        int64          `json:"created_time" gorm:"bigint"`
 	AccessedTime       int64          `json:"accessed_time" gorm:"bigint"`
 	ExpiredTime        int64          `json:"expired_time" gorm:"bigint;default:-1"` // -1 means never expired
-	RemainQuota        int            `json:"remain_quota" gorm:"default:0"`
+	RemainQuota        int64          `json:"remain_quota" gorm:"type:bigint;default:0"`
 	UnlimitedQuota     bool           `json:"unlimited_quota"`
 	ModelLimitsEnabled bool           `json:"model_limits_enabled"`
 	ModelLimits        string         `json:"model_limits" gorm:"type:text"`
 	AllowIps           *string        `json:"allow_ips" gorm:"default:''"`
-	UsedQuota          int            `json:"used_quota" gorm:"default:0"` // used quota
+	UsedQuota          int64          `json:"used_quota" gorm:"type:bigint;default:0"` // used quota
 	Group              string         `json:"group" gorm:"default:''"`
 	CrossGroupRetry    bool           `json:"cross_group_retry"` // 跨分组重试，仅auto分组有效
 	AutoGroups         string         `json:"-" gorm:"type:text"`
@@ -34,6 +35,25 @@ type Token struct {
 	AllowUserQuotaQuery bool   `json:"allow_user_quota_query"`
 	CacheExpiresAt      int64  `json:"-" gorm:"-"`
 	CacheMAC            string `json:"-" gorm:"-"`
+}
+
+func (token *Token) BeforeCreate(tx *gorm.DB) error {
+	if token.UserId == 0 {
+		return errors.New("token user is required")
+	}
+	var user User
+	if err := tx.Select("id", "tenant_id").First(&user, token.UserId).Error; err != nil {
+		return err
+	}
+	if token.TenantId == 0 {
+		token.TenantId = user.TenantId
+	} else if token.TenantId != user.TenantId {
+		return ErrTenantOwnershipMismatch
+	}
+	if token.TenantId == 0 {
+		return errors.New("token tenant is required")
+	}
+	return nil
 }
 
 func (token *Token) GetAutoGroups() ([]string, error) {
@@ -227,6 +247,12 @@ func ValidateUserToken(key string) (token *Token, err error) {
 	}
 	token, err = GetTokenByKey(key, false)
 	if err == nil {
+		// Phase 01 serves only the platform tenant. Cached and database tokens
+		// must also agree with their owner's tenant before any status/quota check.
+		owner, ownerErr := GetUserCache(token.UserId)
+		if token.TenantId <= 0 || token.TenantId != ResolvePlatformTenantId() || ownerErr != nil || owner.TenantId != token.TenantId {
+			return token, ErrTokenInvalid
+		}
 		if token.Status == common.TokenStatusExhausted ||
 			token.Status == common.TokenStatusExpired ||
 			token.Status != common.TokenStatusEnabled {
@@ -379,64 +405,65 @@ func DeleteTokenById(id int, userId int) (err error) {
 	return token.Delete()
 }
 
-func IncreaseTokenQuota(tokenId int, key string, quota int) (err error) {
+func IncreaseTokenQuota(tokenId int, key string, quota int64) (err error) {
 	if quota < 0 {
 		return errors.New("quota cannot be negative")
+	}
+	if err := common.ValidateWalletQuota(quota); err != nil {
+		return err
+	}
+	if common.BatchUpdateEnabled {
+		if err := enqueueTokenQuotaDelta(tokenId, quota); err != nil {
+			return err
+		}
+	} else if err := applyTokenQuotaDeltaDB(tokenId, quota); err != nil {
+		return err
 	}
 	if common.RedisEnabled {
 		gopool.Go(func() {
 			// 守卫式增量：哈希不存在时跳过，由下次读取从数据库水合，
 			// 绝不创建只有配额字段的残缺哈希。
-			if _, err := cacheApplyTokenQuotaDelta(tokenId, key, int64(quota)); err != nil {
+			if _, err := cacheApplyTokenQuotaDelta(tokenId, key, quota); err != nil {
 				common.SysLog(common.LogText("failed to increase token quota: %s", err.Error()))
 			}
 		})
 	}
-	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeTokenQuota, tokenId, quota)
-		return nil
-	}
-	return increaseTokenQuota(tokenId, quota)
+	return nil
 }
 
-func increaseTokenQuota(id int, quota int) (err error) {
-	err = DB.Model(&Token{}).Where("id = ?", id).Updates(
-		map[string]any{
-			"remain_quota":  gorm.Expr("remain_quota + ?", quota),
-			"used_quota":    gorm.Expr("used_quota - ?", quota),
-			"accessed_time": common.GetTimestamp(),
-		},
-	).Error
-	return err
+func increaseTokenQuota(id int, quota int64) (err error) {
+	return applyTokenQuotaDeltaDB(id, quota)
 }
 
-func DecreaseTokenQuota(id int, key string, quota int) (err error) {
+func DecreaseTokenQuota(id int, key string, quota int64) (err error) {
 	if quota < 0 {
 		return errors.New("quota cannot be negative")
 	}
+	if err := common.ValidateWalletQuota(quota); err != nil {
+		return err
+	}
+	if common.BatchUpdateEnabled {
+		if err := enqueueTokenQuotaDelta(id, -quota); err != nil {
+			return err
+		}
+	} else if err := applyTokenQuotaDeltaDB(id, -quota); err != nil {
+		return err
+	}
 	if common.RedisEnabled {
 		gopool.Go(func() {
-			if _, err := cacheApplyTokenQuotaDelta(id, key, int64(-quota)); err != nil {
+			if _, err := cacheApplyTokenQuotaDelta(id, key, -quota); err != nil {
 				common.SysLog(common.LogText("failed to decrease token quota: %s", err.Error()))
 			}
 		})
 	}
-	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeTokenQuota, id, -quota)
-		return nil
-	}
-	return decreaseTokenQuota(id, quota)
+	return nil
 }
 
-func decreaseTokenQuota(id int, quota int) (err error) {
-	err = DB.Model(&Token{}).Where("id = ?", id).Updates(
-		map[string]any{
-			"remain_quota":  gorm.Expr("remain_quota - ?", quota),
-			"used_quota":    gorm.Expr("used_quota + ?", quota),
-			"accessed_time": common.GetTimestamp(),
-		},
-	).Error
-	return err
+func decreaseTokenQuota(id int, quota int64) (err error) {
+	if quota < 0 || quota > common.MaxQuota {
+		return ErrWalletQuotaLimitExceeded
+	}
+	return applyTokenQuotaDeltaDB(id, -quota)
 }
 
 // CountUserTokens returns total number of tokens for the given user, used for pagination

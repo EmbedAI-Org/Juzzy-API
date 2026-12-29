@@ -2,7 +2,7 @@ package model
 
 import (
 	"errors"
-	"math"
+	"fmt"
 	"sync"
 	"time"
 
@@ -21,12 +21,12 @@ const (
 	BatchUpdateTypeCount // if you add a new type, you need to add a new map and a new lock
 )
 
-var batchUpdateStores []map[int]int
+var batchUpdateStores []map[int]int64
 var batchUpdateLocks []sync.Mutex
 
 func init() {
 	for range BatchUpdateTypeCount {
-		batchUpdateStores = append(batchUpdateStores, make(map[int]int))
+		batchUpdateStores = append(batchUpdateStores, make(map[int]int64))
 		batchUpdateLocks = append(batchUpdateLocks, sync.Mutex{})
 	}
 }
@@ -40,25 +40,18 @@ func InitBatchUpdater() {
 	})
 }
 
-func addNewRecord(type_ int, id int, value int) {
+func addNewRecord(type_ int, id int, value int64) error {
+	if err := common.ValidateWalletQuota(value); err != nil {
+		return err
+	}
 	batchUpdateLocks[type_].Lock()
 	defer batchUpdateLocks[type_].Unlock()
-	old, ok := batchUpdateStores[type_][id]
-	if !ok {
-		batchUpdateStores[type_][id] = value
-		return
+	old := batchUpdateStores[type_][id]
+	if (value > 0 && old > common.MaxQuota-value) || (value < 0 && old < common.MinQuota-value) {
+		return fmt.Errorf("%w: batch type=%d id=%d", ErrWalletQuotaLimitExceeded, type_, id)
 	}
-
-	sum := old + value
-	if (value > 0 && sum < old) || (value < 0 && sum > old) {
-		common.SysError(common.LogText("batch update overflow: type=%d id=%d old=%d value=%d", type_, id, old, value))
-		if value > 0 {
-			sum = math.MaxInt
-		} else {
-			sum = math.MinInt
-		}
-	}
-	batchUpdateStores[type_][id] = sum
+	batchUpdateStores[type_][id] = old + value
+	return nil
 }
 
 func batchUpdate() {
@@ -79,11 +72,11 @@ func batchUpdate() {
 	}
 
 	common.SysLog(common.LogText("batch update started"))
-	stores := make([]map[int]int, BatchUpdateTypeCount)
+	stores := make([]map[int]int64, BatchUpdateTypeCount)
 	for i := range BatchUpdateTypeCount {
 		batchUpdateLocks[i].Lock()
 		stores[i] = batchUpdateStores[i]
-		batchUpdateStores[i] = make(map[int]int)
+		batchUpdateStores[i] = make(map[int]int64)
 		batchUpdateLocks[i].Unlock()
 	}
 

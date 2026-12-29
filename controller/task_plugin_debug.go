@@ -154,7 +154,7 @@ func (d taskPluginSubmitDiagnostics) failed(stage, reason string, taskErr *dto.T
 	)
 }
 
-func (d taskPluginSubmitDiagnostics) reserve(event string, quota int) {
+func (d taskPluginSubmitDiagnostics) reserve(event string, quota int64) {
 	if d.pluginKey == "" {
 		return
 	}
@@ -198,7 +198,7 @@ func (d taskPluginSubmitDiagnostics) durable(task *model.Task) {
 	)
 }
 
-func (d taskPluginSubmitDiagnostics) settleStart(task *model.Task, quota int) {
+func (d taskPluginSubmitDiagnostics) settleStart(task *model.Task, quota int64) {
 	if d.pluginKey == "" || task == nil {
 		return
 	}
@@ -212,7 +212,7 @@ func (d taskPluginSubmitDiagnostics) settleStart(task *model.Task, quota int) {
 	)
 }
 
-func (d taskPluginSubmitDiagnostics) complete(task *model.Task, quota int) {
+func (d taskPluginSubmitDiagnostics) complete(task *model.Task, quota int64) {
 	if d.pluginKey == "" || task == nil {
 		return
 	}

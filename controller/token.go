@@ -44,9 +44,9 @@ type tokenResponse struct {
 	AutoGroups []string `json:"auto_groups"`
 }
 
-func maxTokenQuota() int {
+func maxTokenQuota() int64 {
 	quota, err := common.WalletQuotaFromDecimalStrict(
-		decimal.NewFromInt(1_000_000_000).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
+		decimal.NewFromInt(1_000_000_000).Mul(decimal.NewFromInt(common.QuotaPerUnit)),
 	)
 	if err != nil {
 		return common.MaxWalletQuota
@@ -274,7 +274,7 @@ func GetTokenUsage(c *gin.Context) {
 	// 用户额度只在令牌允许时返回；IP 白名单已由 TokenAuthReadOnly 检查。
 	if token.AllowUserQuotaQuery {
 		userQuota, err := model.GetUserQuota(token.UserId, false)
-		var userUsedQuota int
+		var userUsedQuota int64
 		if err == nil {
 			userUsedQuota, err = model.GetUserUsedQuota(token.UserId)
 		}

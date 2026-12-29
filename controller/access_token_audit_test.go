@@ -13,9 +13,6 @@ import (
 	"testing"
 	"time"
 
-	sqlmysql "github.com/go-sql-driver/mysql"
-	"gorm.io/driver/clickhouse"
-
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
@@ -24,8 +21,10 @@ import (
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	sqlmysql "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/clickhouse"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -39,8 +38,10 @@ func setupAccessTokenAudit(t *testing.T) (*model.User, string) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, i18n.Init())
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.Log{}, &model.AuditLog{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.UserAccessToken{}, &model.Option{},
+	require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}, &model.UserSession{}, &model.Log{}, &model.AuditLog{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.UserAccessToken{}, &model.Option{},
 		&model.AuthFlow{}, &model.TwoFA{}, &model.TwoFABackupCode{}, &model.PasskeyCredential{}, &model.UserOAuthBinding{}))
+	platform := model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}
+	require.NoError(t, db.Create(&platform).Error)
 	model.DB, model.LOG_DB = db, db
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	require.NoError(t, model.EnsureLegacyAccessTokenRetireAt(time.Now().Unix()))
@@ -1037,6 +1038,8 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 		common.SetDatabaseTypes(previousMain, previousLog)
 		common.RedisEnabled = previousRedis
 	})
+	t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
+
 	cases := []struct {
 		name, env string
 		typ       common.DatabaseType
@@ -1074,6 +1077,20 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 						require.NoError(t, db.Create(&releasedAuditUser{Username: "released-owner", Password: "placeholder", AccessToken: &legacy, AffCode: "released-aff", Quota: 1234}).Error)
 						require.NoError(t, db.Create(&releasedAuditLog{UserId: 1, Type: model.LogTypeLogin, Content: "historical login", CreatedAt: 100, RequestId: "legacy-request"}).Error)
 					}
+					if upgrade {
+						for range 2 {
+							err := model.InitDB()
+							require.Error(t, err)
+							assert.Contains(t, err.Error(), "predates tenant isolation")
+						}
+						var legacyUser releasedAuditUser
+						require.NoError(t, db.First(&legacyUser, 1).Error)
+						assert.EqualValues(t, 1234, legacyUser.Quota)
+						var legacyLog releasedAuditLog
+						require.NoError(t, db.First(&legacyLog).Error)
+						assert.Equal(t, "historical login", legacyLog.Content)
+						return
+					}
 					for range 2 {
 						require.NoError(t, model.InitDB())
 						require.NoError(t, model.InitLogDB())
@@ -1083,20 +1100,8 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 					}
 					status, err := model.GetUserAccessTokenStatus(1)
 					require.NoError(t, err)
-					assert.Equal(t, upgrade, status.Exists)
+					assert.False(t, status.Exists)
 					assert.Nil(t, status.CreatedAt)
-					if upgrade {
-						assert.Equal(t, model.AccessTokenFingerprint("released-token"), status.TokenRef)
-						legacyUser, validationErr := model.ValidateAccessToken("released-token")
-						require.NoError(t, validationErr)
-						require.NotNil(t, legacyUser)
-						var user model.User
-						require.NoError(t, db.First(&user, 1).Error)
-						assert.Equal(t, 1234, user.Quota)
-						var old model.Log
-						require.NoError(t, db.First(&old).Error)
-						assert.Equal(t, "historical login", old.Content)
-					}
 					require.NoError(t, db.Model(&model.User{}).Where("id = ?", 1).Update("access_token", "matrix-token").Error)
 					require.Error(t, db.Create(&model.User{Username: "duplicate", Password: "placeholder", AffCode: "duplicate-aff", AccessToken: common.GetPointer("matrix-token")}).Error, "PAT uniqueness must survive upgrade")
 					scoped, scopedToken := createScopedAccessToken(t, 1, 0, "profile:read")

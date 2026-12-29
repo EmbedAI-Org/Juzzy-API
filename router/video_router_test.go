@@ -25,9 +25,12 @@ func TestGetOpenAIVideoRouteRendersJimengTask(t *testing.T) {
 	previousMasterNode := common.IsMasterNode
 	previousRedisEnabled := common.RedisEnabled
 	common.SQLitePath = t.TempDir() + "/router-video.db"
-	common.IsMasterNode = false
+	common.IsMasterNode = true
 	common.RedisEnabled = false
 	t.Setenv("SQL_DSN", "")
+	t.Setenv("LOG_SQL_DSN", "")
+	t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
+
 	require.NoError(t, model.InitDB())
 	database := model.DB
 	require.NoError(t, database.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}, &model.Task{}))

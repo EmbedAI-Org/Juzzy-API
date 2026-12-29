@@ -26,8 +26,8 @@ func TestFixedPriceBranches(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cost, trace, err := billingexpr.RunExprWithRequest(expression, tc.params, billingexpr.RequestInput{Body: []byte(`{"fast":true}`)})
 			require.NoError(t, err)
-			assert.Equal(t, tc.cost, cost)
-			assert.Equal(t, tc.tier, trace.MatchedTier)
+			assert.EqualValues(t, tc.cost, cost)
+			assert.EqualValues(t, tc.tier, trace.MatchedTier)
 			require.Len(t, trace.RequestRules, 1)
 			assert.True(t, trace.RequestRules[0].Matched)
 		})
@@ -65,21 +65,21 @@ func TestFixedPriceQuotaBoundariesAndUnsupportedTaskSnapshots(t *testing.T) {
 	for _, tc := range []struct {
 		name, expression string
 		group            float64
-		want             int
+		want             int64
 		clamped          bool
 	}{
 		{"normal group", `tier("request", fixed(0.01))`, 1.5, 7500, false},
 		{"free group", `tier("request", fixed(0.01))`, 0, 0, false},
 		{"explicit free price", `tier("free", fixed(0))`, 1, 0, false},
-		{"oversized price saturates instead of crediting", `tier("huge", fixed(1e20))`, 1, math.MaxInt32, true},
+		{"oversized price saturates instead of crediting", `tier("huge", fixed(1e20))`, 1, common.MaxQuota, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			snap := &billingexpr.BillingSnapshot{ExprString: tc.expression, ExprHash: billingexpr.ExprHashString(tc.expression), GroupRatio: tc.group, QuotaPerUnit: 500000}
 			result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{})
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, result.ActualQuotaAfterGroup)
-			assert.Equal(t, billingexpr.BillingUnitRequest, result.BillingUnit)
-			assert.Equal(t, tc.clamped, result.Clamp != nil)
+			assert.EqualValues(t, tc.want, result.ActualQuotaAfterGroup)
+			assert.EqualValues(t, billingexpr.BillingUnitRequest, result.BillingUnit)
+			assert.EqualValues(t, tc.clamped, result.Clamp != nil)
 			_, err = billingexpr.QuotaRoundStrict(result.ActualQuotaBeforeGroup * tc.group)
 			if tc.clamped {
 				require.Error(t, err)
@@ -95,7 +95,7 @@ func TestFixedPriceQuotaBoundariesAndUnsupportedTaskSnapshots(t *testing.T) {
 	assert.True(t, billingexpr.UsesFixedPricing(optimized))
 	_, trace, err := billingexpr.RunExpr(optimized, billingexpr.TokenParams{P: 10})
 	require.NoError(t, err)
-	assert.Equal(t, billingexpr.BillingUnitToken, trace.BillingUnit)
+	assert.EqualValues(t, billingexpr.BillingUnitToken, trace.BillingUnit)
 	assert.Nil(t, trace.FixedPrice)
 }
 
@@ -335,8 +335,8 @@ func TestRequestProbeMultipleRulesTraceAllFactors(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.InDelta(t, 100, cost, 1e-6)
-	assert.Equal(t, "base", trace.MatchedTier)
-	assert.Equal(t, []billingexpr.RequestRuleTrace{
+	assert.EqualValues(t, "base", trace.MatchedTier)
+	assert.EqualValues(t, []billingexpr.RequestRuleTrace{
 		{Cond: `param("service_tier") == "fast"`, Multiplier: 2, Matched: true},
 		{Cond: `has(header("anthropic-beta"), "fast-mode-2026-02-01")`, Multiplier: 2.5, Matched: true},
 	}, trace.RequestRules)
@@ -352,7 +352,7 @@ func TestRequestProbeTraceIncludesUnmatchedFactors(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.InDelta(t, 40, cost, 1e-6)
-	assert.Equal(t, []billingexpr.RequestRuleTrace{
+	assert.EqualValues(t, []billingexpr.RequestRuleTrace{
 		{Cond: `param("service_tier") == "fast"`, Multiplier: 2, Matched: true},
 		{Cond: `has(header("anthropic-beta"), "fast-mode")`, Multiplier: 2.5, Matched: false},
 	}, trace.RequestRules)
@@ -366,8 +366,8 @@ func TestRequestProbeTracePreservesIntegerConditionalType(t *testing.T) {
 	)
 
 	require.NoError(t, err)
-	assert.Equal(t, float64(1), cost)
-	assert.Equal(t, []billingexpr.RequestRuleTrace{
+	assert.EqualValues(t, float64(1), cost)
+	assert.EqualValues(t, []billingexpr.RequestRuleTrace{
 		{Cond: `param("service_tier") == "fast"`, Multiplier: 2, Matched: true},
 	}, trace.RequestRules)
 }
@@ -422,7 +422,7 @@ func TestZeroTokens(t *testing.T) {
 func TestQuotaRound(t *testing.T) {
 	tests := []struct {
 		in   float64
-		want int
+		want int64
 	}{
 		{0, 0},
 		{0.4, 0},
@@ -1180,18 +1180,18 @@ func TestFrontendSimulationContract(t *testing.T) {
 			cost, trace, err := billingexpr.RunExprWithRequest(tc.Expression, tc.Tokens, billingexpr.RequestInput{Body: body, Headers: tc.Headers, Usage: tc.Usage, ImageCount: tc.ImageCount})
 			require.NoError(t, err)
 			assert.InDelta(t, tc.Cost, cost, 1e-9)
-			assert.Equal(t, tc.Tier, trace.MatchedTier)
+			assert.EqualValues(t, tc.Tier, trace.MatchedTier)
 			if tc.ImageCount != nil {
-				assert.Equal(t, tc.ImageCount, trace.ImageCount)
+				assert.EqualValues(t, tc.ImageCount, trace.ImageCount)
 			}
 			if tc.BillingUnit != "" {
-				assert.Equal(t, tc.BillingUnit, trace.BillingUnit)
-				assert.Equal(t, tc.FixedPrice, trace.FixedPrice)
+				assert.EqualValues(t, tc.BillingUnit, trace.BillingUnit)
+				assert.EqualValues(t, tc.FixedPrice, trace.FixedPrice)
 			}
 			require.Len(t, trace.RequestRules, len(tc.Multipliers))
 			for i, rule := range trace.RequestRules {
-				assert.Equal(t, tc.Multipliers[i], rule.Multiplier)
-				assert.Equal(t, tc.Matched[i], rule.Matched)
+				assert.EqualValues(t, tc.Multipliers[i], rule.Multiplier)
+				assert.EqualValues(t, tc.Matched[i], rule.Matched)
 			}
 		})
 	}

@@ -544,7 +544,7 @@ export function convertStreamEvent(ctx, input) {
 		assert.JSONEq(t, wantSurcharges, gjson.Get(searched.log.Other, "tool_surcharges").Raw)
 		assert.Equal(t, plain.log.PromptTokens, searched.log.PromptTokens)
 		assert.Equal(t, plain.log.CompletionTokens, searched.log.CompletionTokens)
-		assert.InDelta(t, 2*price/1000*common.QuotaPerUnit, float64(searched.quota-plain.quota), 1, "two calls at the tool price")
+		assert.InDelta(t, 2*price/1000*float64(common.QuotaPerUnit), float64(searched.quota-plain.quota), 1, "two calls at the tool price")
 		assert.Equal(t, searched.log.Quota, searched.quota)
 	})
 

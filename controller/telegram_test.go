@@ -217,7 +217,7 @@ func TestTelegramOAuthPreservesExistingAccountAndBinding(t *testing.T) {
 	}
 	require.NoError(t, common.Unmarshal(body.Data, &login))
 	assert.Equal(t, fixture.user.Id, login.User.ID)
-	stored, err := model.GetUserByTelegramID(telegramID)
+	stored, err := model.GetUserByTelegramID(fixture.user.TenantId, telegramID)
 	require.NoError(t, err)
 	assert.Equal(t, telegramID, stored.TelegramId)
 	var claim model.ExternalIdentityClaim
@@ -359,6 +359,7 @@ func TestTelegramOAuthBindingRejectsChangedAccountsAndDuplicateOwnership(t *test
 
 func TestTelegramOAuthConfigurationAndLegacyEndpoints(t *testing.T) {
 	fixture := setupTelegramOAuthTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Setup{}))
 	previousBotToken := common.TelegramBotToken
 	t.Cleanup(func() { common.TelegramBotToken = previousBotToken })
 	require.NoError(t, model.UpdateOptionsBulk(map[string]string{

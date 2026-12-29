@@ -122,16 +122,16 @@ func logHelper(ctx context.Context, level string, msg string) {
 }
 
 // LogQuota formats a quota for a server log line.
-func LogQuota(quota int) string {
+func LogQuota(quota int64) string {
 	// 新逻辑：根据额度展示类型输出
 	q := float64(quota)
 	switch operation_setting.GetQuotaDisplayType() {
 	case operation_setting.QuotaDisplayTypeCNY:
-		usd := q / common.QuotaPerUnit
+		usd := q / float64(common.QuotaPerUnit)
 		cny := usd * operation_setting.USDExchangeRate
 		return common.LogText("¥%.6f quota", cny)
 	case operation_setting.QuotaDisplayTypeCustom:
-		usd := q / common.QuotaPerUnit
+		usd := q / float64(common.QuotaPerUnit)
 		rate := operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate
 		symbol := operation_setting.GetGeneralSetting().CustomCurrencySymbol
 		if symbol == "" {
@@ -145,19 +145,19 @@ func LogQuota(quota int) string {
 	case operation_setting.QuotaDisplayTypeTokens:
 		return common.LogText("%d quota points", quota)
 	default: // USD
-		return common.LogText("＄%.6f quota", q/common.QuotaPerUnit)
+		return common.LogText("＄%.6f quota", q/float64(common.QuotaPerUnit))
 	}
 }
 
-func FormatQuota(quota int) string {
+func FormatQuota(quota int64) string {
 	q := float64(quota)
 	switch operation_setting.GetQuotaDisplayType() {
 	case operation_setting.QuotaDisplayTypeCNY:
-		usd := q / common.QuotaPerUnit
+		usd := q / float64(common.QuotaPerUnit)
 		cny := usd * operation_setting.USDExchangeRate
 		return fmt.Sprintf("¥%.6f", cny)
 	case operation_setting.QuotaDisplayTypeCustom:
-		usd := q / common.QuotaPerUnit
+		usd := q / float64(common.QuotaPerUnit)
 		rate := operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate
 		symbol := operation_setting.GetGeneralSetting().CustomCurrencySymbol
 		if symbol == "" {
@@ -171,7 +171,7 @@ func FormatQuota(quota int) string {
 	case operation_setting.QuotaDisplayTypeTokens:
 		return fmt.Sprintf("%d", quota)
 	default:
-		return fmt.Sprintf("＄%.6f", q/common.QuotaPerUnit)
+		return fmt.Sprintf("＄%.6f", q/float64(common.QuotaPerUnit))
 	}
 }
 

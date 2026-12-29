@@ -133,7 +133,7 @@ describe('quota adjustment log localization', () => {
 
   beforeEach(() => {
     useSystemConfigStore.getState().setConfig({
-      currency: { ...DEFAULT_CURRENCY_CONFIG },
+      currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'USD' },
     })
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },

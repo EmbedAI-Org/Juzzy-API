@@ -3,7 +3,6 @@ package pluginkit
 import (
 	"context"
 	_ "embed"
-	"math"
 	"slices"
 	"sync/atomic"
 
@@ -55,9 +54,9 @@ func NewAPIReservedKeys() []string {
 // second facts at most MaxUsageSeconds, count facts at most MaxUsageCount,
 // token and credit facts at most MaxUsageQuota.
 const (
-	MaxUsageSeconds = 3600
-	MaxUsageCount   = dto.MaxImageN
-	MaxUsageQuota   = math.MaxInt32
+	MaxUsageSeconds       = 3600
+	MaxUsageCount         = dto.MaxImageN
+	MaxUsageQuota   int64 = 1<<53 - 1
 )
 
 // Host is what the gateway running the plugins sets for all of them. A zero

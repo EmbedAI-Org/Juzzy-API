@@ -2110,9 +2110,11 @@ func setupChannelRoutingTestDB(t *testing.T, dialect string) *gorm.DB {
 	previousDB, previousMain, previousLog := model.DB, common.MainDatabaseType(), common.LogDatabaseType()
 	previousPath, previousMaster := common.SQLitePath, common.IsMasterNode
 	previousCache, previousRedis := common.MemoryCacheEnabled, common.RedisEnabled
-	common.SQLitePath, common.IsMasterNode = t.TempDir()+"/routing.db", false
+	common.SQLitePath, common.IsMasterNode = t.TempDir()+"/routing.db", true
 	common.RedisEnabled = false
 	t.Setenv("SQL_DSN", dsn)
+	t.Setenv("DATABASE_COMPATIBILITY_MODE", "true")
+
 	require.NoError(t, model.InitDB())
 	database := model.DB
 	// Every table belongs to this run, including when a developer points

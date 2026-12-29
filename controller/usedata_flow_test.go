@@ -20,7 +20,9 @@ type flowQuotaResponse struct {
 func setupFlowControllerTestDB(t *testing.T) {
 	t.Helper()
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Token{}, &model.QuotaData{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.QuotaData{}))
+	require.NoError(t, model.DB.Create(&model.User{Id: 1, TenantId: 1, Username: "alice", AffCode: "flow-alice"}).Error)
+	require.NoError(t, model.DB.Create(&model.User{Id: 2, TenantId: 1, Username: "bob", AffCode: "flow-bob"}).Error)
 	require.NoError(t, model.DB.Create(&model.Channel{Id: 1, Name: "east"}).Error)
 	require.NoError(t, model.DB.Create(&model.Token{Id: 11, UserId: 1, Key: "sk-primary", Name: "primary"}).Error)
 	require.NoError(t, model.DB.Create(&model.Token{Id: 22, UserId: 2, Key: "sk-backup", Name: "backup"}).Error)
@@ -54,7 +56,7 @@ func setupFlowControllerTestDB(t *testing.T) {
 
 func decodeFlowQuotaResponse(t *testing.T, recorder *httptest.ResponseRecorder) flowQuotaResponse {
 	t.Helper()
-	require.Equal(t, http.StatusOK, recorder.Code)
+	require.EqualValues(t, http.StatusOK, recorder.Code)
 	var payload flowQuotaResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
 	require.True(t, payload.Success, payload.Message)
@@ -73,9 +75,9 @@ func TestGetAllFlowQuotaDatesUsesAdminDimensions(t *testing.T) {
 
 	payload := decodeFlowQuotaResponse(t, recorder)
 	require.Len(t, payload.Data, 1)
-	require.Equal(t, "bob", payload.Data[0].Username)
-	require.Equal(t, "vip", payload.Data[0].UseGroup)
-	require.Equal(t, "east", payload.Data[0].ChannelName)
+	require.EqualValues(t, "bob", payload.Data[0].Username)
+	require.EqualValues(t, "vip", payload.Data[0].UseGroup)
+	require.EqualValues(t, "east", payload.Data[0].ChannelName)
 	require.Empty(t, payload.Data[0].TokenName)
 	require.Empty(t, payload.Data[0].NodeName)
 }
@@ -92,11 +94,11 @@ func TestGetAllFlowQuotaDatesUsesRootDimensions(t *testing.T) {
 
 	payload := decodeFlowQuotaResponse(t, recorder)
 	require.Len(t, payload.Data, 1)
-	require.Equal(t, "alice", payload.Data[0].Username)
-	require.Equal(t, "node-a", payload.Data[0].NodeName)
-	require.Equal(t, "primary", payload.Data[0].TokenName)
-	require.Equal(t, "default", payload.Data[0].UseGroup)
-	require.Equal(t, "east", payload.Data[0].ChannelName)
+	require.EqualValues(t, "alice", payload.Data[0].Username)
+	require.EqualValues(t, "node-a", payload.Data[0].NodeName)
+	require.EqualValues(t, "primary", payload.Data[0].TokenName)
+	require.EqualValues(t, "default", payload.Data[0].UseGroup)
+	require.EqualValues(t, "east", payload.Data[0].ChannelName)
 }
 
 func TestGetUserFlowQuotaDatesRestrictsToAuthenticatedUser(t *testing.T) {
@@ -112,8 +114,8 @@ func TestGetUserFlowQuotaDatesRestrictsToAuthenticatedUser(t *testing.T) {
 	payload := decodeFlowQuotaResponse(t, recorder)
 	require.Len(t, payload.Data, 1)
 	require.Empty(t, payload.Data[0].Username)
-	require.Equal(t, "primary", payload.Data[0].TokenName)
-	require.Equal(t, "default", payload.Data[0].UseGroup)
+	require.EqualValues(t, "primary", payload.Data[0].TokenName)
+	require.EqualValues(t, "default", payload.Data[0].UseGroup)
 	require.Empty(t, payload.Data[0].ChannelName)
 }
 
@@ -127,9 +129,9 @@ func TestGetUserFlowQuotaDatesRejectsInvalidTimeRange(t *testing.T) {
 
 	GetUserFlowQuotaDates(ctx)
 
-	require.Equal(t, http.StatusOK, recorder.Code)
+	require.EqualValues(t, http.StatusOK, recorder.Code)
 	var payload flowQuotaResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
 	require.False(t, payload.Success)
-	require.Equal(t, "invalid start_timestamp", payload.Message)
+	require.EqualValues(t, "invalid start_timestamp", payload.Message)
 }

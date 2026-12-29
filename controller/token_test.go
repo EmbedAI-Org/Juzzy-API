@@ -57,6 +57,7 @@ type sqliteColumnInfo struct {
 
 type legacyToken struct {
 	Id                 int    `gorm:"primaryKey"`
+	TenantId           int64  `gorm:"not null;default:1"`
 	UserId             int    `gorm:"index"`
 	Key                string `gorm:"column:key;type:char(48);uniqueIndex"`
 	Status             int    `gorm:"default:1"`
@@ -107,8 +108,14 @@ func openTokenControllerTestDB(t *testing.T) *gorm.DB {
 func migrateTokenControllerTestDB(t *testing.T, db *gorm.DB) {
 	t.Helper()
 
-	if err := db.AutoMigrate(&model.Token{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Token{}); err != nil {
 		t.Fatalf("failed to migrate token table: %v", err)
+	}
+	for _, id := range []int{1, 2} {
+		user := &model.User{Id: id, TenantId: 1, Username: fmt.Sprintf("token-user-%d", id), AffCode: fmt.Sprintf("token-aff-%d", id)}
+		if err := db.Create(user).Error; err != nil {
+			t.Fatalf("failed to create token owner: %v", err)
+		}
 	}
 }
 
@@ -322,6 +329,7 @@ func runTokenMigrationCompatibilityTest(t *testing.T, db *gorm.DB, dialect strin
 		*managedTokensTable = true
 	}
 	if err := db.Create(&legacyToken{
+		TenantId:           1,
 		UserId:             7,
 		Key:                legacyKey,
 		Status:             common.TokenStatusEnabled,
@@ -374,6 +382,7 @@ func runTokenMigrationCompatibilityTest(t *testing.T, db *gorm.DB, dialect strin
 	assert.False(t, migratedToken.AllowUserQuotaQuery, "tokens created before the upgrade keep user quota queries off")
 
 	inserted := model.Token{
+		TenantId:           1,
 		UserId:             8,
 		Name:               "long-token",
 		Key:                longKey,
@@ -390,7 +399,7 @@ func runTokenMigrationCompatibilityTest(t *testing.T, db *gorm.DB, dialect strin
 		Group:              "default",
 		CrossGroupRetry:    false,
 	}
-	if err := db.Create(&inserted).Error; err != nil {
+	if err := db.Session(&gorm.Session{SkipHooks: true}).Create(&inserted).Error; err != nil {
 		t.Fatalf("failed to insert long token after migration: %v", err)
 	}
 

@@ -32,7 +32,7 @@ func TestGPT6AstraBuiltinBilling(t *testing.T) {
 	require.NoError(t, config.GlobalConfig.LoadFromDB(common.OptionMap))
 	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{}`))
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{}`))
-	assert.Equal(t, billing_setting.BillingModeTieredExpr, billing_setting.GetBillingMode("gpt-6-astra"))
+	assert.EqualValues(t, billing_setting.BillingModeTieredExpr, billing_setting.GetBillingMode("gpt-6-astra"))
 	expression, ok := billing_setting.GetBillingExpr("gpt-6-astra")
 	require.True(t, ok)
 
@@ -61,7 +61,7 @@ func TestGPT6AstraBuiltinBilling(t *testing.T) {
 				ExprString: expression, GroupRatio: 1, QuotaPerUnit: 500000,
 			}, params, billingexpr.RequestInput{Body: []byte(tc.request)})
 			require.NoError(t, err)
-			assert.Equal(t, tc.quota, result.ActualQuotaAfterGroup)
+			assert.EqualValues(t, tc.quota, result.ActualQuotaAfterGroup)
 		})
 	}
 
@@ -82,10 +82,10 @@ func TestGPT6AstraBuiltinBilling(t *testing.T) {
 				var values map[string]string
 				require.NoError(t, common.UnmarshalJsonStr(option.Value, &values))
 				found[option.Key] = values["gpt-6-astra"]
-				assert.Equal(t, `{}`, common.OptionMap[option.Key])
+				assert.EqualValues(t, `{}`, common.OptionMap[option.Key])
 			}
 		}
-		assert.Equal(t, map[string]string{"billing_setting.billing_mode": "tiered_expr", "billing_setting.billing_expr": expression}, found)
+		assert.EqualValues(t, map[string]string{"billing_setting.billing_mode": "tiered_expr", "billing_setting.billing_expr": expression}, found)
 	})
 
 	for _, tc := range []struct {
@@ -106,10 +106,10 @@ func TestGPT6AstraBuiltinBilling(t *testing.T) {
 			}
 			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(tc.ratios))
 			require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(tc.prices))
-			assert.Equal(t, tc.wantMode, billing_setting.GetBillingMode("gpt-6-astra"))
+			assert.EqualValues(t, tc.wantMode, billing_setting.GetBillingMode("gpt-6-astra"))
 			actual, ok := billing_setting.GetBillingExpr("gpt-6-astra")
-			assert.Equal(t, tc.expr, actual)
-			assert.Equal(t, tc.expr != "", ok)
+			assert.EqualValues(t, tc.expr, actual)
+			assert.EqualValues(t, tc.expr != "", ok)
 		})
 	}
 }
@@ -136,19 +136,19 @@ func TestImageModelBuiltinPricesAndOverrides(t *testing.T) {
 			result, err := billingexpr.ComputeTieredQuota(&billingexpr.BillingSnapshot{ExprString: expression, ExprHash: billingexpr.ExprHashString(expression), GroupRatio: 1, QuotaPerUnit: 500000},
 				service.BuildTieredTokenParams(usage, false, billingexpr.UsedVars(expression)))
 			require.NoError(t, err)
-			assert.Equal(t, 4113, result.ActualQuotaAfterGroup)
+			assert.EqualValues(t, 4113, result.ActualQuotaAfterGroup)
 			encoded, err := common.Marshal(map[string]float64{name: 0})
 			require.NoError(t, err)
 			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(string(encoded)))
-			assert.Equal(t, "ratio", billing_setting.GetBillingMode(name))
+			assert.EqualValues(t, "ratio", billing_setting.GetBillingMode(name))
 			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{}`))
 			require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(string(encoded)))
-			assert.Equal(t, "ratio", billing_setting.GetBillingMode(name))
+			assert.EqualValues(t, "ratio", billing_setting.GetBillingMode(name))
 			settings.BillingMode[name] = "tiered_expr"
 			settings.BillingExpr[name] = `tier("custom", p * 7)`
 			actual, ok := billing_setting.GetBillingExpr(name)
 			require.True(t, ok)
-			assert.Equal(t, settings.BillingExpr[name], actual)
+			assert.EqualValues(t, settings.BillingExpr[name], actual)
 		})
 	}
 }
@@ -192,13 +192,13 @@ func TestDeepSeekBuiltinBilling(t *testing.T) {
 		"deepseek-v4-pro": {"off_peak": 847, "peak": 1694},
 	} {
 		t.Run(model, func(t *testing.T) {
-			assert.Equal(t, billing_setting.BillingModeTieredExpr, billing_setting.GetBillingMode(model))
+			assert.EqualValues(t, billing_setting.BillingModeTieredExpr, billing_setting.GetBillingMode(model))
 			expression, ok := billing_setting.GetBillingExpr(model)
 			require.True(t, ok)
 			for name, usage := range map[string]*dto.Usage{"chat": chat, "responses": responses, "anthropic": anthropic} {
 				result := quota(expression, usage)
 				require.Contains(t, want, result.MatchedTier, name)
-				assert.Equal(t, want[result.MatchedTier], result.ActualQuotaAfterGroup, name)
+				assert.EqualValues(t, want[result.MatchedTier], result.ActualQuotaAfterGroup, name)
 			}
 		})
 	}
@@ -206,7 +206,7 @@ func TestDeepSeekBuiltinBilling(t *testing.T) {
 		expression, ok := billing_setting.GetBillingExpr(model)
 		require.True(t, ok, model)
 		result := quota(expression, &dto.Usage{})
-		assert.Equal(t, billingexpr.BillingUnitRequest, result.BillingUnit, model)
-		assert.Equal(t, 375, result.ActualQuotaAfterGroup, model)
+		assert.EqualValues(t, billingexpr.BillingUnitRequest, result.BillingUnit, model)
+		assert.EqualValues(t, 375, result.ActualQuotaAfterGroup, model)
 	}
 }

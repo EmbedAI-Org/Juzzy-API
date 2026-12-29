@@ -103,10 +103,10 @@ func TestXAIModeratedVideoKeepsItsCharge(t *testing.T) {
 	require.Nil(t, adaptor.ValidateRequestAndSetAction(c, info))
 	facts, err := adaptor.ExtractUsageFactsValidated(c, info)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"seconds": float64(8), "resolution": "720p", "input_images": float64(1), "moderated": false}, facts)
+	assert.EqualValues(t, map[string]any{"seconds": float64(8), "resolution": "720p", "input_images": float64(1), "moderated": false}, facts)
 	_, trace, err := billingexpr.RunExprWithRequest(expression, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
 	require.NoError(t, err)
-	assert.Equal(t, "720p", trace.MatchedTier)
+	assert.EqualValues(t, "720p", trace.MatchedTier)
 	snapshot := &billingexpr.BillingSnapshot{
 		BillingMode: billing_setting.BillingModeTieredExpr, ModelName: videoModel, ExprString: expression, ExprHash: billingexpr.ExprHashString(expression),
 		GroupRatio: 1, QuotaPerUnit: 500000, ExprVersion: billingexpr.ExprVersion(expression), TaskUsageBilling: true, UsageFacts: facts,
@@ -155,9 +155,9 @@ func TestXAIModeratedVideoKeepsItsCharge(t *testing.T) {
 			}
 			result, err := adaptor.ParseTaskResult(task, &http.Response{StatusCode: tc.httpStatus, Header: make(http.Header)}, []byte(tc.body))
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantStatus, result.Status)
-			assert.Equal(t, tc.wantProgress, result.Progress)
-			assert.Equal(t, tc.wantReason, result.Reason)
+			assert.EqualValues(t, tc.wantStatus, result.Status)
+			assert.EqualValues(t, tc.wantProgress, result.Progress)
+			assert.EqualValues(t, tc.wantReason, result.Reason)
 			if tc.wantStatus == "IN_PROGRESS" {
 				return
 			}
@@ -174,16 +174,16 @@ func TestXAIModeratedVideoKeepsItsCharge(t *testing.T) {
 			assert.JSONEq(t, tc.body, string(nativeBody))
 			downstream, err := adaptor.ParseTaskResult(task, &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}, nativeBody)
 			require.NoError(t, err)
-			assert.Equal(t, result.Status, downstream.Status)
-			assert.Equal(t, result.UsageFacts, downstream.UsageFacts)
+			assert.EqualValues(t, result.Status, downstream.Status)
+			assert.EqualValues(t, result.UsageFacts, downstream.UsageFacts)
 			if tc.wantStatus != "SUCCESS" {
 				return
 			}
-			assert.Equal(t, tc.wantFacts, result.UsageFacts)
+			assert.EqualValues(t, tc.wantFacts, result.UsageFacts)
 			settled, _, err := service.EvaluateTaskCompletionUsage(snapshot, result.UsageFacts)
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantTier, settled.MatchedTier)
-			assert.Equal(t, tc.wantQuota, settled.ActualQuotaAfterGroup)
+			assert.EqualValues(t, tc.wantTier, settled.MatchedTier)
+			assert.EqualValues(t, tc.wantQuota, settled.ActualQuotaAfterGroup)
 
 			task.Status = model.TaskStatusSuccess
 			artifacts, err := adaptor.ListArtifacts(task)
@@ -192,10 +192,10 @@ func TestXAIModeratedVideoKeepsItsCharge(t *testing.T) {
 				assert.Empty(t, artifacts, "a blocked result has no video to proxy")
 				return
 			}
-			assert.Equal(t, []channel.TaskArtifact{{Key: "video", Type: "video", MimeType: "video/mp4"}}, artifacts)
+			assert.EqualValues(t, []channel.TaskArtifact{{Key: "video", Type: "video", MimeType: "video/mp4"}}, artifacts)
 			content, err := adaptor.BuildContentRequest(t.Context(), task, "video", channel.TaskArtifactClientRequest{Method: http.MethodGet})
 			require.NoError(t, err)
-			assert.Equal(t, "https://vidgen.x.ai/v.mp4", content.URL)
+			assert.EqualValues(t, "https://vidgen.x.ai/v.mp4", content.URL)
 		})
 	}
 }
@@ -369,7 +369,7 @@ func TestXAIVideoRequests(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			intent, err := callXAI(t, plugin, tc.decoder, tc.ctx)
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantModel, intent["model"])
+			assert.EqualValues(t, tc.wantModel, intent["model"])
 			upstream := tc.wantModel
 			if tc.upstream != "" {
 				upstream = tc.upstream
@@ -380,11 +380,11 @@ func TestXAIVideoRequests(t *testing.T) {
 			}
 			descriptor, err := callXAI(t, plugin, []string{"buildSubmitRequest"}, driver)
 			require.NoError(t, err)
-			assert.Equal(t, "https://api.x.ai"+tc.wantPath, descriptor["url"])
-			assert.Equal(t, tc.wantBody, descriptor["body"])
+			assert.EqualValues(t, "https://api.x.ai"+tc.wantPath, descriptor["url"])
+			assert.EqualValues(t, tc.wantBody, descriptor["body"])
 			facts, err := callXAI(t, plugin, []string{"extractUsage"}, driver)
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantFacts, facts)
+			assert.EqualValues(t, tc.wantFacts, facts)
 		})
 	}
 
@@ -394,8 +394,8 @@ func TestXAIVideoRequests(t *testing.T) {
 			"requestBody": map[string]any{"prompt": "two cats", "images": []any{"https://cdn.example/a.png", "https://cdn.example/b.png"}, "seconds": "5", "size": "480p", "metadata": map[string]any{"generate_audio": false}},
 		})
 		require.NoError(t, err)
-		assert.Equal(t, "reference_to_video", descriptor["action"])
-		assert.Equal(t, map[string]any{
+		assert.EqualValues(t, "reference_to_video", descriptor["action"])
+		assert.EqualValues(t, map[string]any{
 			"model": "grok-imagine-video-1.5", "prompt": "two cats", "reference_images": referenceImages,
 			"duration": float64(5), "resolution": "480p", "generate_audio": false,
 		}, descriptor["body"])
@@ -404,14 +404,14 @@ func TestXAIVideoRequests(t *testing.T) {
 	t.Run("completion settles edit and extension lengths", func(t *testing.T) {
 		parsed, err := callXAI(t, plugin, []string{"parseSubmitResponse"}, map[string]any{"action": "video_extension", "requestBody": map[string]any{"duration": 4}}, map[string]any{"body": map[string]any{"request_id": "req-1"}})
 		require.NoError(t, err)
-		assert.Equal(t, map[string]any{"extension_seconds": float64(4)}, parsed["state"])
+		assert.EqualValues(t, map[string]any{"extension_seconds": float64(4)}, parsed["state"])
 		done := map[string]any{"status": "done", "video": map[string]any{"url": "https://vidgen.x.ai/v.mp4", "duration": 12, "respect_moderation": true}}
 		facts, err := callXAI(t, plugin, []string{"extractUsageOnComplete"}, map[string]any{"action": "video_extension", "state": parsed["state"]}, map[string]any{"status": "SUCCESS"}, done)
 		require.NoError(t, err)
-		assert.Equal(t, map[string]any{"input_video_seconds": float64(8)}, facts)
+		assert.EqualValues(t, map[string]any{"input_video_seconds": float64(8)}, facts)
 		facts, err = callXAI(t, plugin, []string{"extractUsageOnComplete"}, map[string]any{"action": "video_edit"}, map[string]any{"status": "SUCCESS"}, done)
 		require.NoError(t, err)
-		assert.Equal(t, map[string]any{"seconds": float64(9), "input_video_seconds": float64(9)}, facts)
+		assert.EqualValues(t, map[string]any{"seconds": float64(9), "input_video_seconds": float64(9)}, facts)
 	})
 
 	for _, tc := range []struct {
@@ -467,30 +467,30 @@ func TestXAIModeratedTaskPresentation(t *testing.T) {
 	}
 	status, err := callXAI(t, plugin, []string{"native", "videoStatus"}, map[string]any{}, map[string]any{"task_id": "task_public", "status": "SUCCESS", "data": billedFailure})
 	require.NoError(t, err)
-	assert.Equal(t, billedFailure, status, "xAI's failed result keeps the usage that shows it was charged")
+	assert.EqualValues(t, billedFailure, status, "xAI's failed result keeps the usage that shows it was charged")
 	downstream, err := callXAI(t, plugin, []string{"parseTaskResult"}, map[string]any{}, status, map[string]any{"status": 200})
 	require.NoError(t, err)
-	assert.Equal(t, "SUCCESS", downstream["status"])
+	assert.EqualValues(t, "SUCCESS", downstream["status"])
 	facts, err := callXAI(t, plugin, []string{"extractUsageOnComplete"}, map[string]any{"action": "text_to_video"}, downstream, status)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"moderated": true}, facts)
+	assert.EqualValues(t, map[string]any{"moderated": true}, facts)
 
 	stalled, err := callXAI(t, plugin, []string{"native", "videoStatus"}, map[string]any{}, map[string]any{"task_id": "task_public", "status": "FAILURE", "fail_reason": "poll failures", "data": map[string]any{"status": "pending", "progress": 10}})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"status": "failed", "error": map[string]any{"code": "internal_error", "message": "poll failures"}}, stalled)
+	assert.EqualValues(t, map[string]any{"status": "failed", "error": map[string]any{"code": "internal_error", "message": "poll failures"}}, stalled)
 
 	// xAI answers a pending video with 202.
 	pending, err := callXAI(t, plugin, []string{"native", "videoStatus"}, map[string]any{}, map[string]any{"task_id": "task_public", "status": "IN_PROGRESS", "data": map[string]any{"status": "pending", "progress": 40}})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"__status": float64(202), "__body": map[string]any{"status": "pending", "progress": float64(40)}}, pending)
+	assert.EqualValues(t, map[string]any{"__status": float64(202), "__body": map[string]any{"status": "pending", "progress": float64(40)}}, pending)
 	created, err := callXAI(t, plugin, []string{"native", "videoStatus"}, map[string]any{}, map[string]any{"task_id": "task_public", "status": "SUBMITTED", "progress": "0%", "data": map[string]any{"request_id": "task_public"}})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"__status": float64(202), "__body": map[string]any{"status": "pending", "progress": float64(0)}}, created)
+	assert.EqualValues(t, map[string]any{"__status": float64(202), "__body": map[string]any{"status": "pending", "progress": float64(0)}}, created)
 
 	filtered := map[string]any{"task_id": "task_public", "status": "SUCCESS", "data": map[string]any{"status": "done", "video": map[string]any{"url": "", "duration": 8, "respect_moderation": false}}}
 	video, err := callXAI(t, plugin, []string{"protocols", "openai_video", "render"}, map[string]any{}, filtered)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{
+	assert.EqualValues(t, map[string]any{
 		"object": "video", "seconds": "8",
 		"error": map[string]any{"code": "moderation_blocked", "message": "The generated video was blocked by content moderation."},
 	}, video)
@@ -565,7 +565,7 @@ func TestXAIEditSettlesOnOutputResolution(t *testing.T) {
 	require.Nil(t, adaptor.ValidateRequestAndSetAction(c, info))
 	reserved, err := adaptor.ExtractUsageFactsValidated(c, info)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"seconds": float64(6), "resolution": "720p", "input_images": float64(0), "input_video_seconds": float64(15), "moderated": false}, reserved)
+	assert.EqualValues(t, map[string]any{"seconds": float64(6), "resolution": "720p", "input_images": float64(0), "input_video_seconds": float64(15), "moderated": false}, reserved)
 	snapshot := &billingexpr.BillingSnapshot{
 		BillingMode: billing_setting.BillingModeTieredExpr, ModelName: videoModel, ExprString: expression, ExprHash: billingexpr.ExprHashString(expression),
 		GroupRatio: 1, QuotaPerUnit: 500000, ExprVersion: billingexpr.ExprVersion(expression), TaskUsageBilling: true, UsageFacts: reserved,
@@ -592,7 +592,7 @@ func TestXAIEditSettlesOnOutputResolution(t *testing.T) {
 			}
 			result, err := adaptor.ParseTaskResult(task, &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}, []byte(body))
 			require.NoError(t, err)
-			assert.Equal(t, "SUCCESS", result.Status)
+			assert.EqualValues(t, "SUCCESS", result.Status)
 			wantFacts := map[string]any{"input_video_seconds": float64(8)}
 			if tc.wantResolution == "" {
 				assert.Empty(t, result.PluginState)
@@ -600,13 +600,13 @@ func TestXAIEditSettlesOnOutputResolution(t *testing.T) {
 				wantFacts["resolution"] = tc.wantResolution
 				assert.JSONEq(t, `{"extension_seconds":6,"output_resolution":"`+tc.wantResolution+`"}`, string(result.PluginState))
 			}
-			assert.Equal(t, wantFacts, result.UsageFacts)
+			assert.EqualValues(t, wantFacts, result.UsageFacts)
 			settled, _, err := service.EvaluateTaskCompletionUsage(snapshot, result.UsageFacts)
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantTier, settled.MatchedTier)
-			assert.Equal(t, tc.wantQuota, settled.ActualQuotaAfterGroup)
+			assert.EqualValues(t, tc.wantTier, settled.MatchedTier)
+			assert.EqualValues(t, tc.wantQuota, settled.ActualQuotaAfterGroup)
 		})
 	}
 	moov := len(ftyp) + len(mdat)
-	assert.Equal(t, []string{"bytes=0-65535", fmt.Sprintf("bytes=%d-%d", moov, moov+65535)}, ranges, "the file is read in pieces, never whole")
+	assert.EqualValues(t, []string{"bytes=0-65535", fmt.Sprintf("bytes=%d-%d", moov, moov+65535)}, ranges, "the file is read in pieces, never whole")
 }

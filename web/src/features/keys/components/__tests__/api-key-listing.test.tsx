@@ -138,7 +138,7 @@ beforeEach(() => {
   localStorage.clear()
   useSystemConfigStore
     .getState()
-    .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
+    .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'USD' } })
   vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: {} } })
 })
 afterEach(() => {
@@ -148,7 +148,7 @@ afterEach(() => {
   clients.splice(0).forEach((client) => client.clear())
   useSystemConfigStore
     .getState()
-    .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
+    .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'USD' } })
 })
 
 it('shows desktop remaining and used amounts side by side without labels, with the currency only in the header', () => {

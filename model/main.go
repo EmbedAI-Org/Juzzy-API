@@ -11,7 +11,6 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-
 	"github.com/glebarez/sqlite"
 	"gorm.io/driver/clickhouse"
 	"gorm.io/driver/mysql"
@@ -67,53 +66,18 @@ var DB *gorm.DB
 
 var LOG_DB *gorm.DB
 
-func createRootAccountIfNeed() error {
-	var user User
-	//if user.Status != common.UserStatusEnabled {
-	if err := DB.First(&user).Error; err != nil {
-		common.SysLog(common.LogText("no user exists, create a root user for you: username is root, password is 123456"))
-		hashedPassword, err := common.Password2Hash("123456")
-		if err != nil {
-			return err
-		}
-		rootUser := User{
-			Username:    "root",
-			Password:    hashedPassword,
-			Role:        common.RoleRootUser,
-			Status:      common.UserStatusEnabled,
-			DisplayName: "Root User",
-			AccessToken: nil,
-			Quota:       100000000,
-		}
-		DB.Create(&rootUser)
-	}
-	return nil
-}
-
 func CheckSetup() {
-	setup := GetSetup()
-	if setup == nil {
-		// No setup record exists, check if we have a root user
-		if RootUserExists() {
-			common.SysLog(common.LogText("system is not initialized, but root user exists"))
-			// Create setup record
-			newSetup := Setup{
-				Version:       common.Version,
-				InitializedAt: time.Now().Unix(),
-			}
-			err := DB.Create(&newSetup).Error
-			if err != nil {
-				common.SysLog(common.LogText("failed to create setup record: %s", err.Error()))
-			}
-			constant.Setup = true
-		} else {
-			common.SysLog(common.LogText("system is not initialized and no root user exists"))
-			constant.Setup = false
-		}
-	} else {
-		// Setup record exists, system is initialized
-		common.SysLog(common.LogText("system is already initialized at: %s", time.Unix(setup.InitializedAt, 0).String()))
-		constant.Setup = true
+	// Legacy startup-only snapshot. Request handlers must use ReadSetupState
+	// directly so concurrent requests and other nodes never rely on this flag.
+	state, err := ReadSetupState()
+	if err != nil {
+		common.SysError(common.LogText("failed to check setup state: %s", err.Error()))
+		constant.Setup = false
+		return
+	}
+	constant.Setup = state.Status
+	if !state.Status {
+		common.SysLog(common.LogText("system is waiting for administrator setup at /setup"))
 	}
 }
 
@@ -183,7 +147,16 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 	return db, common.DatabaseTypeSQLite, err
 }
 
-func InitDB() (err error) {
+// Opening SQLite applies journal_mode(WAL), which itself needs a write lock.
+// Hold the file lock across open, version checks and migration on every node.
+func InitDB() error {
+	if dsn := os.Getenv("SQL_DSN"); dsn == "" || strings.HasPrefix(dsn, "local") {
+		return withSQLiteSchemaMigrationLock(initPrimaryDB)
+	}
+	return initPrimaryDB()
+}
+
+func initPrimaryDB() error {
 	db, dbType, err := chooseDB("SQL_DSN", false)
 	if err == nil {
 		common.SetMainDatabaseType(dbType)
@@ -195,6 +168,9 @@ func InitDB() (err error) {
 			db = db.Debug()
 		}
 		DB = db
+		if err := validateDatabaseVersion(); err != nil {
+			return err
+		}
 		// MySQL charset/collation startup check: ensure Chinese-capable charset
 		if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
 			if err := checkMySQLChineseSupport(DB); err != nil {
@@ -213,10 +189,11 @@ func InitDB() (err error) {
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
 		if !common.IsMasterNode {
-			// Only the master node migrates. A node that cannot read the deadline
-			// keeps rejecting legacy access tokens instead of refusing to start.
 			if err := EnsureLegacyAccessTokenRetireAt(common.GetTimestamp()); err != nil {
 				common.SysError(common.LogText("initialize legacy access token deadline: %s", err.Error()))
+			}
+			if _, err := loadPlatformTenant(); err != nil {
+				return err
 			}
 			return nil
 		}
@@ -224,8 +201,16 @@ func InitDB() (err error) {
 			//_, _ = sqlDB.Exec("ALTER TABLE channels MODIFY model_mapping TEXT;") // TODO: delete this line when most users have upgraded
 		}
 		common.SysLog(common.LogText("database migration started"))
-		err = migrateDB()
-		return err
+		migrate := func() error {
+			if err := migrateDB(); err != nil {
+				return err
+			}
+			return InitPlatformData()
+		}
+		if dbType == common.DatabaseTypeSQLite {
+			return migrate()
+		}
+		return withSchemaMigrationLock(DB, dbType, migrate)
 	} else {
 		common.FatalLog(err)
 	}
@@ -238,10 +223,17 @@ func InitLogDB() (err error) {
 		common.SetLogDatabaseType(common.MainDatabaseType())
 		initCol()
 		if common.IsMasterNode {
-			return MigrateAuditLogs()
+			return withSchemaMigrationLock(LOG_DB, common.LogDatabaseType(), MigrateAuditLogs)
 		}
 		return
 	}
+	if strings.HasPrefix(os.Getenv("LOG_SQL_DSN"), "local") {
+		return withSQLiteSchemaMigrationLock(initSeparateLogDB)
+	}
+	return initSeparateLogDB()
+}
+
+func initSeparateLogDB() error {
 	db, dbType, err := chooseDB("LOG_SQL_DSN", true)
 	if err == nil {
 		common.SetLogDatabaseType(dbType)
@@ -268,8 +260,10 @@ func InitLogDB() (err error) {
 			return nil
 		}
 		common.SysLog(common.LogText("database migration started"))
-		err = migrateLOGDB()
-		return err
+		if dbType == common.DatabaseTypeSQLite {
+			return migrateLOGDB()
+		}
+		return withSchemaMigrationLock(LOG_DB, dbType, migrateLOGDB)
 	} else {
 		common.FatalLog(err)
 	}
@@ -282,14 +276,20 @@ var userQuotaColumns = []string{"quota", "used_quota", "aff_quota", "aff_history
 // migrations run. The 64-bit-only build intentionally does not auto-upgrade
 // an existing wallet; operators must migrate it explicitly before starting.
 func ensureUserQuotaColumns(db *gorm.DB, dbType common.DatabaseType) error {
+	if db == nil {
+		return nil
+	}
+	if !db.Migrator().HasTable(&User{}) {
+		return nil
+	}
+	if !db.Migrator().HasColumn(&User{}, "tenant_id") || !db.Migrator().HasColumn(&User{}, "normalized_email") {
+		return fmt.Errorf("users schema predates tenant isolation; start with an empty database")
+	}
 	if common.GetEnvOrDefaultBool("SKIP_64BIT_QUOTA_SCHEMA_CHECK", false) {
 		common.SysLog(common.LogText("SKIP_64BIT_QUOTA_SCHEMA_CHECK=true; skipping user quota schema check"))
 		return nil
 	}
-	if db == nil || dbType == common.DatabaseTypeSQLite {
-		return nil
-	}
-	if !db.Migrator().HasTable(&User{}) {
+	if dbType == common.DatabaseTypeSQLite {
 		return nil
 	}
 	columnTypes, err := db.Migrator().ColumnTypes(&User{})
@@ -341,6 +341,17 @@ func migrateDB() error {
 
 	err := DB.AutoMigrate(
 		&Channel{},
+		&Tenant{},
+		&TenantDomain{},
+		&TenantMember{},
+		&TenantOwnerInvitation{},
+		&TenantSetting{},
+		&EnterpriseProfile{},
+		&UserVerification{},
+		&TenantSettlementScope{},
+		&TenantSettlementRule{},
+		&TenantSettlementBeneficiary{},
+		&TenantSettlementRuleItem{},
 		&Token{},
 		&User{},
 		&UserSession{},
@@ -453,7 +464,7 @@ CREATE TABLE IF NOT EXISTS logs (
 	username String DEFAULT '',
 	token_name String DEFAULT '',
 	model_name String DEFAULT '',
-	quota Int32 DEFAULT 0,
+	quota Int64 DEFAULT 0,
 	prompt_tokens Int32 DEFAULT 0,
 	completion_tokens Int32 DEFAULT 0,
 	use_time Int32 DEFAULT 0,

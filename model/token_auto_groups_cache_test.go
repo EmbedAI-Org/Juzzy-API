@@ -22,10 +22,10 @@ func TestTokenAutoGroupsRoundTripThroughRedisHashCache(t *testing.T) {
 	require.NoError(t, cacheSetTokenForTest(token))
 	cached, err := cacheGetTokenByKey(token.Key)
 	require.NoError(t, err)
-	assert.Equal(t, token.AutoGroups, cached.AutoGroups)
+	assert.EqualValues(t, token.AutoGroups, cached.AutoGroups)
 	groups, err := cached.GetAutoGroups()
 	require.NoError(t, err)
-	assert.Equal(t, []string{"vip", "default"}, groups)
+	assert.EqualValues(t, []string{"vip", "default"}, groups)
 }
 
 func TestTokenAllowUserQuotaQueryRoundTripsThroughRedisHashCache(t *testing.T) {
@@ -34,7 +34,7 @@ func TestTokenAllowUserQuotaQueryRoundTripsThroughRedisHashCache(t *testing.T) {
 
 	initialized, err := cacheInitToken(token)
 	require.NoError(t, err)
-	require.Equal(t, 1, initialized)
+	require.EqualValues(t, 1, initialized)
 	cached, err := cacheGetTokenByKey(token.Key)
 	require.NoError(t, err)
 	assert.True(t, cached.AllowUserQuotaQuery)
@@ -44,8 +44,10 @@ func TestTokenAllowUserQuotaQueryRoundTripsThroughRedisHashCache(t *testing.T) {
 func TestTokenUpdateSynchronouslyNarrowsPreheatedAutoGroupsCache(t *testing.T) {
 	truncateTables(t)
 	useUserCacheMiniRedis(t)
+	owner := createReserveTestUser(t, 0)
 	token := Token{
-		UserId:          7,
+		UserId:          owner.Id,
+		TenantId:        owner.TenantId,
 		Key:             "token-auto-groups-update-cache-key",
 		Name:            "auto-cache-update",
 		Status:          common.TokenStatusEnabled,

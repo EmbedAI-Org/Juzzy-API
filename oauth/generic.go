@@ -286,11 +286,11 @@ func (p *GenericOAuthProvider) GetUserInfo(ctx context.Context, token *OAuthToke
 }
 
 func (p *GenericOAuthProvider) IsUserIDTaken(providerUserID string) bool {
-	return model.IsProviderUserIdTaken(p.config.Id, providerUserID)
+	return model.IsProviderUserIdTaken(model.ResolvePlatformTenantId(), p.config.Id, providerUserID)
 }
 
 func (p *GenericOAuthProvider) FillUserByProviderID(user *model.User, providerUserID string) error {
-	foundUser, err := model.GetUserByOAuthBinding(p.config.Id, providerUserID)
+	foundUser, err := model.GetUserByOAuthBinding(model.ResolvePlatformTenantId(), p.config.Id, providerUserID)
 	if err != nil {
 		return err
 	}

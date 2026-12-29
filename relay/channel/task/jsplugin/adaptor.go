@@ -243,7 +243,7 @@ func (a *TaskAdaptor) AdjustBillingOnSubmit(info *relaycommon.RelayInfo, taskDat
 	return ratios
 }
 
-func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, result *relaycommon.TaskInfo) int {
+func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, result *relaycommon.TaskInfo) int64 {
 	if !a.hasHook(context.Background(), "extractUsageOnComplete") {
 		return 0
 	}
@@ -1981,12 +1981,12 @@ func positiveInt(value any) int {
 		if number <= 0 {
 			return 0
 		}
-		return common.QuotaFromFloat(float64(number))
+		return int(common.QuotaFromFloat(float64(number)))
 	case float64:
 		if number <= 0 {
 			return 0
 		}
-		return common.QuotaFromFloat(number)
+		return int(common.QuotaFromFloat(number))
 	default:
 		return 0
 	}

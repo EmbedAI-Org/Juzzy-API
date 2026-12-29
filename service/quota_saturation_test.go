@@ -48,18 +48,10 @@ func TestAttachQuotaSaturationNestsUnderAdminInfo(t *testing.T) {
 }
 
 func TestCalcViolationFeeQuotaSaturates(t *testing.T) {
-	oldQuotaPerUnit := common.QuotaPerUnit
-	common.QuotaPerUnit = 500_000
-	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
-
 	require.Equal(t, common.MaxQuota, calcViolationFeeQuota(1e20, 1))
 }
 
 func TestCalcOpenRouterCacheCreateTokensDoesNotWrap(t *testing.T) {
-	oldQuotaPerUnit := common.QuotaPerUnit
-	common.QuotaPerUnit = 500_000
-	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
-
 	got := CalcOpenRouterCacheCreateTokens(dto.Usage{Cost: math.Inf(1)}, hosttypes.PriceData{
 		ModelRatio:         1,
 		CacheCreationRatio: 2,

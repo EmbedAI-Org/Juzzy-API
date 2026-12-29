@@ -166,7 +166,7 @@ type reportEvent struct {
 }
 
 type reportCost struct {
-	Quota int     `json:"quota"`
+	Quota int64   `json:"quota"`
 	USD   float64 `json:"usd"`
 }
 
@@ -314,7 +314,7 @@ func Report(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInf
 		job.record.Usage = usage
 		job.record.Cost.Quota = params.Quota
 	}
-	job.record.Cost.USD = float64(job.record.Cost.Quota) / common.QuotaPerUnit
+	job.record.Cost.USD = float64(job.record.Cost.Quota) / float64(common.QuotaPerUnit)
 	if apiErr != nil {
 		job.record.Error = newReportError(format, apiErr, common.UpstreamAddresses(c))
 	}

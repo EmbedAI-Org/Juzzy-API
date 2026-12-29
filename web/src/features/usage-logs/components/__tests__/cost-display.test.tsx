@@ -29,7 +29,10 @@ import {
   test,
 } from 'vitest'
 
-import { useSystemConfigStore } from '@/stores/system-config-store'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import { LogCostDisplay } from '../log-cost-display'
 
@@ -49,11 +52,15 @@ describe('log cost display', () => {
   })
 
   beforeEach(() => {
-    useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
+    useSystemConfigStore.getState().setConfig({
+      currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'USD' },
+    })
   })
 
   afterEach(() => {
-    useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
+    useSystemConfigStore.getState().setConfig({
+      currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'USD' },
+    })
     localStorage.clear()
   })
 

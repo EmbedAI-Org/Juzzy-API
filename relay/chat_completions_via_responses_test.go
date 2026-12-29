@@ -64,15 +64,15 @@ func TestPrepareResponsesRequestRetainsConvertedAdaptor(t *testing.T) {
 	usage, apiErr := adaptor.DoResponse(c, httpResponse, info)
 	require.Nil(t, apiErr)
 	require.IsType(t, &dto.Usage{}, usage)
-	assert.Equal(t, 5, usage.(*dto.Usage).TotalTokens)
+	assert.EqualValues(t, 5, usage.(*dto.Usage).TotalTokens)
 
 	upstream := <-captured
-	assert.Equal(t, "/v1/chat/completions", upstream.path)
+	assert.EqualValues(t, "/v1/chat/completions", upstream.path)
 	var upstreamRequest dto.GeneralOpenAIRequest
 	require.NoError(t, common.Unmarshal(upstream.body, &upstreamRequest))
 	require.Len(t, upstreamRequest.Messages, 1)
-	assert.Equal(t, "hello", upstreamRequest.Messages[0].StringContent())
-	assert.Equal(t, []relaytypes.RelayFormat{relaytypes.RelayFormatOpenAIResponses, relaytypes.RelayFormatOpenAI}, info.RequestConversionChain)
+	assert.EqualValues(t, "hello", upstreamRequest.Messages[0].StringContent())
+	assert.EqualValues(t, []relaytypes.RelayFormat{relaytypes.RelayFormatOpenAIResponses, relaytypes.RelayFormatOpenAI}, info.RequestConversionChain)
 }
 
 func TestIsResponsesEventStreamContentType(t *testing.T) {
@@ -89,7 +89,7 @@ func TestIsResponsesEventStreamContentType(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, isResponsesEventStreamContentType(tt.contentType))
+			assert.EqualValues(t, tt.want, isResponsesEventStreamContentType(tt.contentType))
 		})
 	}
 }
@@ -111,7 +111,7 @@ func TestRecalcQuotaFromRatiosIgnoresInvalidMultipliers(t *testing.T) {
 	})
 
 	require.True(t, ok)
-	assert.Equal(t, 150, quota)
+	assert.EqualValues(t, 150, quota)
 	assert.True(t, info.PriceData.HasOtherRatio("duration"))
 }
 
@@ -131,7 +131,7 @@ func TestRecalcQuotaFromRatiosRejectsAllInvalidAdjustedRatios(t *testing.T) {
 	})
 
 	require.False(t, ok)
-	assert.Equal(t, 0, quota)
+	assert.EqualValues(t, 0, quota)
 	assert.True(t, info.PriceData.HasOtherRatio("duration"))
 }
 
@@ -190,23 +190,23 @@ func TestTextRequestViaResponsesConvertsClaudeDirectly(t *testing.T) {
 
 	require.Nil(t, apiErr)
 	require.NotNil(t, usage)
-	assert.Equal(t, 5, usage.TotalTokens)
-	assert.Equal(t, []relaytypes.RelayFormat{relaytypes.RelayFormatClaude, relaytypes.RelayFormatOpenAIResponses}, info.RequestConversionChain)
+	assert.EqualValues(t, 5, usage.TotalTokens)
+	assert.EqualValues(t, []relaytypes.RelayFormat{relaytypes.RelayFormatClaude, relaytypes.RelayFormatOpenAIResponses}, info.RequestConversionChain)
 
 	upstream := <-captured
-	assert.Equal(t, "/v1/responses", upstream.path)
+	assert.EqualValues(t, "/v1/responses", upstream.path)
 	var upstreamBody map[string]any
 	require.NoError(t, common.Unmarshal(upstream.body, &upstreamBody))
 	assert.NotContains(t, upstreamBody, "messages")
 	reasoning, ok := upstreamBody["reasoning"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "high", reasoning["effort"])
-	assert.Equal(t, "detailed", reasoning["summary"])
+	assert.EqualValues(t, "high", reasoning["effort"])
+	assert.EqualValues(t, "detailed", reasoning["summary"])
 
 	var response dto.ClaudeResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 	require.Len(t, response.Content, 1)
-	assert.Equal(t, "ok", response.Content[0].GetText())
+	assert.EqualValues(t, "ok", response.Content[0].GetText())
 }
 
 func TestApplySystemPromptIfNeededSkipsToolLoadingMessages(t *testing.T) {
@@ -264,8 +264,8 @@ func TestApplySystemPromptIfNeededSkipsToolLoadingMessages(t *testing.T) {
 			require.Len(t, request.Messages, len(tt.wantMessages))
 			for i, want := range tt.wantMessages {
 				got := request.Messages[i]
-				assert.Equal(t, want.Role, got.Role, "message %d role", i)
-				assert.Equal(t, want.Content, got.Content, "message %d content", i)
+				assert.EqualValues(t, want.Role, got.Role, "message %d role", i)
+				assert.EqualValues(t, want.Content, got.Content, "message %d content", i)
 				if len(want.Tools) > 0 {
 					assert.JSONEq(t, string(want.Tools), string(got.Tools), "message %d tools", i)
 				} else {
@@ -273,7 +273,7 @@ func TestApplySystemPromptIfNeededSkipsToolLoadingMessages(t *testing.T) {
 				}
 			}
 			_, overrideSet := common.GetContextKey(c, constant.ContextKeySystemPromptOverride)
-			assert.Equal(t, tt.wantOverride, overrideSet)
+			assert.EqualValues(t, tt.wantOverride, overrideSet)
 		})
 	}
 }

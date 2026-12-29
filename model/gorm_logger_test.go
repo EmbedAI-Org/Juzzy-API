@@ -81,7 +81,7 @@ func TestSanitizeDBErrorKeepsNonDriverErrors(t *testing.T) {
 }
 
 // 保护契约:经 gorm 真实链路,错误日志同时满足 SQL 参数化、驱动错误脱敏、
-// 调用点归因到业务代码;DEBUG=true 恢复参数值与错误原文。
+// 调用点归因到业务代码;DEBUG=true 也不得恢复参数值或驱动错误原文。
 func TestGormLoggerEndToEndSanitizedOutput(t *testing.T) {
 	previousDebug := common.DebugEnabled
 	t.Cleanup(func() { common.DebugEnabled = previousDebug })
@@ -103,6 +103,8 @@ func TestGormLoggerEndToEndSanitizedOutput(t *testing.T) {
 
 	common.DebugEnabled = true
 	debugOut := execQuery()
-	assert.Contains(t, debugOut, "secret-value")
-	assert.Contains(t, debugOut, "no such table")
+	assert.Contains(t, debugOut, "k = ?")
+	assert.NotContains(t, debugOut, "secret-value")
+	assert.Contains(t, debugOut, "sqlite error")
+	assert.NotContains(t, debugOut, "no such table")
 }

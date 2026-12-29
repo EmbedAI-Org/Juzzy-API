@@ -1069,18 +1069,27 @@ func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *
 	return nil
 }
 
-func UpdateChannelUsedQuota(id int, quota int) {
+func UpdateChannelUsedQuota(id int, quota int64) {
 	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeChannelUsedQuota, id, quota)
+		if err := addNewRecord(BatchUpdateTypeChannelUsedQuota, id, quota); err != nil {
+			common.SysError(common.LogText("rejected channel used quota batch delta: %s", err.Error()))
+		}
 		return
 	}
 	updateChannelUsedQuota(id, quota)
 }
 
-func updateChannelUsedQuota(id int, quota int) {
-	err := DB.Model(&Channel{}).Where("id = ?", id).Update("used_quota", gorm.Expr("used_quota + ?", quota)).Error
+func updateChannelUsedQuota(id int, quota int64) {
+	query, err := withQuotaDeltaBounds(DB.Model(&Channel{}).Where("id = ?", id), "used_quota", quota)
 	if err != nil {
-		common.SysLog(common.LogText("failed to update channel used quota: channel_id=%d, delta_quota=%d, error=%v", id, quota, err))
+		common.SysError(common.LogText("rejected channel used quota delta: %s", err.Error()))
+		return
+	}
+	result := query.Update("used_quota", gorm.Expr("used_quota + ?", quota))
+	if result.Error != nil {
+		common.SysLog(common.LogText("failed to update channel used quota: channel_id=%d, delta_quota=%d, error=%v", id, quota, result.Error))
+	} else if result.RowsAffected != 1 {
+		common.SysError(common.LogText("rejected channel used quota outside safe bounds: channel_id=%d", id))
 	}
 }
 

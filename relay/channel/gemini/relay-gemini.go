@@ -231,12 +231,12 @@ func (o geminiInlineOutput) audioTokens() int {
 	secs := int64(o.audio / time.Second)
 	rem := int64(o.audio % time.Second)
 	remTokens := (rem*geminiAudioTokensPerSecond + int64(time.Second) - 1) / int64(time.Second)
-	return common.QuotaFromFloat(float64(secs)*geminiAudioTokensPerSecond + float64(remTokens))
+	return int(common.QuotaFromFloat(float64(secs)*geminiAudioTokensPerSecond + float64(remTokens)))
 }
 
 func (o geminiInlineOutput) estimate() (completionTokens int, audioTokens int) {
 	audioTokens = o.audioTokens()
-	completionTokens = common.QuotaFromFloat(float64(o.images)*geminiInlineImageCompletionTokens + float64(audioTokens))
+	completionTokens = int(common.QuotaFromFloat(float64(o.images)*geminiInlineImageCompletionTokens + float64(audioTokens)))
 	audioTokens = min(audioTokens, completionTokens)
 	return completionTokens, audioTokens
 }

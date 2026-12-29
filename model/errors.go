@@ -14,7 +14,11 @@ var (
 	ErrEmailAlreadyTaken    = errors.New("email already taken")
 	ErrEmailNotFound        = errors.New("email not found")
 	ErrEmailAmbiguous       = errors.New("email matches multiple users")
+	ErrUserNotActive        = errors.New("user account is not active")
 )
+
+// Tenant ownership errors
+var ErrTenantOwnershipMismatch = errors.New("tenant and user ownership do not match")
 
 // Token auth errors
 var (

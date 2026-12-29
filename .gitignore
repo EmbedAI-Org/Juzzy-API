@@ -10,6 +10,7 @@ build
 *.db-journal
 *.db-shm
 *.db-wal
+*.migrate.lock
 logs
 web/dist
 web/node_modules

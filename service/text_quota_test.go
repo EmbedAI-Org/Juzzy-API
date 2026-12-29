@@ -80,7 +80,9 @@ func TestFixedPriceBillingDatabaseMatrix(t *testing.T) {
 			model.DB, model.LOG_DB = db, logDB
 			common.SetDatabaseTypes(dialect.name, dialect.name)
 			t.Cleanup(func() { model.DB, model.LOG_DB = oldDB, oldLogDB; common.SetDatabaseTypes(oldMainType, oldLogType) })
-			require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}))
+			require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}, &model.Token{}, &model.Channel{}))
+			platform := model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}
+			require.NoError(t, db.Create(&platform).Error)
 			require.NoError(t, logDB.AutoMigrate(&model.Log{}))
 			versionQuery := "select version()"
 			if dialect.name == common.DatabaseTypeSQLite {
@@ -110,9 +112,10 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 		usage                                     *dto.Usage
 		audio, stream, refund, insufficient, tool bool
 		realtime, reserveInsufficient             bool
-		wallet, outboundImages, retryReservation  int
+		wallet, retryReservation                  int64
+		outboundImages                            int
 		groupRatio                                float64
-		want                                      int
+		want                                      int64
 		unit                                      billingexpr.BillingUnit
 		requestedImages, actualImages             int
 	}{
@@ -144,7 +147,7 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 		{name: "task retry cannot exceed remaining wallet", expression: flat, retryReservation: 40000, wallet: 20000, reserveInsufficient: true, refund: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			quota := startingQuota
+			quota := int64(startingQuota)
 			if tc.insufficient {
 				quota = 1
 			}
@@ -173,7 +176,7 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 			}
 			cost, trace, err := billingexpr.RunExprWithRequest(tc.expression, billingexpr.TokenParams{P: float64(tc.estimate), Len: float64(tc.estimate)}, *request)
 			require.NoError(t, err)
-			reservation, err := billingexpr.QuotaRoundStrict(cost / 1_000_000 * common.QuotaPerUnit * group)
+			reservation, err := billingexpr.QuotaRoundStrict(cost / 1_000_000 * float64(common.QuotaPerUnit) * group)
 			require.NoError(t, err)
 			snapshot := &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: tc.expression, ExprHash: billingexpr.ExprHashString(tc.expression), QuotaPerUnit: common.QuotaPerUnit, GroupRatio: group, EstimatedTier: trace.MatchedTier, EstimatedBillingUnit: trace.BillingUnit, EstimatedFixedPrice: trace.FixedPrice, EstimatedQuotaAfterGroup: reservation}
 			snapshot.EstimatedImageCount = trace.ImageCount
@@ -188,32 +191,32 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 			apiErr := PreConsumeBilling(ctx, reservation, info)
 			if tc.insufficient {
 				require.NotNil(t, apiErr)
-				assert.Equal(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
+				assert.EqualValues(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
 			} else {
 				require.Nil(t, apiErr)
 				held, err := model.GetUserQuota(user.Id, true)
 				require.NoError(t, err)
-				assert.Equal(t, quota-reservation, held)
+				assert.EqualValues(t, quota-reservation, held)
 				if tc.outboundImages > 0 {
 					reserveErr := PrepareImageBillingForRequest(ctx, info, tc.outboundImages)
 					if tc.reserveInsufficient {
 						require.NotNil(t, reserveErr)
-						assert.Equal(t, types.ErrorCodeInsufficientUserQuota, reserveErr.GetErrorCode())
-						assert.Equal(t, reservation, info.Billing.GetPreConsumedQuota())
+						assert.EqualValues(t, types.ErrorCodeInsufficientUserQuota, reserveErr.GetErrorCode())
+						assert.EqualValues(t, reservation, info.Billing.GetPreConsumedQuota())
 					} else {
 						require.Nil(t, reserveErr)
-						assert.Equal(t, tc.want, info.Billing.GetPreConsumedQuota())
+						assert.EqualValues(t, tc.want, info.Billing.GetPreConsumedQuota())
 					}
 				}
 				if tc.retryReservation > 0 {
 					retryErr := PreConsumeBilling(ctx, tc.retryReservation, info)
 					if tc.reserveInsufficient {
 						require.NotNil(t, retryErr)
-						assert.Equal(t, types.ErrorCodeInsufficientUserQuota, retryErr.GetErrorCode())
-						assert.Equal(t, reservation, info.Billing.GetPreConsumedQuota())
+						assert.EqualValues(t, types.ErrorCodeInsufficientUserQuota, retryErr.GetErrorCode())
+						assert.EqualValues(t, reservation, info.Billing.GetPreConsumedQuota())
 					} else {
 						require.Nil(t, retryErr)
-						assert.Equal(t, tc.retryReservation, info.Billing.GetPreConsumedQuota())
+						assert.EqualValues(t, tc.retryReservation, info.Billing.GetPreConsumedQuota())
 					}
 				}
 				if tc.refund {
@@ -252,12 +255,12 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 					require.NoError(t, info.Billing.Settle(tc.want), "a repeated settlement must not charge again")
 					var log model.Log
 					require.NoError(t, logDB.Where("user_id = ?", user.Id).Take(&log).Error)
-					assert.Equal(t, tc.want, log.Quota)
-					assert.Equal(t, tc.stream, log.IsStream)
+					assert.EqualValues(t, tc.want, log.Quota)
+					assert.EqualValues(t, tc.stream, log.IsStream)
 					assert.NotContains(t, log.Content, "nothing was charged")
 					var other map[string]any
 					require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-					assert.Equal(t, string(tc.unit), other["billing_unit"])
+					assert.EqualValues(t, string(tc.unit), other["billing_unit"])
 					if tc.requestedImages > 0 {
 						count := tc.actualImages
 						if count == 0 {
@@ -266,25 +269,25 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 								count = tc.outboundImages
 							}
 						}
-						assert.Equal(t, float64(count), other["image_count"])
-						assert.Equal(t, tc.requestedImages, *request.ImageCount, "actual count must not mutate the frozen request")
+						assert.EqualValues(t, float64(count), other["image_count"])
+						assert.EqualValues(t, tc.requestedImages, *request.ImageCount, "actual count must not mutate the frozen request")
 					}
 					if tc.expression == imageExpression {
 						billable, ok := other["billing_tokens"].(map[string]any)
 						require.True(t, ok)
 						if tc.realtime {
-							assert.Equal(t, float64(0), other["image_cache_tokens"])
-							assert.Equal(t, float64(1000), billable["p"])
-							assert.Equal(t, float64(0), billable["cr"])
-							assert.Equal(t, float64(0), billable["img"])
+							assert.EqualValues(t, float64(0), other["image_cache_tokens"])
+							assert.EqualValues(t, float64(1000), billable["p"])
+							assert.EqualValues(t, float64(0), billable["cr"])
+							assert.EqualValues(t, float64(0), billable["img"])
 						} else {
 							if !tc.audio {
-								assert.Equal(t, float64(300), other["cache_tokens"])
+								assert.EqualValues(t, float64(300), other["cache_tokens"])
 							}
-							assert.Equal(t, float64(200), other["image_cache_tokens"])
-							assert.Equal(t, float64(300), billable["p"])
-							assert.Equal(t, float64(100), billable["cr"])
-							assert.Equal(t, float64(400), billable["img"])
+							assert.EqualValues(t, float64(200), other["image_cache_tokens"])
+							assert.EqualValues(t, float64(300), billable["p"])
+							assert.EqualValues(t, float64(100), billable["cr"])
+							assert.EqualValues(t, float64(400), billable["img"])
 						}
 					} else {
 						assert.NotContains(t, other, "billing_tokens")
@@ -299,12 +302,12 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 			}
 			require.NoError(t, db.First(&user, user.Id).Error)
 			require.NoError(t, db.First(&token, token.Id).Error)
-			assert.Equal(t, quota-tc.want, user.Quota)
-			assert.Equal(t, startingQuota-tc.want, token.RemainQuota)
-			assert.Equal(t, tc.want, user.UsedQuota)
-			assert.Equal(t, tc.want, token.UsedQuota)
+			assert.EqualValues(t, quota-tc.want, user.Quota)
+			assert.EqualValues(t, startingQuota-tc.want, token.RemainQuota)
+			assert.EqualValues(t, tc.want, user.UsedQuota)
+			assert.EqualValues(t, tc.want, token.UsedQuota)
 			if !tc.refund && !tc.insufficient {
-				assert.Equal(t, 1, user.RequestCount)
+				assert.EqualValues(t, 1, user.RequestCount)
 			}
 		})
 	}
@@ -356,11 +359,11 @@ func TestCalculateTextQuotaSummaryUnifiedForClaudeSemantic(t *testing.T) {
 	chatSummary := calculateTextQuotaSummary(ctx, chatRelayInfo, usage)
 	messageSummary := calculateTextQuotaSummary(ctx, messageRelayInfo, usage)
 
-	require.Equal(t, messageSummary.Quota, chatSummary.Quota)
-	require.Equal(t, messageSummary.CacheCreationTokens5m, chatSummary.CacheCreationTokens5m)
-	require.Equal(t, messageSummary.CacheCreationTokens1h, chatSummary.CacheCreationTokens1h)
+	require.EqualValues(t, messageSummary.Quota, chatSummary.Quota)
+	require.EqualValues(t, messageSummary.CacheCreationTokens5m, chatSummary.CacheCreationTokens5m)
+	require.EqualValues(t, messageSummary.CacheCreationTokens1h, chatSummary.CacheCreationTokens1h)
 	require.True(t, chatSummary.IsClaudeUsageSemantic)
-	require.Equal(t, 1488, chatSummary.Quota)
+	require.EqualValues(t, 1488, chatSummary.Quota)
 }
 
 func TestCalculateTextQuotaSummaryUsesSplitClaudeCacheCreationRatios(t *testing.T) {
@@ -399,7 +402,7 @@ func TestCalculateTextQuotaSummaryUsesSplitClaudeCacheCreationRatios(t *testing.
 	summary := calculateTextQuotaSummary(ctx, relayInfo, usage)
 
 	// 100 + remaining(5)*1 + 2*2 + 3*3 = 118
-	require.Equal(t, 118, summary.Quota)
+	require.EqualValues(t, 118, summary.Quota)
 }
 
 func TestCalculateTextQuotaSummaryUsesAnthropicUsageSemanticFromUpstreamUsage(t *testing.T) {
@@ -439,8 +442,8 @@ func TestCalculateTextQuotaSummaryUsesAnthropicUsageSemanticFromUpstreamUsage(t 
 	summary := calculateTextQuotaSummary(ctx, relayInfo, usage)
 
 	require.True(t, summary.IsClaudeUsageSemantic)
-	require.Equal(t, "anthropic", summary.UsageSemantic)
-	require.Equal(t, 1488, summary.Quota)
+	require.EqualValues(t, "anthropic", summary.UsageSemantic)
+	require.EqualValues(t, 1488, summary.Quota)
 }
 
 func TestCalculateTextQuotaSummaryUsesClaudeBillingUsageBeforeTopLevelUsage(t *testing.T) {
@@ -482,14 +485,14 @@ func TestCalculateTextQuotaSummaryUsesClaudeBillingUsageBeforeTopLevelUsage(t *t
 	summary := calculateTextQuotaSummary(ctx, relayInfo, effectiveBillingUsage(usage))
 
 	require.True(t, summary.IsClaudeUsageSemantic)
-	require.Equal(t, dto.BillingUsageSemanticAnthropic, summary.UsageSemantic)
-	require.Equal(t, 70, summary.PromptTokens)
-	require.Equal(t, 7, summary.CompletionTokens)
-	require.Equal(t, 30, summary.CacheTokens)
-	require.Equal(t, 20, summary.CacheCreationTokens)
-	require.Equal(t, 12, summary.CacheCreationTokens5m)
-	require.Equal(t, 8, summary.CacheCreationTokens1h)
-	require.Equal(t, 118, summary.Quota)
+	require.EqualValues(t, dto.BillingUsageSemanticAnthropic, summary.UsageSemantic)
+	require.EqualValues(t, 70, summary.PromptTokens)
+	require.EqualValues(t, 7, summary.CompletionTokens)
+	require.EqualValues(t, 30, summary.CacheTokens)
+	require.EqualValues(t, 20, summary.CacheCreationTokens)
+	require.EqualValues(t, 12, summary.CacheCreationTokens5m)
+	require.EqualValues(t, 8, summary.CacheCreationTokens1h)
+	require.EqualValues(t, 118, summary.Quota)
 }
 
 func TestCalculateTextQuotaSummaryUsesGeminiBillingUsageBeforeTopLevelUsage(t *testing.T) {
@@ -526,12 +529,12 @@ func TestCalculateTextQuotaSummaryUsesGeminiBillingUsageBeforeTopLevelUsage(t *t
 	summary := calculateTextQuotaSummary(ctx, relayInfo, effectiveBillingUsage(usage))
 
 	require.False(t, summary.IsClaudeUsageSemantic)
-	require.Equal(t, dto.BillingUsageSemanticGemini, summary.UsageSemantic)
-	require.Equal(t, 105, summary.PromptTokens)
-	require.Equal(t, 23, summary.CompletionTokens)
-	require.Equal(t, 7, summary.CacheTokens)
-	require.Equal(t, 128, summary.TotalTokens)
-	require.Equal(t, 145, summary.Quota)
+	require.EqualValues(t, dto.BillingUsageSemanticGemini, summary.UsageSemantic)
+	require.EqualValues(t, 105, summary.PromptTokens)
+	require.EqualValues(t, 23, summary.CompletionTokens)
+	require.EqualValues(t, 7, summary.CacheTokens)
+	require.EqualValues(t, 128, summary.TotalTokens)
+	require.EqualValues(t, 145, summary.Quota)
 }
 
 func TestCalculateTextQuotaSummaryUsesOpenAIBillingUsageBeforeTopLevelUsage(t *testing.T) {
@@ -564,11 +567,11 @@ func TestCalculateTextQuotaSummaryUsesOpenAIBillingUsageBeforeTopLevelUsage(t *t
 	summary := calculateTextQuotaSummary(ctx, relayInfo, effectiveBillingUsage(usage))
 
 	require.False(t, summary.IsClaudeUsageSemantic)
-	require.Equal(t, dto.BillingUsageSemanticOpenAI, summary.UsageSemantic)
-	require.Equal(t, 80, summary.PromptTokens)
-	require.Equal(t, 9, summary.CompletionTokens)
-	require.Equal(t, 89, summary.TotalTokens)
-	require.Equal(t, 98, summary.Quota)
+	require.EqualValues(t, dto.BillingUsageSemanticOpenAI, summary.UsageSemantic)
+	require.EqualValues(t, 80, summary.PromptTokens)
+	require.EqualValues(t, 9, summary.CompletionTokens)
+	require.EqualValues(t, 89, summary.TotalTokens)
+	require.EqualValues(t, 98, summary.Quota)
 }
 
 func TestCalculateTextQuotaSummaryUsesOpenAIResponsesInputTokenDetails(t *testing.T) {
@@ -605,13 +608,13 @@ func TestCalculateTextQuotaSummaryUsesOpenAIResponsesInputTokenDetails(t *testin
 	}
 
 	effectiveUsage := effectiveBillingUsage(convertedUsage)
-	require.Equal(t, 40, effectiveUsage.PromptTokensDetails.CachedTokens)
+	require.EqualValues(t, 40, effectiveUsage.PromptTokensDetails.CachedTokens)
 	require.Zero(t, convertedUsage.BillingUsage.OpenAIUsage.PromptTokensDetails.CachedTokens)
 
 	summary := calculateTextQuotaSummary(ctx, relayInfo, effectiveUsage)
-	require.Equal(t, 40, summary.CacheTokens)
+	require.EqualValues(t, 40, summary.CacheTokens)
 	// 60 uncached input + 40*0.25 cached input + 10*2 output = 90.
-	require.Equal(t, 90, summary.Quota)
+	require.EqualValues(t, 90, summary.Quota)
 }
 
 func TestUsageFromOpenAIBillingUsageNormalizesCacheDetailsWithoutOverwritingCanonicalValues(t *testing.T) {
@@ -636,12 +639,12 @@ func TestUsageFromOpenAIBillingUsageNormalizesCacheDetailsWithoutOverwritingCano
 	billingUsage := dto.NewOpenAIResponsesBillingUsage(responsesUsage)
 	usage := effectiveBillingUsage(&dto.Usage{BillingUsage: billingUsage})
 
-	require.Equal(t, 8, usage.PromptTokensDetails.CachedTokens)
-	require.Equal(t, 5, usage.PromptTokensDetails.CachedCreationTokens)
-	require.Equal(t, 6, usage.PromptTokensDetails.CacheWriteTokens)
-	require.Equal(t, 12, usage.PromptTokensDetails.TextTokens)
-	require.Equal(t, 7, usage.PromptTokensDetails.ImageTokens)
-	require.Equal(t, 9, usage.PromptTokensDetails.AudioTokens)
+	require.EqualValues(t, 8, usage.PromptTokensDetails.CachedTokens)
+	require.EqualValues(t, 5, usage.PromptTokensDetails.CachedCreationTokens)
+	require.EqualValues(t, 6, usage.PromptTokensDetails.CacheWriteTokens)
+	require.EqualValues(t, 12, usage.PromptTokensDetails.TextTokens)
+	require.EqualValues(t, 7, usage.PromptTokensDetails.ImageTokens)
+	require.EqualValues(t, 9, usage.PromptTokensDetails.AudioTokens)
 	require.Zero(t, billingUsage.OpenAIUsage.PromptTokensDetails.CachedCreationTokens)
 }
 
@@ -654,7 +657,7 @@ func TestUsageFromOpenAIBillingUsageFallsBackToPromptCacheHitTokens(t *testing.T
 		}),
 	})
 
-	require.Equal(t, 35, usage.PromptTokensDetails.CachedTokens)
+	require.EqualValues(t, 35, usage.PromptTokensDetails.CachedTokens)
 }
 
 func TestCalculateTextQuotaSummaryNormalizesOpenAIResponsesBillingUsageDetails(t *testing.T) {
@@ -694,18 +697,18 @@ func TestCalculateTextQuotaSummaryNormalizesOpenAIResponsesBillingUsageDetails(t
 	effectiveUsage := effectiveBillingUsage(usage)
 	summary := calculateTextQuotaSummary(ctx, relayInfo, effectiveUsage)
 
-	require.Equal(t, dto.BillingUsageSourceOAIResponses, effectiveUsage.UsageSource)
-	require.Equal(t, responsesDetails, effectiveUsage.PromptTokensDetails)
-	require.Equal(t, 100, summary.PromptTokens)
-	require.Equal(t, 10, summary.CompletionTokens)
-	require.Equal(t, 80, summary.CacheTokens)
-	require.Equal(t, 10, summary.CacheCreationTokens)
+	require.EqualValues(t, dto.BillingUsageSourceOAIResponses, effectiveUsage.UsageSource)
+	require.EqualValues(t, responsesDetails, effectiveUsage.PromptTokensDetails)
+	require.EqualValues(t, 100, summary.PromptTokens)
+	require.EqualValues(t, 10, summary.CompletionTokens)
+	require.EqualValues(t, 80, summary.CacheTokens)
+	require.EqualValues(t, 10, summary.CacheCreationTokens)
 	// (100-80-10) + 80*0.5 + 10*2 + 10*2 = 90
-	require.Equal(t, 90, summary.Quota)
+	require.EqualValues(t, 90, summary.Quota)
 }
 
 func TestUsageBillingPathForLog(t *testing.T) {
-	require.Equal(t, usageBillingPathAnthropic, usageBillingPathForLog(true, &dto.Usage{
+	require.EqualValues(t, usageBillingPathAnthropic, usageBillingPathForLog(true, &dto.Usage{
 		BillingUsage: dto.NewClaudeMessagesBillingUsage(&dto.ClaudeUsage{InputTokens: 1}),
 	}))
 	invalidBillingUsage := &dto.Usage{
@@ -715,19 +718,19 @@ func TestUsageBillingPathForLog(t *testing.T) {
 			Semantic: dto.BillingUsageSemanticAnthropic,
 		},
 	}
-	require.Equal(t, usageBillingPathLocal, usageBillingPathForLog(true, invalidBillingUsage))
-	require.Equal(t, usageBillingPathUpstream, usageBillingPathForLog(false, invalidBillingUsage))
-	require.Equal(t, usageBillingPathUpstream, usageBillingPathForLog(false, &dto.Usage{}))
-	require.Equal(t, usageBillingPathOpenAI, usageBillingPathForLog(false, &dto.Usage{
+	require.EqualValues(t, usageBillingPathLocal, usageBillingPathForLog(true, invalidBillingUsage))
+	require.EqualValues(t, usageBillingPathUpstream, usageBillingPathForLog(false, invalidBillingUsage))
+	require.EqualValues(t, usageBillingPathUpstream, usageBillingPathForLog(false, &dto.Usage{}))
+	require.EqualValues(t, usageBillingPathOpenAI, usageBillingPathForLog(false, &dto.Usage{
 		BillingUsage: dto.NewOpenAIChatBillingUsage(&dto.Usage{PromptTokens: 1}),
 	}))
-	require.Equal(t, usageBillingPathAnthropic, usageBillingPathForLog(false, &dto.Usage{
+	require.EqualValues(t, usageBillingPathAnthropic, usageBillingPathForLog(false, &dto.Usage{
 		BillingUsage: dto.NewClaudeMessagesBillingUsage(&dto.ClaudeUsage{InputTokens: 1}),
 	}))
-	require.Equal(t, usageBillingPathGemini, usageBillingPathForLog(false, &dto.Usage{
+	require.EqualValues(t, usageBillingPathGemini, usageBillingPathForLog(false, &dto.Usage{
 		BillingUsage: dto.NewGeminiChatBillingUsage(&dto.GeminiUsageMetadata{PromptTokenCount: 1}),
 	}))
-	require.Equal(t, usageBillingPathGeminiEstimated, usageBillingPathForLog(true, &dto.Usage{
+	require.EqualValues(t, usageBillingPathGeminiEstimated, usageBillingPathForLog(true, &dto.Usage{
 		BillingUsage: dto.NewEstimatedGeminiChatBillingUsage(&dto.Usage{PromptTokens: 1}),
 	}))
 }
@@ -740,13 +743,13 @@ func TestAppendUsageBillingPathForLogWritesAdminInfo(t *testing.T) {
 
 	adminInfo, ok := other.Snapshot()["admin_info"].(map[string]any)
 	require.True(t, ok)
-	require.Equal(t, usageBillingPathAnthropic, adminInfo["usage_billing_path"])
+	require.EqualValues(t, usageBillingPathAnthropic, adminInfo["usage_billing_path"])
 
 	other = model.NewLogOther()
 	appendUsageBillingPathForLog(other, true, nil)
 	adminInfo, ok = other.Snapshot()["admin_info"].(map[string]any)
 	require.True(t, ok)
-	require.Equal(t, usageBillingPathLocal, adminInfo["usage_billing_path"])
+	require.EqualValues(t, usageBillingPathLocal, adminInfo["usage_billing_path"])
 }
 
 func TestCacheWriteTokensTotal(t *testing.T) {
@@ -756,12 +759,12 @@ func TestCacheWriteTokensTotal(t *testing.T) {
 			CacheCreationTokens5m: 10,
 			CacheCreationTokens1h: 20,
 		}
-		require.Equal(t, 50, cacheWriteTokensTotal(summary))
+		require.EqualValues(t, 50, cacheWriteTokensTotal(summary))
 	})
 
 	t.Run("legacy cache creation", func(t *testing.T) {
 		summary := textQuotaSummary{CacheCreationTokens: 50}
-		require.Equal(t, 50, cacheWriteTokensTotal(summary))
+		require.EqualValues(t, 50, cacheWriteTokensTotal(summary))
 	})
 
 	t.Run("split cache creation without aggregate remainder", func(t *testing.T) {
@@ -769,7 +772,7 @@ func TestCacheWriteTokensTotal(t *testing.T) {
 			CacheCreationTokens5m: 10,
 			CacheCreationTokens1h: 20,
 		}
-		require.Equal(t, 30, cacheWriteTokensTotal(summary))
+		require.EqualValues(t, 30, cacheWriteTokensTotal(summary))
 	})
 }
 
@@ -805,7 +808,7 @@ func TestCalculateTextQuotaSummaryHandlesLegacyClaudeDerivedOpenAIUsage(t *testi
 	summary := calculateTextQuotaSummary(ctx, relayInfo, usage)
 
 	// 62 + 3544*0.1 + 586*1.25 + 95*5 = 1624.9 => 1624
-	require.Equal(t, 1624, summary.Quota)
+	require.EqualValues(t, 1624, summary.Quota)
 }
 
 func TestCalculateTextQuotaSummaryBillsOpenAICacheWriteTokens(t *testing.T) {
@@ -837,9 +840,9 @@ func TestCalculateTextQuotaSummaryBillsOpenAICacheWriteTokens(t *testing.T) {
 
 		summary := calculateTextQuotaSummary(ctx, relayInfo, usage)
 
-		require.Equal(t, 1470, summary.CacheCreationTokens)
+		require.EqualValues(t, 1470, summary.CacheCreationTokens)
 		// (1473-0-1470) + 1470*1.25 + 19*2 = 3 + 1837.5 + 38 = 1878.5 => 1879
-		require.Equal(t, 1879, summary.Quota)
+		require.EqualValues(t, 1879, summary.Quota)
 	})
 
 	t.Run("uncached remainder clamps to zero", func(t *testing.T) {
@@ -857,10 +860,10 @@ func TestCalculateTextQuotaSummaryBillsOpenAICacheWriteTokens(t *testing.T) {
 
 		summary := calculateTextQuotaSummary(ctx, relayInfo, usage)
 
-		require.Equal(t, 3619, summary.PromptTokens)
-		require.Equal(t, 3616, summary.CacheCreationTokens)
+		require.EqualValues(t, 3619, summary.PromptTokens)
+		require.EqualValues(t, 3616, summary.CacheCreationTokens)
 		// max(3619-2921-3616, 0) + 2921*0.1 + 3616*1.25 + 36*2 = 4884.1 => 4884
-		require.Equal(t, 4884, summary.Quota)
+		require.EqualValues(t, 4884, summary.Quota)
 	})
 }
 
@@ -887,13 +890,13 @@ func TestCalculateTextQuotaSummaryBillsCacheCreationInputTokens(t *testing.T) {
 		require.NoError(t, common.Unmarshal([]byte(`{"prompt_tokens":1510,"completion_tokens":20,"total_tokens":1530,"prompt_tokens_details":{"cached_tokens":1200,"cache_creation_input_tokens":300,"cache_creation":{"ephemeral_5m_input_tokens":300}}}`), &usage))
 		summary := calculateTextQuotaSummary(ctx, relayInfo, &usage)
 
-		assert.Equal(t, 1510, summary.PromptTokens)
-		assert.Equal(t, 1200, summary.CacheTokens)
-		assert.Equal(t, 300, summary.CacheCreationTokens)
+		assert.EqualValues(t, 1510, summary.PromptTokens)
+		assert.EqualValues(t, 1200, summary.CacheTokens)
+		assert.EqualValues(t, 300, summary.CacheCreationTokens)
 		assert.Zero(t, summary.CacheCreationTokens5m)
 		assert.Zero(t, summary.CacheCreationTokens1h)
 		// (1510-1200-300) + 1200*0.1 + 300*1.25 + 20 = 525
-		assert.Equal(t, 525, summary.Quota)
+		assert.EqualValues(t, 525, summary.Quota)
 	})
 
 	t.Run("missing creation field stays in prompt price", func(t *testing.T) {
@@ -903,7 +906,7 @@ func TestCalculateTextQuotaSummaryBillsCacheCreationInputTokens(t *testing.T) {
 
 		assert.Zero(t, summary.CacheCreationTokens)
 		// (1510-1200) + 1200*0.1 + 20 = 450
-		assert.Equal(t, 450, summary.Quota)
+		assert.EqualValues(t, 450, summary.Quota)
 	})
 
 	t.Run("cache write and creation scalar take the larger count", func(t *testing.T) {
@@ -911,10 +914,10 @@ func TestCalculateTextQuotaSummaryBillsCacheCreationInputTokens(t *testing.T) {
 		require.NoError(t, common.Unmarshal([]byte(`{"prompt_tokens":1510,"completion_tokens":20,"total_tokens":1530,"prompt_tokens_details":{"cached_tokens":1200,"cache_write_tokens":100,"cache_creation_input_tokens":300}}`), &usage))
 		summary := calculateTextQuotaSummary(ctx, relayInfo, &usage)
 
-		assert.Equal(t, 300, summary.CacheCreationTokens)
+		assert.EqualValues(t, 300, summary.CacheCreationTokens)
 		assert.Zero(t, summary.CacheCreationTokens5m)
 		assert.Zero(t, summary.CacheCreationTokens1h)
-		assert.Equal(t, 525, summary.Quota)
+		assert.EqualValues(t, 525, summary.Quota)
 	})
 }
 
@@ -963,13 +966,13 @@ func TestPostTextConsumeQuotaBillsOpenAI12hCacheWrites(t *testing.T) {
 			log := getLastLog(t)
 			require.NotNil(t, log)
 			// 1000 input + 4000 cached + 3000 30m + 4000 12h writes = $0.1515.
-			assert.Equal(t, 75750, log.Quota)
+			assert.EqualValues(t, 75750, log.Quota)
 			var other map[string]any
 			require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-			assert.Equal(t, float64(7000), other["cache_creation_tokens"])
-			assert.Equal(t, float64(7000), other["cache_write_tokens"])
-			assert.Equal(t, float64(4000), other["cache_creation_tokens_12h"])
-			assert.Equal(t, tc.ratio12h, other["cache_creation_ratio_12h"])
+			assert.EqualValues(t, float64(7000), other["cache_creation_tokens"])
+			assert.EqualValues(t, float64(7000), other["cache_write_tokens"])
+			assert.EqualValues(t, float64(4000), other["cache_creation_tokens_12h"])
+			assert.EqualValues(t, tc.ratio12h, other["cache_creation_ratio_12h"])
 		})
 	}
 }
@@ -1007,8 +1010,8 @@ func TestCalculateTextQuotaSummarySeparatesOpenRouterCacheReadFromPromptBilling(
 	// OpenRouter OpenAI-format display keeps prompt_tokens as total input,
 	// but billing still separates normal input from cache read tokens.
 	// quota = (2604 - 2432) + 2432*0.1 + 383 = 798.2 => 798
-	require.Equal(t, 2604, summary.PromptTokens)
-	require.Equal(t, 798, summary.Quota)
+	require.EqualValues(t, 2604, summary.PromptTokens)
+	require.EqualValues(t, 798, summary.Quota)
 }
 
 func TestCalculateTextQuotaSummarySeparatesOpenRouterCacheCreationFromPromptBilling(t *testing.T) {
@@ -1042,8 +1045,8 @@ func TestCalculateTextQuotaSummarySeparatesOpenRouterCacheCreationFromPromptBill
 
 	// prompt_tokens is still logged as total input, but cache creation is billed separately.
 	// quota = (2604 - 100) + 100*1.25 + 383 = 3012
-	require.Equal(t, 2604, summary.PromptTokens)
-	require.Equal(t, 3012, summary.Quota)
+	require.EqualValues(t, 2604, summary.PromptTokens)
+	require.EqualValues(t, 3012, summary.Quota)
 }
 
 func TestCalculateTextQuotaSummaryKeepsPrePRClaudeOpenRouterBilling(t *testing.T) {
@@ -1081,8 +1084,8 @@ func TestCalculateTextQuotaSummaryKeepsPrePRClaudeOpenRouterBilling(t *testing.T
 	// prompt = 2604 - 2432 = 172
 	// quota = 172 + 2432*0.1 + 383 = 798.2 => 798
 	require.True(t, summary.IsClaudeUsageSemantic)
-	require.Equal(t, 172, summary.PromptTokens)
-	require.Equal(t, 798, summary.Quota)
+	require.EqualValues(t, 172, summary.PromptTokens)
+	require.EqualValues(t, 798, summary.Quota)
 }
 
 func TestComposeTieredTextQuotaKeepsToolCallSurcharges(t *testing.T) {
@@ -1136,8 +1139,8 @@ func TestComposeTieredTextQuotaKeepsToolCallSurcharges(t *testing.T) {
 		ActualQuotaAfterGroup:  1000,
 	})
 
-	require.Equal(t, int64(13000), summary.ToolCallSurchargeQuota.Round(0).IntPart())
-	require.Equal(t, 14000, quota)
+	require.EqualValues(t, int64(13000), summary.ToolCallSurchargeQuota.Round(0).IntPart())
+	require.EqualValues(t, 14000, quota)
 }
 
 func TestComposeTieredTextQuotaFallbackKeepsToolCallSurcharges(t *testing.T) {
@@ -1174,8 +1177,8 @@ func TestComposeTieredTextQuotaFallbackKeepsToolCallSurcharges(t *testing.T) {
 	summary := calculateTextQuotaSummary(ctx, relayInfo, usage)
 	quota := composeTieredTextQuota(relayInfo, summary, 1250, nil)
 
-	require.Equal(t, int64(12500), summary.ToolCallSurchargeQuota.Round(0).IntPart())
-	require.Equal(t, 13750, quota)
+	require.EqualValues(t, int64(12500), summary.ToolCallSurchargeQuota.Round(0).IntPart())
+	require.EqualValues(t, 13750, quota)
 }
 
 func TestComposeTieredTextQuotaErrorFallbackUsesPreConsumedQuota(t *testing.T) {
@@ -1214,11 +1217,11 @@ func TestComposeTieredTextQuotaErrorFallbackUsesPreConsumedQuota(t *testing.T) {
 	// tieredResult=nil simulates a settlement error where TryTieredSettle
 	// falls back to FinalPreConsumedQuota (2000), which differs from
 	// EstimatedQuotaBeforeGroup * GroupRatio (1250).
-	preConsumedFallback := 2000
+	preConsumedFallback := int64(2000)
 	quota := composeTieredTextQuota(relayInfo, summary, preConsumedFallback, nil)
 
-	require.Equal(t, int64(12500), summary.ToolCallSurchargeQuota.Round(0).IntPart())
-	require.Equal(t, 14500, quota)
+	require.EqualValues(t, int64(12500), summary.ToolCallSurchargeQuota.Round(0).IntPart())
+	require.EqualValues(t, 14500, quota)
 }
 
 // TestTryTieredSettleRecordsClampOnOverflow guards that an oversized tiered
@@ -1243,9 +1246,9 @@ func TestTryTieredSettleRecordsClampOnOverflow(t *testing.T) {
 
 	require.True(t, ok)
 	require.NotNil(t, result)
-	require.Equal(t, common.MaxQuota, quota, "oversized settlement must clamp, never wrap negative")
+	require.EqualValues(t, common.MaxQuota, quota, "oversized settlement must clamp, never wrap negative")
 	require.NotNil(t, relayInfo.QuotaClamp, "clamp must be recorded on RelayInfo for admin auditing")
-	require.Equal(t, common.QuotaClampOverflow, relayInfo.QuotaClamp.Kind)
+	require.EqualValues(t, common.QuotaClampOverflow, relayInfo.QuotaClamp.Kind)
 }
 
 // TestTryTieredSettleNoClampInRange confirms an in-range settlement leaves
@@ -1289,13 +1292,13 @@ func TestCalculateTextQuotaSummaryFixedPriceAppliesImageCountOnceAndAllowsOverri
 	usage := &dto.Usage{PromptTokens: 1, TotalTokens: 1}
 
 	summary := calculateTextQuotaSummary(ctx, relayInfo, usage)
-	require.Equal(t, 180000, summary.Quota)
+	require.EqualValues(t, 180000, summary.Quota)
 
 	// An adaptor-reported actual count replaces the requested count rather
 	// than multiplying it a second time.
 	relayInfo.PriceData.AddOtherRatio("n", 2)
 	summary = calculateTextQuotaSummary(ctx, relayInfo, usage)
-	require.Equal(t, 120000, summary.Quota)
+	require.EqualValues(t, 120000, summary.Quota)
 }
 
 func TestCalculateTextToolCallSurchargeGeneralizedBuiltInTools(t *testing.T) {
@@ -1323,15 +1326,15 @@ func TestCalculateTextToolCallSurchargeGeneralizedBuiltInTools(t *testing.T) {
 	}
 
 	surcharge := calculateTextToolCallSurcharge(ctx, relayInfo, summary)
-	expected := decimal.NewFromFloat((10.0*2 + 5.0*3) / 1000).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	expected := decimal.NewFromFloat((10.0*2 + 5.0*3) / 1000).Mul(decimal.NewFromInt(common.QuotaPerUnit))
 	assert.True(t, expected.Equal(surcharge), "got %s want %s", surcharge, expected)
 	require.Len(t, summary.ToolSurchargeItems, 2)
-	assert.Equal(t, "my_fn", summary.ToolSurchargeItems[0].Name)
-	assert.Equal(t, 3, summary.ToolSurchargeItems[0].Count)
-	assert.Equal(t, 5.0, summary.ToolSurchargeItems[0].Price)
-	assert.Equal(t, dto.BuildInToolWebSearchPreview, summary.ToolSurchargeItems[1].Name)
-	assert.Equal(t, 2, summary.ToolSurchargeItems[1].Count)
-	assert.Equal(t, 10.0, summary.ToolSurchargeItems[1].Price)
+	assert.EqualValues(t, "my_fn", summary.ToolSurchargeItems[0].Name)
+	assert.EqualValues(t, 3, summary.ToolSurchargeItems[0].Count)
+	assert.EqualValues(t, 5.0, summary.ToolSurchargeItems[0].Price)
+	assert.EqualValues(t, dto.BuildInToolWebSearchPreview, summary.ToolSurchargeItems[1].Name)
+	assert.EqualValues(t, 2, summary.ToolSurchargeItems[1].Count)
+	assert.EqualValues(t, 10.0, summary.ToolSurchargeItems[1].Price)
 }
 
 func TestCalculateTextToolCallSurchargeKeepsSearchPreviewFallbackWithCustomFunctions(t *testing.T) {
@@ -1360,10 +1363,10 @@ func TestCalculateTextToolCallSurchargeKeepsSearchPreviewFallbackWithCustomFunct
 	surcharge := calculateTextToolCallSurcharge(ctx, relayInfo, summary)
 
 	require.Len(t, summary.ToolSurchargeItems, 2)
-	assert.Equal(t, "my_fn", summary.ToolSurchargeItems[0].Name)
-	assert.Equal(t, dto.BuildInToolWebSearchPreview, summary.ToolSurchargeItems[1].Name)
+	assert.EqualValues(t, "my_fn", summary.ToolSurchargeItems[0].Name)
+	assert.EqualValues(t, dto.BuildInToolWebSearchPreview, summary.ToolSurchargeItems[1].Name)
 	expected := decimal.NewFromFloat((5.0 + 25.0) / 1000).
-		Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+		Mul(decimal.NewFromInt(common.QuotaPerUnit))
 	assert.True(t, expected.Equal(surcharge), "got %s want %s", surcharge, expected)
 }
 
@@ -1408,8 +1411,8 @@ func TestCalculateTextToolCallSurchargeClampsCallCount(t *testing.T) {
 
 		surcharge := calculateTextToolCallSurcharge(ctx, relayInfo, summary)
 
-		assert.Equal(t, []ToolSurchargeItem{{Name: dto.BuildInToolWebSearch, Count: billed, Price: 10}}, summary.ToolSurchargeItems, recorded)
-		expected := decimal.NewFromFloat(10.0 * float64(billed) / 1000).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+		assert.EqualValues(t, []ToolSurchargeItem{{Name: dto.BuildInToolWebSearch, Count: billed, Price: 10}}, summary.ToolSurchargeItems, recorded)
+		expected := decimal.NewFromFloat(10.0 * float64(billed) / 1000).Mul(decimal.NewFromInt(common.QuotaPerUnit))
 		assert.True(t, expected.Equal(surcharge), "recorded %d: got %s want %s", recorded, surcharge, expected)
 	}
 }
@@ -1423,7 +1426,7 @@ func TestMergeToolSurchargeItemsSaturatesCountOverflow(t *testing.T) {
 	merged := mergeToolSurchargeItems(items)
 
 	require.Len(t, merged, 1)
-	assert.Equal(t, math.MaxInt, merged[0].Count)
+	assert.EqualValues(t, math.MaxInt, merged[0].Count)
 }
 
 // A zero-token request (e.g. /v1/alpha/search returns no usage) must still
@@ -1446,11 +1449,11 @@ func TestCalculateTextQuotaSummaryZeroTokensStillBillsToolSurcharge(t *testing.T
 	usage := &dto.Usage{} // zero tokens, mirrors alpha search
 	summary := calculateTextQuotaSummary(ctx, relayInfo, usage)
 
-	require.Equal(t, 0, summary.TotalTokens)
+	require.EqualValues(t, 0, summary.TotalTokens)
 	assert.False(t, summary.ToolCallSurchargeQuota.IsZero(), "surcharge should be computed")
-	assert.Greater(t, summary.Quota, 0, "quota must not be zeroed out for a zero-token web search request")
+	assert.Greater(t, summary.Quota, int64(0), "quota must not be zeroed out for a zero-token web search request")
 	expected := common.QuotaFromDecimal(summary.ToolCallSurchargeQuota)
-	assert.Equal(t, expected, summary.Quota)
+	assert.EqualValues(t, expected, summary.Quota)
 }
 
 func TestClaudeCacheOnlyUsageRemainsBillable(t *testing.T) {
@@ -1458,7 +1461,7 @@ func TestClaudeCacheOnlyUsageRemainsBillable(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		usage     dto.ClaudeUsage
-		wantQuota int
+		wantQuota int64
 	}{
 		{name: "one-hour cache write", usage: dto.ClaudeUsage{CacheCreationInputTokens: 20000, CacheCreation: &dto.ClaudeCacheCreationUsage{Ephemeral1hInputTokens: 20000}}, wantQuota: 100000},
 		{name: "five-minute cache write", usage: dto.ClaudeUsage{CacheCreationInputTokens: 100, CacheCreation: &dto.ClaudeCacheCreationUsage{Ephemeral5mInputTokens: 100}}, wantQuota: 313},
@@ -1480,8 +1483,8 @@ func TestClaudeCacheOnlyUsageRemainsBillable(t *testing.T) {
 			summary := calculateTextQuotaSummary(ctx, info, effectiveBillingUsage(usage))
 			assert.Zero(t, summary.PromptTokens)
 			assert.Zero(t, summary.CompletionTokens)
-			assert.Equal(t, tc.wantQuota, summary.Quota)
-			assert.Equal(t, tc.wantQuota > 0, summary.hasBillableUsage())
+			assert.EqualValues(t, tc.wantQuota, summary.Quota)
+			assert.EqualValues(t, tc.wantQuota > 0, summary.hasBillableUsage())
 			t.Logf("input=%d output=%d quota=%d", summary.PromptTokens, summary.CompletionTokens, summary.Quota)
 		})
 	}
@@ -1508,9 +1511,9 @@ func TestCalculateTextQuotaSummaryDoesNotApplyRequestMultipliersToToolSurcharge(
 
 	summary := calculateTextQuotaSummary(ctx, relayInfo, &dto.Usage{})
 
-	expected := decimal.NewFromFloat(10.0 / 1000).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	expected := decimal.NewFromFloat(10.0 / 1000).Mul(decimal.NewFromInt(common.QuotaPerUnit))
 	assert.True(t, expected.Equal(summary.ToolCallSurchargeQuota))
-	assert.Equal(t, common.QuotaFromDecimal(expected), summary.Quota)
+	assert.EqualValues(t, common.QuotaFromDecimal(expected), summary.Quota)
 }
 
 func TestCalculateTextToolCallSurchargeGeminiGoogleSearch(t *testing.T) {
@@ -1528,12 +1531,12 @@ func TestCalculateTextToolCallSurchargeGeminiGoogleSearch(t *testing.T) {
 	summary := &textQuotaSummary{ModelName: "gemini-3.7-flash", GroupRatio: 1}
 
 	surcharge := calculateTextToolCallSurcharge(ctx, relayInfo, summary)
-	expected := decimal.NewFromFloat(14.0 / 1000).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	expected := decimal.NewFromFloat(14.0 / 1000).Mul(decimal.NewFromInt(common.QuotaPerUnit))
 	assert.True(t, expected.Equal(surcharge), "got %s want %s", surcharge, expected)
 	require.Len(t, summary.ToolSurchargeItems, 1)
-	assert.Equal(t, dto.BuildInToolGoogleSearch, summary.ToolSurchargeItems[0].Name)
-	assert.Equal(t, 1, summary.ToolSurchargeItems[0].Count)
-	assert.Equal(t, 14.0, summary.ToolSurchargeItems[0].Price)
+	assert.EqualValues(t, dto.BuildInToolGoogleSearch, summary.ToolSurchargeItems[0].Name)
+	assert.EqualValues(t, 1, summary.ToolSurchargeItems[0].Count)
+	assert.EqualValues(t, 14.0, summary.ToolSurchargeItems[0].Price)
 }
 
 func TestCalculateTextToolCallSurchargeGeminiFunctionCall(t *testing.T) {
@@ -1556,16 +1559,16 @@ func TestCalculateTextToolCallSurchargeGeminiFunctionCall(t *testing.T) {
 	summary := &textQuotaSummary{ModelName: "gemini-2.5-flash", GroupRatio: 1}
 
 	surcharge := calculateTextToolCallSurcharge(ctx, relayInfo, summary)
-	expected := decimal.NewFromFloat(5.0 * 2 / 1000).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	expected := decimal.NewFromFloat(5.0 * 2 / 1000).Mul(decimal.NewFromInt(common.QuotaPerUnit))
 	assert.True(t, expected.Equal(surcharge), "got %s want %s", surcharge, expected)
 	require.Len(t, summary.ToolSurchargeItems, 1)
-	assert.Equal(t, "gemini_surcharge_fn", summary.ToolSurchargeItems[0].Name)
-	assert.Equal(t, 2, summary.ToolSurchargeItems[0].Count)
-	assert.Equal(t, 5.0, summary.ToolSurchargeItems[0].Price)
+	assert.EqualValues(t, "gemini_surcharge_fn", summary.ToolSurchargeItems[0].Name)
+	assert.EqualValues(t, 2, summary.ToolSurchargeItems[0].Count)
+	assert.EqualValues(t, 5.0, summary.ToolSurchargeItems[0].Price)
 
 	other := model.NewLogOther()
 	appendToolSurchargeLogInfo(other, summary.ToolSurchargeItems)
-	assert.Equal(t, summary.ToolSurchargeItems, other.Snapshot()["tool_surcharges"])
+	assert.EqualValues(t, summary.ToolSurchargeItems, other.Snapshot()["tool_surcharges"])
 }
 
 func TestCalculateTextToolCallSurchargeImageGenerationDefaultPrice(t *testing.T) {
@@ -1590,12 +1593,12 @@ func TestCalculateTextToolCallSurchargeImageGenerationDefaultPrice(t *testing.T)
 		Mul(decimal.NewFromInt(2)).
 		Div(decimal.NewFromInt(1000)).
 		Mul(decimal.NewFromFloat(1.5)).
-		Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+		Mul(decimal.NewFromInt(common.QuotaPerUnit))
 	assert.True(t, expected.Equal(surcharge), "got %s want %s", surcharge, expected)
 	require.Len(t, summary.ToolSurchargeItems, 1)
-	assert.Equal(t, dto.BuildInToolImageGeneration, summary.ToolSurchargeItems[0].Name)
-	assert.Equal(t, 2, summary.ToolSurchargeItems[0].Count)
-	assert.Equal(t, 150.0, summary.ToolSurchargeItems[0].Price)
+	assert.EqualValues(t, dto.BuildInToolImageGeneration, summary.ToolSurchargeItems[0].Name)
+	assert.EqualValues(t, 2, summary.ToolSurchargeItems[0].Count)
+	assert.EqualValues(t, 150.0, summary.ToolSurchargeItems[0].Price)
 }
 
 func TestCalculateTextToolCallSurchargeImageGenerationExplicitZeroDisables(t *testing.T) {
@@ -1644,14 +1647,14 @@ func TestCalculateTextQuotaSummaryImageGenerationUsesStructuredSurcharge(t *test
 	summary := calculateTextQuotaSummary(ctx, relayInfo, usage)
 
 	require.Len(t, summary.ToolSurchargeItems, 1)
-	assert.Equal(t, dto.BuildInToolImageGeneration, summary.ToolSurchargeItems[0].Name)
-	assert.Equal(t, 1, summary.ToolSurchargeItems[0].Count)
-	assert.Equal(t, 150.0, summary.ToolSurchargeItems[0].Price)
+	assert.EqualValues(t, dto.BuildInToolImageGeneration, summary.ToolSurchargeItems[0].Name)
+	assert.EqualValues(t, 1, summary.ToolSurchargeItems[0].Count)
+	assert.EqualValues(t, 150.0, summary.ToolSurchargeItems[0].Price)
 
-	expectedSurcharge := decimal.NewFromFloat(150.0 / 1000).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	expectedSurcharge := decimal.NewFromFloat(150.0 / 1000).Mul(decimal.NewFromInt(common.QuotaPerUnit))
 	assert.True(t, expectedSurcharge.Equal(summary.ToolCallSurchargeQuota),
 		"got %s want %s", summary.ToolCallSurchargeQuota, expectedSurcharge)
-	assert.Greater(t, summary.Quota, 0)
+	assert.Greater(t, summary.Quota, int64(0))
 }
 
 func TestAppendToolSurchargeLogInfoWritesOnlyStructuredFields(t *testing.T) {
@@ -1664,7 +1667,7 @@ func TestAppendToolSurchargeLogInfoWritesOnlyStructuredFields(t *testing.T) {
 	appendToolSurchargeLogInfo(other, items)
 
 	fields := other.Snapshot()
-	assert.Equal(t, items, fields["tool_surcharges"])
+	assert.EqualValues(t, items, fields["tool_surcharges"])
 	assert.NotContains(t, fields, "web_search")
 	assert.NotContains(t, fields, "web_search_call_count")
 	assert.NotContains(t, fields, "web_search_price")
@@ -1698,10 +1701,10 @@ func TestPostTextConsumeQuotaLogsMissingUsageAsStructuredContent(t *testing.T) {
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Zero(t, log.Quota)
-	assert.Equal(t, "Upstream returned no usage, so nothing was charged (possibly an upstream timeout)", log.Content)
+	assert.EqualValues(t, "Upstream returned no usage, so nothing was charged (possibly an upstream timeout)", log.Content)
 	var other map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-	assert.Equal(t, []any{
+	assert.EqualValues(t, []any{
 		map[string]any{"key": "Upstream returned no usage, so nothing was charged (possibly an upstream timeout)"},
 	}, other["content_parts"])
 }

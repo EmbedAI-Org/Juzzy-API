@@ -78,7 +78,8 @@ func resolveUserSortOptions(sortOptions []UserSortOptions) UserSortOptions {
 // Otherwise, the sensitive information will be saved on local storage in plain text!
 type User struct {
 	Id                   int                        `json:"id"`
-	Username             string                     `json:"username" gorm:"unique;index" validate:"max=20"`
+	TenantId             int64                      `json:"tenant_id" gorm:"not null;index;uniqueIndex:ux_tenant_username,priority:1;uniqueIndex:ux_tenant_email,priority:1"`
+	Username             string                     `json:"username" gorm:"type:varchar(20);not null;index;uniqueIndex:ux_tenant_username,priority:2" validate:"max=20"`
 	Password             string                     `json:"password" gorm:"not null;" validate:"min=8,max=128"`
 	HasPassword          bool                       `json:"-" gorm:"-:all"`
 	OriginalPassword     string                     `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
@@ -86,6 +87,9 @@ type User struct {
 	Role                 int                        `json:"role" gorm:"type:int;default:1"`   // admin, common
 	Status               int                        `json:"status" gorm:"type:int;default:1"` // enabled, disabled
 	Email                string                     `json:"email" gorm:"index" validate:"max=50"`
+	NormalizedEmail      *string                    `json:"normalized_email" gorm:"type:varchar(320);uniqueIndex:ux_tenant_email,priority:2"`
+	AccountType          string                     `json:"account_type" gorm:"type:varchar(16);not null;default:personal"`
+	VerificationStatus   string                     `json:"verification_status" gorm:"type:varchar(16);not null;default:unverified"`
 	GitHubId             string                     `json:"github_id" gorm:"column:github_id;index"`
 	DiscordId            string                     `json:"discord_id" gorm:"column:discord_id;index"`
 	OidcId               string                     `json:"oidc_id" gorm:"column:oidc_id;index"`
@@ -94,14 +98,14 @@ type User struct {
 	VerificationCode     string                     `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
 	AccessToken          *string                    `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
 	AccessTokenCreatedAt *int64                     `json:"-" gorm:"type:bigint;column:access_token_created_at"`    // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
-	Quota                int                        `json:"quota" gorm:"type:int;default:0"`
-	UsedQuota            int                        `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
-	RequestCount         int                        `json:"request_count" gorm:"type:int;default:0;"`               // request number
+	Quota                int64                      `json:"quota" gorm:"type:bigint;default:0"`
+	UsedQuota            int64                      `json:"used_quota" gorm:"type:bigint;default:0;column:used_quota"` // used quota
+	RequestCount         int                        `json:"request_count" gorm:"type:int;default:0;"`                  // request number
 	Group                string                     `json:"group" gorm:"type:varchar(64);default:'default'"`
 	AffCode              string                     `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
 	AffCount             int                        `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
-	AffQuota             int                        `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
-	AffHistoryQuota      int                        `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
+	AffQuota             int64                      `json:"aff_quota" gorm:"type:bigint;default:0;column:aff_quota"`           // 邀请剩余额度
+	AffHistoryQuota      int64                      `json:"aff_history_quota" gorm:"type:bigint;default:0;column:aff_history"` // 邀请历史额度
 	InviterId            int                        `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
 	DeletedAt            gorm.DeletedAt             `gorm:"index"`
 	LinuxDOId            string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
@@ -114,9 +118,47 @@ type User struct {
 	AdminPermissions     map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`
 }
 
+func (user *User) BeforeCreate(tx *gorm.DB) error {
+	user.NormalizedEmail = normalizeTenantEmail(user.Email)
+	if user.AccountType == "" {
+		user.AccountType = UserAccountTypePersonal
+	}
+	if user.VerificationStatus == "" {
+		user.VerificationStatus = UserVerificationStatusUnverified
+	}
+	if user.TenantId != 0 {
+		return nil
+	}
+	user.TenantId = GetPlatformTenantId()
+	if user.TenantId == 0 {
+		var tenant Tenant
+		if err := tx.Where("type = ? AND status = ?", TenantTypePlatform, TenantStatusEnabled).First(&tenant).Error; err != nil {
+			return errors.New("user tenant is required")
+		}
+		user.TenantId = tenant.Id
+	}
+	return nil
+}
+
+func (user *User) BeforeUpdate(tx *gorm.DB) error {
+	// Model(&User{}).Updates(map) callbacks carry an empty value. Those
+	// targeted updates must not manufacture tenant or identity fields.
+	if user.Id != 0 {
+		user.NormalizedEmail = normalizeTenantEmail(user.Email)
+	}
+	if updates, ok := tx.Statement.Dest.(map[string]any); ok {
+		if value, exists := updates["email"]; exists {
+			email, _ := value.(string)
+			updates["normalized_email"] = normalizeTenantEmail(email)
+		}
+	}
+	return nil
+}
+
 func (user *User) ToBaseUser() *UserBase {
 	cache := &UserBase{
 		Id:          user.Id,
+		TenantId:    user.TenantId,
 		Group:       user.Group,
 		Quota:       user.Quota,
 		Status:      user.Status,
@@ -287,15 +329,14 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 func CheckUserExistOrDeleted(username string, email string) (bool, error) {
 	var user User
 
-	// err := DB.Unscoped().First(&user, "username = ? or email = ?", username, email).Error
-	// check email if empty
-	var err error
 	email = NormalizeEmail(email)
+	query := DB.Unscoped().Model(&User{})
 	if email == "" {
-		err = DB.Unscoped().First(&user, "username = ?", username).Error
+		query = query.Where("username = ?", username)
 	} else {
-		err = DB.Unscoped().First(&user, "username = ? or LOWER(email) = ?", username, email).Error
+		query = query.Where("(username = ? OR normalized_email = ?)", username, email)
 	}
+	err := applyPlatformTenantScope(query).First(&user).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// not exist, return false, nil
@@ -316,7 +357,7 @@ func emailQuery(tx *gorm.DB, email string) *gorm.DB {
 	if tx == nil {
 		tx = DB
 	}
-	return tx.Unscoped().Model(&User{}).Where("LOWER(email) = ?", NormalizeEmail(email))
+	return applyPlatformTenantScope(tx.Unscoped().Model(&User{}).Where("normalized_email = ?", NormalizeEmail(email)))
 }
 
 func CountUsersByEmail(email string) (int64, error) {
@@ -584,10 +625,10 @@ func inviteUser(inviterId int) error {
 	return nil
 }
 
-func (user *User) TransferAffQuotaToQuota(quota int) error {
+func (user *User) TransferAffQuotaToQuota(quota int64) error {
 	// 检查quota是否小于最小额度
-	if float64(quota) < common.QuotaPerUnit {
-		return common.NewMessage("Minimum transfer quota is {{min}}!", map[string]any{"min": logger.FormatQuota(common.QuotaFromFloat(common.QuotaPerUnit))})
+	if float64(quota) < float64(common.QuotaPerUnit) {
+		return common.NewMessage("Minimum transfer quota is {{min}}!", map[string]any{"min": logger.FormatQuota(common.QuotaFromFloat(float64(common.QuotaPerUnit)))})
 	}
 
 	// 开始数据库事务
@@ -702,7 +743,7 @@ func (user *User) finishInsert(inviterId int) {
 	// 用户创建成功后，根据角色初始化边栏配置
 	// 需要重新获取用户以确保有正确的ID和Role
 	var createdUser User
-	if err := DB.Where("username = ?", user.Username).First(&createdUser).Error; err == nil {
+	if err := applyPlatformTenantScope(DB.Where("username = ?", user.Username)).First(&createdUser).Error; err == nil {
 		// 生成基于角色的默认边栏配置
 		defaultSidebarConfig := generateDefaultSidebarConfigForRole(createdUser.Role)
 		if defaultSidebarConfig != "" {
@@ -929,7 +970,7 @@ func (user *User) ClearBinding(bindingType string) error {
 			return err
 		}
 		if bindingType == ExternalIdentityProviderTelegram {
-			return ReleaseExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, user.Id)
+			return ReleaseExternalIdentityWithTx(tx, user.TenantId, ExternalIdentityProviderTelegram, user.Id)
 		}
 		return nil
 	}); err != nil {
@@ -1065,7 +1106,7 @@ func (user *User) ValidateAndFill() (err error) {
 		return ErrUserEmptyCredentials
 	}
 	// Preserve username lookup semantics; email must identify one exact account.
-	err = DB.Where("username = ?", username).First(user).Error
+	err = applyPlatformTenantScope(DB.Where("username = ?", username)).First(user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) && strings.Contains(username, "@") {
 		user.Email = username
 		err = user.FillUserByEmail()
@@ -1110,7 +1151,7 @@ func (user *User) FillUserByGitHubId() error {
 	if user.GitHubId == "" {
 		return common.NewMessage("GitHub ID is empty!")
 	}
-	DB.Where(User{GitHubId: user.GitHubId}).First(user)
+	applyPlatformTenantScope(DB.Where(User{GitHubId: user.GitHubId})).First(user)
 	return nil
 }
 
@@ -1118,7 +1159,7 @@ func (user *User) FillUserByDiscordId() error {
 	if user.DiscordId == "" {
 		return common.NewMessage("Discord ID is empty!")
 	}
-	DB.Where(User{DiscordId: user.DiscordId}).First(user)
+	applyPlatformTenantScope(DB.Where(User{DiscordId: user.DiscordId})).First(user)
 	return nil
 }
 
@@ -1126,7 +1167,7 @@ func (user *User) FillUserByOidcId() error {
 	if user.OidcId == "" {
 		return common.NewMessage("OIDC ID is empty!")
 	}
-	DB.Where(User{OidcId: user.OidcId}).First(user)
+	applyPlatformTenantScope(DB.Where(User{OidcId: user.OidcId})).First(user)
 	return nil
 }
 
@@ -1134,7 +1175,7 @@ func (user *User) FillUserByWeChatId() error {
 	if user.WeChatId == "" {
 		return common.NewMessage("WeChat ID is empty!")
 	}
-	DB.Where(User{WeChatId: user.WeChatId}).First(user)
+	applyPlatformTenantScope(DB.Where(User{WeChatId: user.WeChatId})).First(user)
 	return nil
 }
 
@@ -1142,7 +1183,7 @@ func (user *User) FillUserByTelegramId() error {
 	if user.TelegramId == "" {
 		return common.NewMessage("Telegram ID is empty!")
 	}
-	err := DB.Where(User{TelegramId: user.TelegramId}).First(user).Error
+	err := applyPlatformTenantScope(DB.Where(User{TelegramId: user.TelegramId})).First(user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return common.NewMessage("This Telegram account is not linked. Sign in using another method and link it first.")
 	}
@@ -1160,7 +1201,7 @@ func GetUniqueUserByEmail(email string) (*User, error) {
 		return nil, ErrEmailNotFound
 	}
 	var candidates []User
-	if err := DB.Where("LOWER(email) = ?", email).Find(&candidates).Error; err != nil {
+	if err := emailQuery(DB, email).Where("users.deleted_at IS NULL").Find(&candidates).Error; err != nil {
 		return nil, err
 	}
 	// Compare normalized emails in Go so accent-insensitive database collations
@@ -1182,23 +1223,23 @@ func GetUniqueUserByEmail(email string) (*User, error) {
 }
 
 func IsWeChatIdAlreadyTaken(wechatId string) bool {
-	return DB.Unscoped().Where("wechat_id = ?", wechatId).Find(&User{}).RowsAffected == 1
+	return applyPlatformTenantScope(DB.Unscoped().Where("wechat_id = ?", wechatId)).Find(&User{}).RowsAffected == 1
 }
 
 func IsGitHubIdAlreadyTaken(githubId string) bool {
-	return DB.Unscoped().Where("github_id = ?", githubId).Find(&User{}).RowsAffected == 1
+	return applyPlatformTenantScope(DB.Unscoped().Where("github_id = ?", githubId)).Find(&User{}).RowsAffected == 1
 }
 
 func IsDiscordIdAlreadyTaken(discordId string) bool {
-	return DB.Unscoped().Where("discord_id = ?", discordId).Find(&User{}).RowsAffected == 1
+	return applyPlatformTenantScope(DB.Unscoped().Where("discord_id = ?", discordId)).Find(&User{}).RowsAffected == 1
 }
 
 func IsOidcIdAlreadyTaken(oidcId string) bool {
-	return DB.Where("oidc_id = ?", oidcId).Find(&User{}).RowsAffected == 1
+	return applyPlatformTenantScope(DB.Where("oidc_id = ?", oidcId)).Find(&User{}).RowsAffected == 1
 }
 
 func IsTelegramIdAlreadyTaken(telegramId string) bool {
-	return DB.Unscoped().Where("telegram_id = ?", telegramId).Find(&User{}).RowsAffected == 1
+	return applyPlatformTenantScope(DB.Unscoped().Where("telegram_id = ?", telegramId)).Find(&User{}).RowsAffected == 1
 }
 
 func ResetUserPasswordByEmail(email string, password string) error {
@@ -1209,15 +1250,32 @@ func ResetUserPasswordByEmail(email string, password string) error {
 	if err != nil {
 		return err
 	}
+	if user.Status != common.UserStatusEnabled {
+		return ErrUserNotActive
+	}
 	hashedPassword, err := common.HashAccountPassword(password)
 	if err != nil {
 		return err
 	}
 	if err = DB.Transaction(func(tx *gorm.DB) error {
+		var locked User
+		if err := lockForUpdate(tx).Select("id", "status").First(&locked, user.Id).Error; err != nil {
+			return err
+		}
+		if locked.Status != common.UserStatusEnabled {
+			return ErrUserNotActive
+		}
 		if _, err := IncrementUserAuthVersionWithTx(tx, user.Id); err != nil {
 			return err
 		}
-		return tx.Model(&User{}).Where("id = ?", user.Id).Update("password", hashedPassword).Error
+		result := tx.Model(&User{}).Where("id = ? AND status = ?", user.Id, common.UserStatusEnabled).Update("password", hashedPassword)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrUserNotActive
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
@@ -1265,7 +1323,7 @@ func ValidateAccessToken(token string) (*User, error) {
 }
 
 // GetUserQuota gets quota from Redis first, falls back to DB if needed
-func GetUserQuota(id int, fromDB bool) (quota int, err error) {
+func GetUserQuota(id int, fromDB bool) (quota int64, err error) {
 	if !fromDB && common.RedisEnabled {
 		return getUserQuotaCache(id)
 	}
@@ -1277,7 +1335,7 @@ func GetUserQuota(id int, fromDB bool) (quota int, err error) {
 	return quota, nil
 }
 
-func GetUserUsedQuota(id int) (quota int, err error) {
+func GetUserUsedQuota(id int) (quota int64, err error) {
 	err = DB.Model(&User{}).Where("id = ?", id).Select("used_quota").Find(&quota).Error
 	return quota, err
 }
@@ -1353,7 +1411,7 @@ func GetUserSetting(id int, fromDB bool) (settingMap dto.UserSetting, err error)
 	return userBase.GetSetting(), nil
 }
 
-func IncreaseUserQuota(id int, quota int, db bool) (err error) {
+func IncreaseUserQuota(id int, quota int64, db bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota cannot be negative")
 	}
@@ -1361,7 +1419,9 @@ func IncreaseUserQuota(id int, quota int, db bool) (err error) {
 		return err
 	}
 	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, quota)
+		if err := enqueueUserQuotaDelta(id, quota); err != nil {
+			return err
+		}
 		gopool.Go(func() {
 			if err := cacheIncrUserQuota(id, int64(quota)); err != nil {
 				common.SysLog(common.LogText("failed to increase user quota: %s", err.Error()))
@@ -1380,7 +1440,7 @@ func IncreaseUserQuota(id int, quota int, db bool) (err error) {
 	return nil
 }
 
-func increaseUserQuota(id int, quota int) (err error) {
+func increaseUserQuota(id int, quota int64) (err error) {
 	result := DB.Model(&User{}).
 		Where("id = ? AND quota <= ?", id, common.MaxWalletQuota-quota).
 		Update("quota", gorm.Expr("quota + ?", quota))
@@ -1400,32 +1460,56 @@ func increaseUserQuota(id int, quota int) (err error) {
 	return ErrWalletQuotaLimitExceeded
 }
 
-func DecreaseUserQuota(id int, quota int, db bool) (err error) {
+func DecreaseUserQuota(id int, quota int64, db bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota cannot be negative")
 	}
+	if err := common.ValidateWalletQuota(quota); err != nil {
+		return err
+	}
+	if !db && common.BatchUpdateEnabled {
+		if err := enqueueUserQuotaDelta(id, -quota); err != nil {
+			return err
+		}
+		gopool.Go(func() {
+			if err := cacheDecrUserQuota(id, quota); err != nil {
+				common.SysLog(common.LogText("failed to decrease user quota: %s", err.Error()))
+			}
+		})
+		return nil
+	}
+	if err := decreaseUserQuota(id, quota); err != nil {
+		return err
+	}
 	gopool.Go(func() {
-		err := cacheDecrUserQuota(id, int64(quota))
-		if err != nil {
+		if err := cacheDecrUserQuota(id, quota); err != nil {
 			common.SysLog(common.LogText("failed to decrease user quota: %s", err.Error()))
 		}
 	})
-	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, -quota)
+	return nil
+}
+
+func decreaseUserQuota(id int, quota int64) (err error) {
+	result := DB.Model(&User{}).
+		Where("id = ? AND quota >= ?", id, common.MinQuota+quota).
+		Update("quota", gorm.Expr("quota - ?", quota))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 1 {
 		return nil
 	}
-	return decreaseUserQuota(id, quota)
-}
-
-func decreaseUserQuota(id int, quota int) (err error) {
-	err = DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota - ?", quota)).Error
-	if err != nil {
+	var count int64
+	if err := DB.Model(&User{}).Where("id = ?", id).Count(&count).Error; err != nil {
 		return err
 	}
-	return err
+	if count == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return ErrWalletQuotaLimitExceeded
 }
 
-func DeltaUpdateUserQuota(id int, delta int) (err error) {
+func DeltaUpdateUserQuota(id int, delta int64) (err error) {
 	if delta == 0 {
 		return nil
 	}
@@ -1447,58 +1531,63 @@ func UpdateUserLastLoginAt(id int) {
 	}
 }
 
-func UpdateUserUsedQuotaAndRequestCount(id int, quota int) {
+func UpdateUserUsedQuotaAndRequestCount(id int, quota int64) {
 	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUsedQuota, id, quota)
-		addNewRecord(BatchUpdateTypeRequestCount, id, 1)
+		if err := enqueueUserCounterDelta(id, BatchUpdateTypeUsedQuota, "used_quota", quota); err != nil {
+			common.SysError(common.LogText("rejected user used quota batch delta: %s", err.Error()))
+			return
+		}
+		if err := enqueueUserCounterDelta(id, BatchUpdateTypeRequestCount, "request_count", 1); err != nil {
+			common.SysError(common.LogText("rejected user request count batch delta: %s", err.Error()))
+		}
 		return
 	}
-	updateUserUsedQuotaAndRequestCount(id, quota, 1)
+	updateUserQuotaUsedQuotaAndRequestCount(id, 0, quota, 1)
 }
 
 // UpdateUserUsedQuota adjusts accumulated usage without changing request count.
-func UpdateUserUsedQuota(id int, quota int) {
+func UpdateUserUsedQuota(id int, quota int64) {
 	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUsedQuota, id, quota)
+		if err := enqueueUserCounterDelta(id, BatchUpdateTypeUsedQuota, "used_quota", quota); err != nil {
+			common.SysError(common.LogText("rejected user used quota batch delta: %s", err.Error()))
+		}
 		return
 	}
-	if err := DB.Model(&User{}).Where("id = ?", id).Update("used_quota", gorm.Expr("used_quota + ?", quota)).Error; err != nil {
-		common.SysLog(common.LogText("failed to update user used quota: %s", err.Error()))
-	}
+	updateUserQuotaUsedQuotaAndRequestCount(id, 0, quota, 0)
 }
 
-func updateUserUsedQuotaAndRequestCount(id int, quota int, count int) {
-	err := DB.Model(&User{}).Where("id = ?", id).Updates(
-		map[string]any{
-			"used_quota":    gorm.Expr("used_quota + ?", quota),
-			"request_count": gorm.Expr("request_count + ?", count),
-		},
-	).Error
-	if err != nil {
-		common.SysLog(common.LogText("failed to update user used quota and request count: %s", err.Error()))
-		return
-	}
-
-	//// 更新缓存
-	//if err := invalidateUserCache(id); err != nil {
-	//	common.SysError("failed to invalidate user cache: " + err.Error())
-	//}
+func updateUserUsedQuotaAndRequestCount(id int, quota int64, count int64) {
+	updateUserQuotaUsedQuotaAndRequestCount(id, 0, quota, count)
 }
 
-func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, requestCount int) {
+func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int64, usedQuota int64, requestCount int64) {
 	if quota == 0 && usedQuota == 0 && requestCount == 0 {
 		return
 	}
-
-	err := DB.Model(&User{}).Where("id = ?", id).Updates(
-		map[string]any{
-			"quota":         gorm.Expr("quota + ?", quota),
-			"used_quota":    gorm.Expr("used_quota + ?", usedQuota),
-			"request_count": gorm.Expr("request_count + ?", requestCount),
-		},
-	).Error
-	if err != nil {
-		common.SysLog(common.LogText("failed to batch update user quota, used quota and request count: %s", err.Error()))
+	query := DB.Model(&User{}).Where("id = ?", id)
+	updates := make(map[string]any)
+	for _, field := range []struct {
+		column string
+		delta  int64
+	}{{"quota", quota}, {"used_quota", usedQuota}, {"request_count", requestCount}} {
+		if field.delta == 0 {
+			continue
+		}
+		var err error
+		query, err = withQuotaDeltaBounds(query, field.column, field.delta)
+		if err != nil {
+			common.SysError(common.LogText("rejected user counter delta: %s", err.Error()))
+			return
+		}
+		updates[field.column] = gorm.Expr(field.column+" + ?", field.delta)
+	}
+	result := query.Updates(updates)
+	if result.Error != nil {
+		common.SysLog(common.LogText("failed to update user quota counters: %s", result.Error.Error()))
+		return
+	}
+	if result.RowsAffected != 1 {
+		common.SysError(common.LogText("rejected user quota counters outside safe bounds: user_id=%d", id))
 	}
 }
 
@@ -1532,7 +1621,7 @@ func GetUsernameById(id int, fromDB bool) (username string, err error) {
 
 func IsLinuxDOIdAlreadyTaken(linuxDOId string) bool {
 	var user User
-	err := DB.Unscoped().Where("linux_do_id = ?", linuxDOId).First(&user).Error
+	err := applyPlatformTenantScope(DB.Unscoped().Where("linux_do_id = ?", linuxDOId)).First(&user).Error
 	return !errors.Is(err, gorm.ErrRecordNotFound)
 }
 
@@ -1540,7 +1629,7 @@ func (user *User) FillUserByLinuxDOId() error {
 	if user.LinuxDOId == "" {
 		return errors.New("linux do id is empty")
 	}
-	err := DB.Where("linux_do_id = ?", user.LinuxDOId).First(user).Error
+	err := applyPlatformTenantScope(DB.Where("linux_do_id = ?", user.LinuxDOId)).First(user).Error
 	return err
 }
 
