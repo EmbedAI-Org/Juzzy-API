@@ -108,6 +108,7 @@ func SetTenantSetting(tenantID int64, key, valueJSON string) error {
 	if err := validateTenantSettingValue(definition, valueJSON); err != nil {
 		return err
 	}
+	valueJSON = canonicalTenantSettingJSON(definition, valueJSON)
 	row := TenantSetting{
 		TenantId:  tenantID,
 		Key:       key,
@@ -122,6 +123,33 @@ func SetTenantSetting(tenantID int64, key, valueJSON string) error {
 			"updated_at": common.GetTimestamp(),
 		}),
 	}).Create(&row).Error
+}
+
+// canonicalTenantSettingJSON stores json-typed overrides as their underlying
+// object or array so reads and the console editor agree on one wire format.
+// Legacy JSON-encoded strings are unwrapped when they contain an object/array.
+func canonicalTenantSettingJSON(definition setting.TenantSettingDefinition, valueJSON string) string {
+	if definition.ValueType != "json" {
+		return valueJSON
+	}
+	var encoded string
+	if err := json.Unmarshal([]byte(valueJSON), &encoded); err != nil {
+		return valueJSON
+	}
+	inner := strings.TrimSpace(encoded)
+	if inner == "" || !json.Valid([]byte(inner)) {
+		return valueJSON
+	}
+	var value any
+	if err := json.Unmarshal([]byte(inner), &value); err != nil {
+		return valueJSON
+	}
+	switch value.(type) {
+	case map[string]any, []any:
+		return inner
+	default:
+		return valueJSON
+	}
 }
 
 // DeleteTenantSetting removes a stored override so the tenant falls back to the

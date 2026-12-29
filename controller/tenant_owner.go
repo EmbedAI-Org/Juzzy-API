@@ -60,6 +60,14 @@ func jsonBoolValue(value bool) string {
 	return "false"
 }
 
+func jsonValueOrFallback(value, fallback string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed != "" && json.Valid([]byte(trimmed)) {
+		return trimmed
+	}
+	return fallback
+}
+
 func defaultTenantSettingValue(tenantID int64, key string) (string, bool) {
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
@@ -91,17 +99,17 @@ func defaultTenantSettingValue(tenantID int64, key string) (string, bool) {
 	case "email.email_verification_enabled":
 		return jsonBoolValue(common.EmailVerificationEnabled), true
 	case "console.announcements":
-		return jsonStringValue(cs.Announcements), true
+		return jsonValueOrFallback(cs.Announcements, "[]"), true
 	case "console.announcements_enabled":
 		return jsonBoolValue(cs.AnnouncementsEnabled), true
 	case "console.faq":
-		return jsonStringValue(cs.FAQ), true
+		return jsonValueOrFallback(cs.FAQ, "[]"), true
 	case "console.faq_enabled":
 		return jsonBoolValue(cs.FAQEnabled), true
 	case "navigation.header_nav_modules":
-		return jsonStringValue(common.OptionMap["HeaderNavModules"]), true
+		return jsonValueOrFallback(common.OptionMap["HeaderNavModules"], "{}"), true
 	case "navigation.sidebar_modules_admin":
-		return jsonStringValue(common.OptionMap["SidebarModulesAdmin"]), true
+		return jsonValueOrFallback(common.OptionMap["SidebarModulesAdmin"], "{}"), true
 	case "feature.data_export_enabled":
 		return jsonBoolValue(common.DataExportEnabled), true
 	case "feature.drawing_enabled":

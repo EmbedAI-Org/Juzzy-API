@@ -209,6 +209,93 @@ func TestTenantBrandAndSettingsIsolation(t *testing.T) {
 	assert.Contains(t, recRootManaged.Body.String(), "security.turnstile_enabled")
 }
 
+func TestTenantNavigationOverridesReachStatus(t *testing.T) {
+	f := setupTenantAdminTest(t)
+	tenant, _, err := model.CreateTenant(model.CreateTenantInput{
+		Code: "navtenant", Type: model.TenantTypeDistributor, Name: "Nav Tenant",
+		Prefix: "navtenant", RootDomain: "example.test",
+	})
+	require.NoError(t, err)
+	owner := f.createActiveOwner(t, tenant, "owner-nav@example.test")
+
+	// Fresh tenant defaults are valid JSON objects/arrays, not JSON-encoded strings.
+	cDefault, recDefault := tenantOwnerTestContext(t, tenant.Id, http.MethodGet, "/api/tenant/settings", "")
+	cDefault.Set("id", owner.Id)
+	GetTenantSettings(cDefault)
+	require.Equal(t, http.StatusOK, recDefault.Code, recDefault.Body.String())
+	var defaultPayload struct {
+		Values map[string]json.RawMessage `json:"values"`
+	}
+	require.NoError(t, json.Unmarshal(extractDataField(t, recDefault.Body.Bytes()), &defaultPayload))
+	require.NotEmpty(t, defaultPayload.Values["navigation.header_nav_modules"])
+	assert.Equal(t, byte('{'), defaultPayload.Values["navigation.header_nav_modules"][0])
+	require.NotEmpty(t, defaultPayload.Values["navigation.sidebar_modules_admin"])
+	assert.Equal(t, byte('{'), defaultPayload.Values["navigation.sidebar_modules_admin"][0])
+	require.NotEmpty(t, defaultPayload.Values["console.announcements"])
+	assert.Equal(t, byte('['), defaultPayload.Values["console.announcements"][0])
+	require.NotEmpty(t, defaultPayload.Values["console.faq"])
+	assert.Equal(t, byte('['), defaultPayload.Values["console.faq"][0])
+
+	// Save the same object/array payload the tenant console editor sends.
+	payload := `{"values":{` +
+		`"navigation.header_nav_modules":{"home":true,"pricing":{"enabled":false,"requireAuth":true}},` +
+		`"navigation.sidebar_modules_admin":{"admin":{"enabled":true,"models":false},"console":{"enabled":false,"log":true}},` +
+		`"console.announcements":[{"content":"Tenant notice","publishDate":"2026-01-01T00:00:00Z","type":"default"}],` +
+		`"console.faq":[{"question":"Q?","answer":"A!"}]}}`
+	cSave, recSave := tenantOwnerTestContext(t, tenant.Id, http.MethodPut, "/api/tenant/settings", payload)
+	cSave.Set("id", owner.Id)
+	UpdateTenantSettings(cSave)
+	require.Equal(t, http.StatusOK, recSave.Code, recSave.Body.String())
+
+	// Stored overrides keep the raw object/array format.
+	rawHeader, ok, err := model.GetTenantSetting(tenant.Id, "navigation.header_nav_modules")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.JSONEq(t, `{"home":true,"pricing":{"enabled":false,"requireAuth":true}}`, rawHeader)
+	rawSidebar, ok, err := model.GetTenantSetting(tenant.Id, "navigation.sidebar_modules_admin")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.JSONEq(t, `{"admin":{"enabled":true,"models":false},"console":{"enabled":false,"log":true}}`, rawSidebar)
+
+	// Status exposes navigation as JSON text so the web menus can parse it.
+	status := getTenantStatus(t, tenant.Id, "navtenant.example.test")
+	headerText, ok := status["HeaderNavModules"].(string)
+	require.True(t, ok, "HeaderNavModules should be a JSON string, got %T", status["HeaderNavModules"])
+	var header map[string]any
+	require.NoError(t, json.Unmarshal([]byte(headerText), &header))
+	assert.Equal(t, true, header["home"])
+	pricing, ok := header["pricing"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, false, pricing["enabled"])
+	assert.Equal(t, true, pricing["requireAuth"])
+	sidebarText, ok := status["SidebarModulesAdmin"].(string)
+	require.True(t, ok, "SidebarModulesAdmin should be a JSON string, got %T", status["SidebarModulesAdmin"])
+	var sidebar map[string]map[string]any
+	require.NoError(t, json.Unmarshal([]byte(sidebarText), &sidebar))
+	assert.Equal(t, false, sidebar["admin"]["models"])
+	assert.Equal(t, false, sidebar["console"]["enabled"])
+	announcements, ok := status["announcements"].([]any)
+	require.True(t, ok)
+	require.Len(t, announcements, 1)
+	assert.Equal(t, "Tenant notice", announcements[0].(map[string]any)["content"])
+	faq, ok := status["faq"].([]any)
+	require.True(t, ok)
+	require.Len(t, faq, 1)
+	assert.Equal(t, "Q?", faq[0].(map[string]any)["question"])
+
+	// Legacy JSON-encoded string writes normalize to the same storage format.
+	require.NoError(t, model.SetTenantSetting(tenant.Id, "navigation.header_nav_modules", `"{\"home\":false,\"pricing\":{\"enabled\":true,\"requireAuth\":false}}"`))
+	rawHeader, ok, err = model.GetTenantSetting(tenant.Id, "navigation.header_nav_modules")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.JSONEq(t, `{"home":false,"pricing":{"enabled":true,"requireAuth":false}}`, rawHeader)
+	status = getTenantStatus(t, tenant.Id, "navtenant.example.test")
+	headerText, ok = status["HeaderNavModules"].(string)
+	require.True(t, ok)
+	require.NoError(t, json.Unmarshal([]byte(headerText), &header))
+	assert.Equal(t, false, header["home"])
+}
+
 func extractDataField(t *testing.T, body []byte) []byte {
 	t.Helper()
 	var wrapper struct {

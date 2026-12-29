@@ -167,6 +167,10 @@ export function Tenants() {
   const [transferRef, setTransferRef] = useState('')
   const [assignUserId, setAssignUserId] = useState('')
   const [pendingDelete, setPendingDelete] = useState<Tenant | null>(null)
+  const [pendingPlatformDomain, setPendingPlatformDomain] = useState<{
+    host: string
+    origin: string
+  } | null>(null)
   const [ratios, setRatios] = useState<Record<number, string>>({})
   const [newBeneficiaries, setNewBeneficiaries] = useState<
     NewBeneficiaryRow[]
@@ -342,7 +346,7 @@ export function Tenants() {
     }
   }
 
-  const handleBindDomain = async () => {
+  const executeBindDomain = async () => {
     if (!detail || !domainHost.trim()) return
     try {
       await runAction(() =>
@@ -359,6 +363,23 @@ export function Tenants() {
     } catch {
       /* handled */
     }
+  }
+
+  const handleBindDomain = async () => {
+    if (!detail || !domainHost.trim()) return
+    if (detail.tenant.type === 'platform') {
+      setPendingPlatformDomain({
+        host: domainHost.trim(),
+        origin: window.location.origin,
+      })
+      return
+    }
+    await executeBindDomain()
+  }
+
+  const handleConfirmPlatformDomain = async () => {
+    setPendingPlatformDomain(null)
+    await executeBindDomain()
   }
 
   const handleBeginVerification = async (domain: TenantDomain) => {
@@ -1227,6 +1248,38 @@ export function Tenants() {
           confirmText={t('Delete')}
           isLoading={pending}
           handleConfirm={handleDelete}
+        />
+
+        <ConfirmDialog
+          open={pendingPlatformDomain !== null}
+          onOpenChange={(open) => !open && setPendingPlatformDomain(null)}
+          title={t('Confirm platform domain switch')}
+          desc={
+            <div className='space-y-2 text-sm'>
+              <p>
+                {t(
+                  'Binding this platform domain can switch the active site and API addresses immediately.'
+                )}
+              </p>
+              {pendingPlatformDomain && (
+                <p>
+                  {t(
+                    'New host: {{host}}. Current address: {{origin}}.',
+                    pendingPlatformDomain
+                  )}
+                </p>
+              )}
+              <p className='text-foreground font-medium'>
+                {t(
+                  'Once both platform domains take effect, the current address will stop working. Make sure the new site and API domains are ready and reachable before continuing.'
+                )}
+              </p>
+            </div>
+          }
+          destructive
+          confirmText={t('Confirm and bind')}
+          isLoading={pending}
+          handleConfirm={handleConfirmPlatformDomain}
         />
       </SectionPageLayout.Content>
     </SectionPageLayout>

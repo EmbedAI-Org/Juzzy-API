@@ -127,6 +127,16 @@ describe('security sidebar visibility', () => {
       ).toBe(false)
     }
   )
+  it('tenant navigation status hides Wallet when the owner disables topup', () => {
+    const { result } = sidebarFor({
+      personal: { enabled: true, personal: true, topup: false },
+    })
+    expect(
+      result.current
+        .flatMap((group) => group.items)
+        .some((item) => item.title === 'Wallet')
+    ).toBe(false)
+  })
   it('users without sidebar configuration permission retain the admin view', () => {
     const { result } = sidebarFor(
       undefined,

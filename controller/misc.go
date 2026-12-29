@@ -278,13 +278,27 @@ func tenantSettingString(c *gin.Context, key, fallback string) string {
 	tenantID := tenantEntryID(c)
 	if tenantID > 0 {
 		if raw, ok, err := model.GetTenantSetting(tenantID, key); err == nil && ok {
-			var value string
-			if err := json.Unmarshal([]byte(raw), &value); err == nil {
+			if value, ok := decodeTenantSettingString(raw); ok {
 				return value
 			}
 		}
 	}
 	return fallback
+}
+
+func decodeTenantSettingString(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "null" {
+		return "", false
+	}
+	var value string
+	if err := json.Unmarshal([]byte(trimmed), &value); err == nil {
+		return value, true
+	}
+	if json.Valid([]byte(trimmed)) {
+		return trimmed, true
+	}
+	return "", false
 }
 
 func tenantSettingBool(c *gin.Context, key string, fallback bool) bool {
@@ -304,13 +318,41 @@ func tenantSettingJSONList(c *gin.Context, key string, fallback []map[string]any
 	tenantID := tenantEntryID(c)
 	if tenantID > 0 {
 		if raw, ok, err := model.GetTenantSetting(tenantID, key); err == nil && ok {
-			var value []map[string]any
-			if err := json.Unmarshal([]byte(raw), &value); err == nil {
+			if value, ok := decodeTenantSettingJSONList(raw); ok {
 				return value
 			}
 		}
 	}
 	return fallback
+}
+
+func decodeTenantSettingJSONList(raw string) ([]map[string]any, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "null" {
+		return nil, false
+	}
+	parseList := func(value string) ([]map[string]any, bool) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return []map[string]any{}, true
+		}
+		var list []map[string]any
+		if err := json.Unmarshal([]byte(value), &list); err != nil {
+			return nil, false
+		}
+		if list == nil {
+			list = []map[string]any{}
+		}
+		return list, true
+	}
+	if list, ok := parseList(trimmed); ok {
+		return list, true
+	}
+	var encoded string
+	if err := json.Unmarshal([]byte(trimmed), &encoded); err == nil {
+		return parseList(encoded)
+	}
+	return nil, false
 }
 
 func tenantApiOriginResponse(c *gin.Context) string {

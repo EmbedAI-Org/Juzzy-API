@@ -8,6 +8,7 @@ import { Tenants } from '../index'
 const listTenants = vi.fn()
 const getTenantDetail = vi.fn()
 const upsertSettlementRule = vi.fn()
+const bindTenantDomain = vi.fn()
 
 vi.mock('../api', () => ({
   listTenants: (...args: unknown[]) => listTenants(...args),
@@ -17,7 +18,7 @@ vi.mock('../api', () => ({
   enableTenant: vi.fn(),
   disableTenant: vi.fn(),
   softDeleteTenant: vi.fn(),
-  bindTenantDomain: vi.fn(),
+  bindTenantDomain: (...args: unknown[]) => bindTenantDomain(...args),
   beginDomainVerification: vi.fn(),
   confirmDomainVerification: vi.fn(),
   releaseTenantDomain: vi.fn(),
@@ -111,6 +112,50 @@ describe('Tenants admin page', () => {
     expect(
       await screen.findByText('Code must be 3-63 lowercase letters, digits or hyphens')
     ).toBeVisible()
+  })
+
+  it('asks for confirmation before binding a platform domain', async () => {
+    const user = userEvent.setup()
+    const platformTenant = {
+      id: 1,
+      code: 'platform',
+      type: 'platform',
+      name: 'Platform',
+      platform_name: 'Platform',
+      logo_url: '',
+      status: 1,
+      active_domain_id: null,
+      active_api_domain_id: null,
+      brand_config: '',
+      created_at: 0,
+      updated_at: 0,
+    }
+    listTenants.mockResolvedValue([platformTenant])
+    getTenantDetail.mockResolvedValue({
+      tenant: platformTenant,
+      domains: [],
+      members: [],
+    })
+    bindTenantDomain.mockResolvedValue({})
+
+    renderTenants()
+    await user.click(await screen.findByText('Platform'))
+    await user.type(await screen.findByPlaceholderText('Host'), 'platform.example.test')
+    await user.click(screen.getByRole('button', { name: 'Bind domain' }))
+
+    expect(bindTenantDomain).not.toHaveBeenCalled()
+    expect(
+      await screen.findByText(/current address will stop working/i)
+    ).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Confirm and bind' }))
+    await waitFor(() =>
+      expect(bindTenantDomain).toHaveBeenCalledWith(1, {
+        purpose: 'site',
+        host: 'platform.example.test',
+        public_origin: undefined,
+      })
+    )
   })
 
   it('saves a first default settlement rule for a tenant without beneficiaries', async () => {
