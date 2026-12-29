@@ -31,6 +31,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import type { TenantConsoleSection } from '@/lib/menu-capabilities'
 import { handleServerError } from '@/lib/handle-server-error'
+import { STATUS_QUERY_KEY } from '@/lib/status-query'
 
 import {
   getTenantBrand,
@@ -185,6 +186,7 @@ function BrandSection() {
       toast.success(t('Saved'))
       await queryClient.invalidateQueries({ queryKey: ['tenant', 'brand'] })
       await queryClient.invalidateQueries({ queryKey: ['tenant', 'settings'] })
+      await queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY })
     },
     onError: (error) => handleServerError(error, t('Save failed')),
   })
@@ -220,6 +222,7 @@ function TenantSettingsSection() {
     onSuccess: async () => {
       toast.success(t('Saved'))
       await queryClient.invalidateQueries({ queryKey: ['tenant', 'settings'] })
+      await queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY })
     },
     onError: (error) => handleServerError(error, t('Save failed')),
   })

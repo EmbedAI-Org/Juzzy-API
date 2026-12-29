@@ -107,6 +107,7 @@ describe('TenantConsole settings editor', () => {
       overrides: payload,
     }))
 
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
     renderSettings()
     const headerInput = await screen.findByLabelText(
       'navigation.header_nav_modules'
@@ -129,6 +130,11 @@ describe('TenantConsole settings editor', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(updateTenantSettings).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['status'],
+      })
+    )
     const saved = updateTenantSettings.mock.calls[0][0] as Record<
       string,
       unknown
