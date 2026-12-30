@@ -51,7 +51,7 @@ func setupModelListControllerTestDB(t *testing.T) *gorm.DB {
 	model.DB = db
 	model.LOG_DB = db
 
-	require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}, &model.Channel{}, &model.Ability{}, &model.Model{}, &model.Vendor{}))
+	require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}, &model.Channel{}, &model.Ability{}, &model.Model{}, &model.Vendor{}, &model.Task{}))
 	platform := model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}
 	require.NoError(t, db.Create(&platform).Error)
 

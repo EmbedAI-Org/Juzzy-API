@@ -46,25 +46,27 @@ type RootUserListItem struct {
 // ListRootUsers returns users across every tenant. Only the Root admin API
 // calls this; ordinary tenant-scoped queries stay unchanged.
 func ListRootUsers(filter RootUserListFilter) ([]RootUserListItem, int64, error) {
-	query := DB.Table("users AS u").
-		Select("u.*, t.code AS tenant_code, t.name AS tenant_name, t.type AS tenant_type").
-		Joins("LEFT JOIN tenants AS t ON t.id = u.tenant_id").
-		Where("u.deleted_at IS NULL")
-	if filter.TenantID > 0 {
-		query = query.Where("u.tenant_id = ?", filter.TenantID)
-	}
-	if code := strings.TrimSpace(filter.Tenant); code != "" {
-		query = query.Where("t.code = ?", code)
-	}
-	if kw := strings.TrimSpace(filter.Keyword); kw != "" {
-		pattern := "%" + sanitizeLikePatternValue(kw) + "%"
-		query = query.Where("(u.username LIKE ? ESCAPE '!' OR u.email LIKE ? ESCAPE '!' OR u.display_name LIKE ? ESCAPE '!')", pattern, pattern, pattern)
-	}
-	if filter.Status != nil {
-		query = query.Where("u.status = ?", *filter.Status)
+	base := func() *gorm.DB {
+		query := DB.Table("users AS u").
+			Joins("LEFT JOIN tenants AS t ON t.id = u.tenant_id").
+			Where("u.deleted_at IS NULL")
+		if filter.TenantID > 0 {
+			query = query.Where("u.tenant_id = ?", filter.TenantID)
+		}
+		if code := strings.TrimSpace(filter.Tenant); code != "" {
+			query = query.Where("t.code = ?", code)
+		}
+		if kw := strings.TrimSpace(filter.Keyword); kw != "" {
+			pattern := "%" + sanitizeLikePatternValue(kw) + "%"
+			query = query.Where("(u.username LIKE ? ESCAPE '!' OR u.email LIKE ? ESCAPE '!' OR u.display_name LIKE ? ESCAPE '!')", pattern, pattern, pattern)
+		}
+		if filter.Status != nil {
+			query = query.Where("u.status = ?", *filter.Status)
+		}
+		return query
 	}
 	var total int64
-	if err := query.Count(&total).Error; err != nil {
+	if err := base().Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	page, pageSize := filter.Page, filter.PageSize
@@ -75,7 +77,7 @@ func ListRootUsers(filter RootUserListFilter) ([]RootUserListItem, int64, error)
 		pageSize = 20
 	}
 	var users []User
-	if err := query.Order("u.id ASC").Offset((page - 1) * pageSize).Limit(pageSize).Scan(&users).Error; err != nil {
+	if err := base().Select("u.*").Order("u.id ASC").Offset((page - 1) * pageSize).Limit(pageSize).Scan(&users).Error; err != nil {
 		return nil, 0, err
 	}
 	if len(users) == 0 {
@@ -146,8 +148,8 @@ func isLastOwnerOfEnabledTenantTx(tx *gorm.DB, user *User) (bool, error) {
 		}
 		return false, err
 	}
-	tenant, err := GetTenantById(member.TenantId)
-	if err != nil || tenant.Status != TenantStatusEnabled {
+	var tenant Tenant
+	if err := tx.First(&tenant, member.TenantId).Error; err != nil || tenant.Status != TenantStatusEnabled {
 		return false, nil
 	}
 	var owners int64

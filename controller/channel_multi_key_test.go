@@ -76,6 +76,7 @@ func TestMultiKeyEnableRestoresOnlyExhaustedChannels(t *testing.T) {
 					}
 					require.NoError(t, channel.Insert())
 					t.Cleanup(func() {
+						require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).Update("status", common.ChannelStatusManuallyDisabled).Error)
 						require.NoError(t, channel.Delete())
 						model.InitChannelCache()
 					})

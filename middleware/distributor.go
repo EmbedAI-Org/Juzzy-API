@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,6 +51,12 @@ func Distribute() func(c *gin.Context) {
 		if err != nil {
 			abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
 			return
+		}
+		if modelRequest.Model != "" {
+			applyTenantModelPolicy(c, modelRequest.Model)
+			if c.IsAborted() {
+				return
+			}
 		}
 		_, pinned, _ := constraints.ResolvedPin()
 		if !pinned {
@@ -133,6 +140,10 @@ func Distribute() func(c *gin.Context) {
 		}
 		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
 		SetupContextForSelectedChannel(c, channel, modelRequest.Model)
+		if channel != nil {
+			releaseInFlight := model.RegisterChannelInFlight(channel.Id)
+			defer releaseInFlight()
+		}
 		c.Next()
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {
 			service.RecordChannelAffinity(c, channel.Id)
@@ -781,4 +792,83 @@ func extractModelNameFromGeminiPath(path string) string {
 
 	// 返回模型名部分
 	return path[startIndex : startIndex+colonIndex]
+}
+
+// applyTenantModelPolicy enforces the stage-05 model access fence and provider
+// allowlist for requests carrying a resolved entry tenant. Requests without a
+// tenant resolver context (legacy unit-test harnesses) keep the previous
+// behaviour because no tenant row exists for them.
+func applyTenantModelPolicy(c *gin.Context, modelName string) {
+	tenantID := EntryTenantID(c)
+	if tenantID <= 0 {
+		return
+	}
+	decision, err := model.ResolveModelAccess(tenantID, modelName)
+	if err != nil {
+		abortWithOpenAiMessage(c, http.StatusInternalServerError, "failed to resolve model access", types.ErrorCodeGetChannelFailed)
+		return
+	}
+	if !decision.Allowed {
+		abortWithOpenAiMessage(c, http.StatusNotFound, i18n.T(c, i18n.MsgDistributorModelNotFound, map[string]any{"Model": modelName}), types.ErrorCodeModelNotAvailable)
+		return
+	}
+	requestedProvider, headerErr := requestedProviderTenantID(c)
+	if headerErr != nil {
+		abortWithOpenAiMessage(c, http.StatusBadRequest, headerErr.Error(), types.ErrorCodeInvalidRequest)
+		return
+	}
+	allowed := decision.ProviderTenantIds
+	if requestedProvider > 0 {
+		ok, reason, accessErr := model.CheckRequestedProviderAccess(tenantID, modelName, requestedProvider)
+		if accessErr != nil {
+			abortWithOpenAiMessage(c, http.StatusInternalServerError, "failed to resolve provider access", types.ErrorCodeGetChannelFailed)
+			return
+		}
+		if !ok {
+			abortWithOpenAiMessage(c, http.StatusForbidden, reason, types.ErrorCodeModelNotAvailable)
+			return
+		}
+		allowed = []int64{requestedProvider}
+		c.Set("requested_provider_tenant_id", requestedProvider)
+	}
+	if len(allowed) == 0 {
+		abortWithOpenAiMessage(c, http.StatusNotFound, i18n.T(c, i18n.MsgDistributorModelNotFound, map[string]any{"Model": modelName}), types.ErrorCodeModelNotAvailable)
+		return
+	}
+	service.GetChannelConstraints(c).AddFilter(taskdto.ChannelFilter{
+		Kind:                     taskdto.FilterProvider,
+		AllowedProviderTenantIds: allowed,
+	})
+}
+
+// requestedProviderTenantID parses the optional X-Compute-Center selector
+// (tenant code or numeric tenant id) on the platform main site.
+func requestedProviderTenantID(c *gin.Context) (int64, error) {
+	raw := strings.TrimSpace(c.GetHeader("X-Compute-Center"))
+	if raw == "" {
+		return 0, nil
+	}
+	entryTenant := EntryTenantID(c)
+	if entryTenant > 0 {
+		if tenant, err := model.GetTenantById(entryTenant); err != nil || tenant.Type != model.TenantTypePlatform {
+			return 0, errors.New("X-Compute-Center is only supported on the platform site")
+		}
+	}
+	var tenant *model.Tenant
+	var err error
+	if id, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil && id > 0 {
+		tenant, err = model.GetTenantById(id)
+	} else {
+		tenant, err = model.GetTenantByCode(raw)
+	}
+	if err != nil || tenant == nil || tenant.DeletedAt.Valid {
+		return 0, errors.New("unknown compute center")
+	}
+	if tenant.Type != model.TenantTypeComputeCenter {
+		return 0, errors.New("X-Compute-Center must reference a compute center tenant")
+	}
+	if tenant.Status != model.TenantStatusEnabled {
+		return 0, errors.New("compute center is not active")
+	}
+	return tenant.Id, nil
 }

@@ -632,10 +632,27 @@ func GetUserModels(c *gin.Context) {
 			groupsToQuery = []string{group}
 		}
 	}
+	enabledModels := service.GetGroupsEnabledModels(groupsToQuery)
+	if entryTenant := middleware.EntryTenantID(c); entryTenant > 0 {
+		filterTenant := entryTenant
+		if user.TenantId > 0 && user.TenantId != entryTenant {
+			filterTenant = user.TenantId
+		}
+		names, listErr := model.ListDiscoverableModelsForTenant(filterTenant, groupsToQuery)
+		if listErr != nil {
+			common.ApiError(c, listErr)
+			return
+		}
+		set := make(map[string]struct{}, len(names))
+		for _, name := range names {
+			set[name] = struct{}{}
+		}
+		enabledModels = filterStringsBySet(enabledModels, set)
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
-		"data":    service.GetGroupsEnabledModels(groupsToQuery),
+		"data":    enabledModels,
 	})
 }
 

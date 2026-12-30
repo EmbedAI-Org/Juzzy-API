@@ -974,6 +974,18 @@ func AddChannel(c *gin.Context) {
 	return
 }
 
+// writeChannelDeleteError maps hard-delete guards to explicit client errors.
+func writeChannelDeleteError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, model.ErrChannelHardDeleteDisabled):
+		c.JSON(http.StatusConflict, gin.H{"success": false, "message": err.Error()})
+	case errors.Is(err, model.ErrChannelInFlight):
+		c.JSON(http.StatusConflict, gin.H{"success": false, "message": err.Error()})
+	default:
+		common.ApiError(c, err)
+	}
+}
+
 func DeleteChannel(c *gin.Context) {
 	id, _ := strconv.Atoi(c.Param("id"))
 	channelName := ""
@@ -986,10 +998,9 @@ func DeleteChannel(c *gin.Context) {
 	} else {
 		channelLookupFailed = true
 	}
-	channel := model.Channel{Id: id}
-	err = channel.Delete()
+	err = model.HardDeleteChannel(id)
 	if err != nil {
-		common.ApiError(c, err)
+		writeChannelDeleteError(c, err)
 		return
 	}
 	if !channelLookupFailed {
@@ -1029,7 +1040,7 @@ func DeleteDisabledChannel(c *gin.Context) {
 	}
 	rows, err := model.DeleteDisabledChannel()
 	if err != nil {
-		common.ApiError(c, err)
+		writeChannelDeleteError(c, err)
 		return
 	}
 	service.RevokeDeletedChannelCredentials(revoked)
@@ -1181,7 +1192,7 @@ func DeleteChannelBatch(c *gin.Context) {
 	}
 	deletedCount, err := model.BatchDeleteChannels(channelBatch.Ids)
 	if err != nil {
-		common.ApiError(c, err)
+		writeChannelDeleteError(c, err)
 		return
 	}
 	service.RevokeDeletedChannelCredentials(revoked)
@@ -1260,6 +1271,8 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	// The supplying tenant is server-managed and never changed by an edit.
+	channel.ProviderTenantId = originChannel.ProviderTenantId
 	originProxy := originChannel.GetSetting().Proxy
 	proxyChanged := false
 	_, settingProvided := requestData["setting"]

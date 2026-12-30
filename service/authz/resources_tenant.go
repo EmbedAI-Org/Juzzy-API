@@ -16,6 +16,7 @@ var (
 	TenantSettingsRead    = Permission{Resource: ResourceTenantSettings, Action: ActionRead}
 	TenantSettingsWrite   = Permission{Resource: ResourceTenantSettings, Action: ActionWrite}
 	TenantModelRead       = Permission{Resource: ResourceTenantModel, Action: ActionRead}
+	TenantModelWrite      = Permission{Resource: ResourceTenantModel, Action: ActionWrite}
 	TenantPricingRead     = Permission{Resource: ResourceTenantPricing, Action: ActionRead}
 	TenantPricingWrite    = Permission{Resource: ResourceTenantPricing, Action: ActionWrite}
 	TenantUserRead        = Permission{Resource: ResourceTenantUser, Action: ActionRead}
@@ -46,6 +47,7 @@ func init() {
 		LabelKey: "Tenant models",
 		Actions: []ActionDefinition{
 			{Action: ActionRead, LabelKey: "View tenant models", DescriptionKey: "View models available to the tenant.", DefaultRoles: []string{BuiltInRoleAdmin}},
+			{Action: ActionWrite, LabelKey: "Manage tenant models", DescriptionKey: "List, hide or delist models and authorize supplying compute centers.", DefaultRoles: []string{BuiltInRoleAdmin}},
 		},
 	})
 	RegisterResource(ResourceDefinition{

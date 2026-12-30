@@ -172,6 +172,10 @@ func LogQuotaData(params QuotaDataLogParams) {
 	logQuotaDataCache(quotaData)
 }
 
+// quotaDataFlushAfterSwapHook is a test hook invoked after a flush claims its
+// batch and before persistence, simulating writes that arrive mid-flush.
+var quotaDataFlushAfterSwapHook func()
+
 // FlushQuotaDataCache persists pending aggregates with atomic incremental
 // upserts. Successfully persisted buckets are removed; failed buckets are
 // merged back so a transient DB failure never loses increments and a retry
@@ -184,6 +188,9 @@ func FlushQuotaDataCache() error {
 
 	if len(batch) == 0 {
 		return nil
+	}
+	if hook := quotaDataFlushAfterSwapHook; hook != nil {
+		hook()
 	}
 
 	failed := make(map[string]*QuotaData)

@@ -96,6 +96,9 @@ var channelReadOnlyFields = map[string]struct{}{
 }
 
 func clearChannelReadOnlyFields(channel *PatchChannel, requestData map[string]any) {
+	if _, ok := requestData["provider_tenant_id"]; ok {
+		channel.ProviderTenantId = 0
+	}
 	if _, ok := requestData["created_time"]; ok {
 		channel.CreatedTime = 0
 	}

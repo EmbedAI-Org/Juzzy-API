@@ -27,6 +27,7 @@ const (
 
 var (
 	ErrTenantModelInvalid         = errors.New("tenant model configuration is invalid")
+	ErrTenantModelNotFound        = errors.New("tenant model not found")
 	ErrTenantModelRootLocked      = errors.New("tenant model is locked by root")
 	ErrTenantModelSourceInvalid   = errors.New("tenant model source is invalid")
 	ErrTenantModelRuleNotCovered  = errors.New("settlement rule does not cover the provider")
@@ -115,6 +116,17 @@ func GetGlobalModelMeta(modelName string) (*Model, error) {
 		return nil, err
 	}
 	return &meta, nil
+}
+
+func getTenantByIdTx(tx *gorm.DB, id int64) (*Tenant, error) {
+	if id <= 0 {
+		return nil, ErrDomainNotFound
+	}
+	var tenant Tenant
+	if err := tx.First(&tenant, id).Error; err != nil {
+		return nil, err
+	}
+	return &tenant, nil
 }
 
 func getGlobalModelMetaTx(tx *gorm.DB, modelName string) (*Model, error) {
@@ -211,30 +223,52 @@ func CheckSettlementRuleCoverage(tenantID int64, modelName string, providerTenan
 }
 
 // computeCenterSourceTenantId returns the implicit provider tenant for a
-// compute center: itself.
+// tenantImplicitSources returns the providers a tenant may route to without an
+// explicit X-Compute-Center selection: the platform itself plus centers with
+// platform_auto_dispatch enabled for the platform, itself for a compute
+// center, and every active source for a distributor.
 func tenantImplicitSources(tx *gorm.DB, tenantID int64, modelName string) ([]int64, error) {
-	tenant, err := GetTenantById(tenantID)
+	tenant, err := getTenantByIdTx(tx, tenantID)
 	if err != nil {
 		return nil, err
 	}
+	return tenantSourcesTx(tx, tenant, modelName, tenant.Type == TenantTypePlatform)
+}
+
+// tenantAuthorizedSources returns every provider a tenant is authorized to use
+// for a model, including platform sources that are only selectable through an
+// explicit X-Compute-Center request.
+func tenantAuthorizedSources(tx *gorm.DB, tenantID int64, modelName string) ([]int64, error) {
+	tenant, err := getTenantByIdTx(tx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return tenantSourcesTx(tx, tenant, modelName, false)
+}
+
+func tenantSourcesTx(tx *gorm.DB, tenant *Tenant, modelName string, autoDispatchOnly bool) ([]int64, error) {
 	switch tenant.Type {
 	case TenantTypeComputeCenter:
-		return []int64{tenantID}, nil
+		return []int64{tenant.Id}, nil
 	case TenantTypePlatform:
-		ids := []int64{tenantID}
+		ids := []int64{tenant.Id}
+		query := tx.Where("tenant_id = ? AND model_name = ? AND status = ?", tenant.Id, modelName, TenantModelSourceActive)
+		if autoDispatchOnly {
+			query = query.Where("platform_auto_dispatch = ?", true)
+		}
 		var rows []TenantModelSource
-		if err := tx.Where("tenant_id = ? AND model_name = ? AND status = ? AND platform_auto_dispatch = ?", tenantID, modelName, TenantModelSourceActive, true).Find(&rows).Error; err != nil {
+		if err := query.Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
-			if row.ProviderTenantId != tenantID {
+			if row.ProviderTenantId != tenant.Id {
 				ids = append(ids, row.ProviderTenantId)
 			}
 		}
 		return uniqueInt64s(ids), nil
 	default:
 		var rows []TenantModelSource
-		if err := tx.Where("tenant_id = ? AND model_name = ? AND status = ?", tenantID, modelName, TenantModelSourceActive).Find(&rows).Error; err != nil {
+		if err := tx.Where("tenant_id = ? AND model_name = ? AND status = ?", tenant.Id, modelName, TenantModelSourceActive).Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		ids := make([]int64, 0, len(rows))
@@ -304,7 +338,7 @@ func resolveModelAccessWithDB(db *gorm.DB, tenantID int64, modelName string) (*M
 	if tenantID <= 0 || strings.TrimSpace(modelName) == "" {
 		return decision, nil
 	}
-	tenant, err := GetTenantById(tenantID)
+	tenant, err := getTenantByIdTx(db, tenantID)
 	if err != nil {
 		return decision, err
 	}
@@ -342,35 +376,35 @@ func resolveModelAccessWithDB(db *gorm.DB, tenantID int64, modelName string) (*M
 		return decision, nil
 	}
 
-	providers, err := tenantImplicitSources(db, tenantID, modelName)
+	authorizedProviders, err := tenantAuthorizedSources(db, tenantID, modelName)
 	if err != nil {
 		return decision, err
 	}
-	decision.ProviderTenantIds = providers
-	if len(providers) == 0 {
+	if len(authorizedProviders) == 0 {
 		decision.Status = TenantModelStatusDelisted
 		decision.Reason = ModelAccessReasonNoSource
 		return decision, nil
 	}
-	// Rule coverage gate: no listing/call without settlement coverage for at
-	// least one authorized provider.
-	covered := false
-	for _, providerID := range providers {
+	// Rule coverage gate: providers without a settlement rule naming the
+	// actual supplying center are excluded from auto dispatch and explicit pin
+	// routing; no listing/call is possible without at least one covered
+	// provider.
+	coveredAuthorized := make([]int64, 0, len(authorizedProviders))
+	for _, providerID := range authorizedProviders {
 		ok, ruleErr := settlementRuleCoversProviderTx(db, tenantID, modelName, providerID)
 		if ruleErr != nil {
 			return decision, ruleErr
 		}
 		if ok {
-			covered = true
-			break
+			coveredAuthorized = append(coveredAuthorized, providerID)
 		}
 	}
-	if !covered {
+	if len(coveredAuthorized) == 0 {
 		decision.Status = TenantModelStatusDelisted
 		decision.Reason = ErrTenantModelRuleNotCovered.Error()
 		return decision, nil
 	}
-	available, err := tenantHasAvailableChannelTx(db, tenantID, modelName, providers)
+	available, err := tenantHasAvailableChannelTx(db, tenantID, modelName, coveredAuthorized)
 	if err != nil {
 		return decision, err
 	}
@@ -379,6 +413,24 @@ func resolveModelAccessWithDB(db *gorm.DB, tenantID int64, modelName string) (*M
 		decision.Reason = ModelAccessReasonNoChannel
 		return decision, nil
 	}
+	// ProviderTenantIds is the default routing allowlist (auto dispatch only
+	// for the platform); explicit X-Compute-Center requests are checked
+	// separately by CheckRequestedProviderAccess.
+	routingProviders, err := tenantImplicitSources(db, tenantID, modelName)
+	if err != nil {
+		return decision, err
+	}
+	coveredRouting := make([]int64, 0, len(routingProviders))
+	for _, providerID := range routingProviders {
+		ok, ruleErr := settlementRuleCoversProviderTx(db, tenantID, modelName, providerID)
+		if ruleErr != nil {
+			return decision, ruleErr
+		}
+		if ok {
+			coveredRouting = append(coveredRouting, providerID)
+		}
+	}
+	decision.ProviderTenantIds = coveredRouting
 	if decision.Status == TenantModelStatusDelisted {
 		decision.Reason = ModelAccessReasonModelNotAvailable
 		return decision, nil
@@ -391,6 +443,52 @@ func resolveModelAccessWithDB(db *gorm.DB, tenantID int64, modelName string) (*M
 		decision.Reason = ModelAccessReasonModelNotAvailable
 	}
 	return decision, nil
+}
+
+// CheckRequestedProviderAccess validates an explicit X-Compute-Center choice.
+// Only the platform main site may pin a provider, and the requested compute
+// center must be an active authorized source for that model with a settlement
+// rule naming the actual center (an auto-dispatch flag is not required).
+func CheckRequestedProviderAccess(tenantID int64, modelName string, providerTenantID int64) (bool, string, error) {
+	if tenantID <= 0 || providerTenantID <= 0 {
+		return false, "invalid requested provider", nil
+	}
+	tenant, err := GetTenantById(tenantID)
+	if err != nil {
+		return false, "", err
+	}
+	if tenant.Type != TenantTypePlatform {
+		return false, "X-Compute-Center is only supported on the platform site", nil
+	}
+	if providerTenantID == tenantID {
+		return true, "", nil
+	}
+	provider, err := GetTenantById(providerTenantID)
+	if err != nil || provider.DeletedAt.Valid {
+		return false, "unknown compute center", nil
+	}
+	if provider.Type != TenantTypeComputeCenter {
+		return false, "requested provider is not a compute center", nil
+	}
+	if provider.Status != TenantStatusEnabled {
+		return false, "requested compute center is not active", nil
+	}
+	var source TenantModelSource
+	if err := DB.Where("tenant_id = ? AND model_name = ? AND provider_tenant_id = ? AND status = ?",
+		tenantID, modelName, providerTenantID, TenantModelSourceActive).First(&source).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, "requested compute center is not authorized for this model", nil
+		}
+		return false, "", err
+	}
+	covered, err := settlementRuleCoversProviderTx(DB, tenantID, modelName, providerTenantID)
+	if err != nil {
+		return false, "", err
+	}
+	if !covered {
+		return false, "settlement rule does not cover the requested compute center", nil
+	}
+	return true, "", nil
 }
 
 // TenantModelInput is the administrative update payload for one tenant model.
@@ -414,7 +512,7 @@ func UpsertTenantModel(tenantID int64, modelName string, input TenantModelInput,
 	}
 	var result *TenantModel
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		tenant, err := GetTenantById(tenantID)
+		tenant, err := getTenantByIdTx(tx, tenantID)
 		if err != nil {
 			return err
 		}
@@ -423,12 +521,27 @@ func UpsertTenantModel(tenantID int64, modelName string, input TenantModelInput,
 		if findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound) {
 			return findErr
 		}
+		if _, metaErr := getGlobalModelMetaTx(tx, modelName); metaErr != nil {
+			if errors.Is(metaErr, gorm.ErrRecordNotFound) {
+				return ErrTenantModelInvalid
+			}
+			return metaErr
+		}
 		if findErr == nil {
 			if existing.RootLocked && !rootOperator {
 				return ErrTenantModelRootLocked
 			}
 			if input.Version != nil && *input.Version != existing.Version {
 				return ErrTenantModelVersionConflict
+			}
+			if status == TenantModelStatusListed || status == TenantModelStatusHidden {
+				ok, covErr := tenantModelRuleCoverageCompleteTx(tx, tenantID, modelName)
+				if covErr != nil {
+					return covErr
+				}
+				if !ok {
+					return ErrTenantModelRuleNotCovered
+				}
 			}
 			updates := map[string]any{
 				"status":        status,
@@ -459,25 +572,11 @@ func UpsertTenantModel(tenantID int64, modelName string, input TenantModelInput,
 			if _, err := getGlobalModelMetaTx(tx, modelName); err != nil {
 				return ErrTenantModelInvalid
 			}
-			providers, err := tenantImplicitSources(tx, tenantID, modelName)
-			if err != nil {
-				return err
+			ok, covErr := tenantModelRuleCoverageCompleteTx(tx, tenantID, modelName)
+			if covErr != nil {
+				return covErr
 			}
-			if len(providers) == 0 {
-				return ErrTenantModelRuleNotCovered
-			}
-			covered := false
-			for _, providerID := range providers {
-				ok, ruleErr := settlementRuleCoversProviderTx(tx, tenantID, modelName, providerID)
-				if ruleErr != nil {
-					return ruleErr
-				}
-				if ok {
-					covered = true
-					break
-				}
-			}
-			if !covered {
+			if !ok {
 				return ErrTenantModelRuleNotCovered
 			}
 		}
@@ -507,6 +606,44 @@ func UpsertTenantModel(tenantID int64, modelName string, input TenantModelInput,
 	return result, nil
 }
 
+// tenantModelRuleCoverageCompleteTx requires settlement rule coverage for
+// every authorized provider of a tenant model. A tenant cannot list or enable
+// a model whose authorized center has no dedicated rule covering it.
+func tenantModelRuleCoverageCompleteTx(tx *gorm.DB, tenantID int64, modelName string) (bool, error) {
+	providers, err := tenantAuthorizedSources(tx, tenantID, modelName)
+	if err != nil {
+		return false, err
+	}
+	if len(providers) == 0 {
+		return false, nil
+	}
+	for _, providerID := range providers {
+		ok, ruleErr := settlementRuleCoversProviderTx(tx, tenantID, modelName, providerID)
+		if ruleErr != nil {
+			return false, ruleErr
+		}
+		if !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// DeleteTenantModelSource removes an explicitly authorized source row.
+func DeleteTenantModelSource(tenantID int64, modelName string, providerTenantID int64) error {
+	if tenantID <= 0 || providerTenantID <= 0 || strings.TrimSpace(modelName) == "" {
+		return ErrTenantModelSourceInvalid
+	}
+	result := DB.Where("tenant_id = ? AND model_name = ? AND provider_tenant_id = ?", tenantID, modelName, providerTenantID).Delete(&TenantModelSource{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrTenantModelSourceInvalid
+	}
+	return nil
+}
+
 // UpsertTenantModelSource adds or updates an authorized source for a tenant
 // model. Platform auto-dispatch is only allowed for the platform tenant and
 // requires an explicit confirmation reference.
@@ -526,7 +663,10 @@ func UpsertTenantModelSource(tenantID int64, modelName string, providerTenantID 
 		return nil, err
 	}
 	provider, err := GetTenantById(providerTenantID)
-	if err != nil || provider.Status != TenantStatusEnabled {
+	if err != nil || provider.Status != TenantStatusEnabled || provider.DeletedAt.Valid {
+		return nil, ErrTenantModelSourceInvalid
+	}
+	if provider.Type != TenantTypeComputeCenter {
 		return nil, ErrTenantModelSourceInvalid
 	}
 	if tenant.Type == TenantTypeComputeCenter && providerTenantID != tenantID {
@@ -624,18 +764,12 @@ func ListDiscoverableModelsForTenant(tenantID int64, groups []string) ([]string,
 		return []string{}, nil
 	}
 	var names []string
+	query := DB.Table("abilities").Where("enabled = ?", true)
 	if len(groups) > 0 {
-		if err := DB.Table("abilities").Where("`group` IN ? AND enabled = ?", groups, true).Distinct("model").Pluck("model", &names).Error; err != nil {
-			// Backticks are MySQL-only; retry portable.
-			names = nil
-			if err2 := DB.Table("abilities").Where("abilities.group IN ? AND enabled = ?", groups, true).Distinct("model").Pluck("model", &names).Error; err2 != nil {
-				return nil, err2
-			}
-		}
-	} else {
-		if err := DB.Table("abilities").Where("enabled = ?", true).Distinct("model").Pluck("model", &names).Error; err != nil {
-			return nil, err
-		}
+		query = query.Where(map[string]any{"group": groups})
+	}
+	if err := query.Distinct("model").Pluck("model", &names).Error; err != nil {
+		return nil, err
 	}
 	var rows []TenantModel
 	if err := DB.Where("tenant_id = ?", tenantID).Find(&rows).Error; err != nil {
@@ -669,14 +803,17 @@ func ListDiscoverableModelsForTenant(tenantID int64, groups []string) ([]string,
 // EnsureChannelProviderTenant fills a channel's provider tenant on creation.
 // Existing rows with 0 are never backfilled; access decisions reject them.
 func EnsureChannelProviderTenant(ch *Channel) error {
+	return ensureChannelProviderTenantTx(DB, ch)
+}
+
+// ensureChannelProviderTenantTx performs all reads through tx so callers can
+// run it inside a write transaction without opening a second connection.
+func ensureChannelProviderTenantTx(tx *gorm.DB, ch *Channel) error {
 	if ch == nil {
 		return ErrChannelProviderInvalid
 	}
 	if ch.ProviderTenantId == 0 {
-		platformID := ResolvePlatformTenantId()
-		if platformID <= 0 {
-			platformID = resolvePlatformTenantIdWithTx(DB)
-		}
+		platformID := resolvePlatformTenantIdWithTx(tx)
 		if platformID <= 0 {
 			return ErrChannelProviderInvalid
 		}
@@ -685,7 +822,7 @@ func EnsureChannelProviderTenant(ch *Channel) error {
 	if ch.ProviderTenantId <= 0 {
 		return ErrChannelProviderInvalid
 	}
-	tenant, err := GetTenantById(ch.ProviderTenantId)
+	tenant, err := getTenantByIdTx(tx, ch.ProviderTenantId)
 	if err != nil || tenant.DeletedAt.Valid {
 		return ErrChannelProviderInvalid
 	}
@@ -701,8 +838,8 @@ func ValidateChannelProviderAndSingleEnabled(tx *gorm.DB, ch *Channel) error {
 	if ch.ProviderTenantId <= 0 {
 		return ErrChannelProviderInvalid
 	}
-	var tenant Tenant
-	if err := lockForUpdate(tx).First(&tenant, ch.ProviderTenantId).Error; err != nil {
+	tenant, err := lockChannelProviderTx(tx, ch.ProviderTenantId)
+	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrChannelProviderInvalid
 		}
@@ -733,7 +870,26 @@ func channelInFlightCountTx(tx *gorm.DB, channelID int) (int64, error) {
 	if err := tx.Model(&Task{}).Where("channel_id = ? AND status IN ?", channelID, []TaskStatus{TaskStatusNotStart, TaskStatusQueued, TaskStatusSubmitted, TaskStatusInProgress}).Count(&count).Error; err != nil {
 		return 0, err
 	}
-	return count, nil
+	return count + ChannelInFlightRequestCount(channelID), nil
+}
+
+// guardChannelHardDeleteTx rejects hard deletion of an enabled channel or one
+// that still has in-flight requests or asynchronous tasks.
+func guardChannelHardDeleteTx(tx *gorm.DB, ch *Channel) error {
+	if ch == nil {
+		return gorm.ErrRecordNotFound
+	}
+	if ch.Status == common.ChannelStatusEnabled {
+		return ErrChannelHardDeleteDisabled
+	}
+	count, err := channelInFlightCountTx(tx, ch.Id)
+	if err != nil {
+		return err
+	}
+	if count > 0 {
+		return ErrChannelInFlight
+	}
+	return nil
 }
 
 // GuardChannelHardDelete verifies a channel is disabled and has no in-flight
@@ -743,15 +899,8 @@ func GuardChannelHardDelete(channelID int) (*Channel, error) {
 	if err := DB.First(&ch, channelID).Error; err != nil {
 		return nil, err
 	}
-	if ch.Status == common.ChannelStatusEnabled {
-		return &ch, ErrChannelHardDeleteDisabled
-	}
-	count, err := channelInFlightCountTx(DB, channelID)
-	if err != nil {
+	if err := guardChannelHardDeleteTx(DB, &ch); err != nil {
 		return &ch, err
-	}
-	if count > 0 {
-		return &ch, ErrChannelInFlight
 	}
 	return &ch, nil
 }
@@ -759,24 +908,25 @@ func GuardChannelHardDelete(channelID int) (*Channel, error) {
 // HardDeleteChannel removes a disabled channel with no in-flight work while
 // leaving historical logs untouched (they keep snapshot columns).
 func HardDeleteChannel(channelID int) error {
-	return DB.Transaction(func(tx *gorm.DB) error {
+	err := withChannelWriteTx(func(tx *gorm.DB) error {
 		var ch Channel
 		if err := lockForUpdate(tx).First(&ch, channelID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
 			return err
 		}
-		if ch.Status == common.ChannelStatusEnabled {
-			return ErrChannelHardDeleteDisabled
-		}
-		count, err := channelInFlightCountTx(tx, channelID)
-		if err != nil {
+		if err := guardChannelHardDeleteTx(tx, &ch); err != nil {
 			return err
-		}
-		if count > 0 {
-			return ErrChannelInFlight
 		}
 		if err := tx.Where("channel_id = ?", channelID).Delete(&Ability{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&Channel{}, channelID).Error
 	})
+	if err != nil {
+		return err
+	}
+	BumpSyncTopic(SyncTopicChannels)
+	return nil
 }

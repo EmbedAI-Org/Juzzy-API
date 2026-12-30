@@ -21,6 +21,9 @@ func registerTenantOwnerRoutes(apiRouter *gin.RouterGroup) {
 		handlePermissionRoute(tenant, http.MethodGet, "/settings", authz.TenantSettingsRead, controller.GetTenantSettings)
 		handlePermissionRoute(tenant, http.MethodPut, "/settings", authz.TenantSettingsWrite, controller.UpdateTenantSettings)
 		handlePermissionRoute(tenant, http.MethodGet, "/models", authz.TenantModelRead, controller.GetTenantModels)
+		handlePermissionRoute(tenant, http.MethodPut, "/models/:modelName", authz.TenantModelWrite, controller.UpdateTenantModel)
+		handlePermissionRoute(tenant, http.MethodPost, "/models/:modelName/sources/:providerTenantId", authz.TenantModelWrite, controller.UpsertTenantModelSource)
+		handlePermissionRoute(tenant, http.MethodDelete, "/models/:modelName/sources/:providerTenantId", authz.TenantModelWrite, controller.DeleteTenantModelSource)
 		handlePermissionRoute(tenant, http.MethodGet, "/pricing", authz.TenantPricingRead, controller.GetTenantPricing)
 		handlePermissionRoute(tenant, http.MethodPut, "/pricing", authz.TenantPricingWrite, controller.UpdateTenantPricing)
 		handlePermissionRoute(tenant, http.MethodGet, "/users", authz.TenantUserRead, controller.GetTenantUsers)
@@ -32,5 +35,7 @@ func registerTenantOwnerRoutes(apiRouter *gin.RouterGroup) {
 		handlePermissionRoute(tenant, http.MethodGet, "/reports", authz.TenantReportRead, controller.GetTenantReports)
 		handlePermissionRoute(tenant, http.MethodGet, "/channels", authz.ChannelRead, controller.GetTenantChannels)
 		handlePermissionRoute(tenant, http.MethodPost, "/channels", authz.ChannelWrite, controller.CreateTenantChannel)
+		handlePermissionRoute(tenant, http.MethodPut, "/channels/:id", authz.ChannelWrite, controller.UpdateTenantChannel)
+		handlePermissionRoute(tenant, http.MethodPost, "/channels/:id/status", authz.ChannelWrite, controller.UpdateTenantChannelStatus)
 	}
 }

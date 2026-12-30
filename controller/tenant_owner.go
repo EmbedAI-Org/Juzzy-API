@@ -33,6 +33,18 @@ func writeTenantOwnerError(c *gin.Context, err error) {
 		common.ApiErrorStatus(c, http.StatusForbidden, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantChannelNotImplemented), errors.Is(err, model.ErrTenantPrepaidOrderNotAvailable):
 		common.ApiErrorStatus(c, http.StatusNotImplemented, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrChannelSingleEnabled), errors.Is(err, model.ErrChannelInFlight),
+		errors.Is(err, model.ErrChannelHardDeleteDisabled):
+		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrChannelProviderInvalid), errors.Is(err, model.ErrTenantModelInvalid),
+		errors.Is(err, model.ErrTenantModelSourceInvalid):
+		common.ApiErrorStatus(c, http.StatusBadRequest, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrTenantModelRootLocked), errors.Is(err, model.ErrTenantModelRuleNotCovered):
+		common.ApiErrorStatus(c, http.StatusForbidden, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrTenantModelVersionConflict):
+		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrTenantModelNotFound):
+		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantRedemptionNotFound):
 		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantRedemptionNotInvalidatable),
@@ -427,12 +439,7 @@ func UpdateTenantSettings(c *gin.Context) {
 }
 
 func GetTenantModels(c *gin.Context) {
-	models, err := model.GetAllModels(0, 10000)
-	if err != nil {
-		writeTenantOwnerError(c, err)
-		return
-	}
-	common.ApiSuccess(c, gin.H{"items": models})
+	GetTenantModelCatalog(c)
 }
 
 func GetTenantPricing(c *gin.Context) {
@@ -635,18 +642,4 @@ func requireComputeCenterTenant(c *gin.Context) (int64, bool) {
 		return 0, false
 	}
 	return tenantID, true
-}
-
-func GetTenantChannels(c *gin.Context) {
-	if _, ok := requireComputeCenterTenant(c); !ok {
-		return
-	}
-	common.ApiSuccess(c, gin.H{"items": []gin.H{}})
-}
-
-func CreateTenantChannel(c *gin.Context) {
-	if _, ok := requireComputeCenterTenant(c); !ok {
-		return
-	}
-	writeTenantOwnerError(c, model.ErrTenantChannelNotImplemented)
 }

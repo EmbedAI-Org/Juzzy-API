@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -176,10 +177,50 @@ func TestTenantOwnerCannotUseAdminRoute(t *testing.T) {
 		{http.MethodGet, "/api/option/"},
 		{http.MethodGet, "/api/admin/tenants"},
 		{http.MethodPost, "/api/admin/tenants/1/owners"},
+		{http.MethodGet, "/api/admin/users"},
+		{http.MethodPost, "/api/admin/users/1/status"},
+		{http.MethodPost, "/api/admin/users/1/reset-password"},
+		{http.MethodGet, "/api/admin/wallet/compensation-limits"},
+		{http.MethodPost, "/api/admin/wallet/compensations"},
 		{http.MethodGet, "/api/audit"},
 		{http.MethodGet, "/api/status/test"},
 	} {
 		recorder := adminScopeRequest(router, tc.method, tc.path, ownerToken, `{}`)
 		assert.Equal(t, http.StatusForbidden, recorder.Code, "%s %s", tc.method, tc.path)
+	}
+}
+
+func TestRootCrossTenantUserAdminRoutes(t *testing.T) {
+	f := setupAdminScopeFixture(t)
+	router := newAdminScopeRouter()
+	rootToken := f.sessionToken(t, f.root, "root-users-session")
+	ownerToken := f.sessionToken(t, f.owner, "owner-users-session")
+
+	// Non-root callers cannot read or operate cross-tenant users.
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/admin/users"},
+		{http.MethodPost, "/api/admin/users/1/status"},
+		{http.MethodPost, "/api/admin/users/1/reset-password"},
+	} {
+		for _, token := range []string{ownerToken, f.sessionToken(t, f.admin, "admin-users-session-"+tc.method+tc.path)} {
+			recorder := adminScopeRequest(router, tc.method, tc.path, token, `{}`)
+			assert.Equal(t, http.StatusForbidden, recorder.Code, "%s %s", tc.method, tc.path)
+		}
+	}
+
+	recorder := adminScopeRequest(router, http.MethodGet, "/api/admin/users", rootToken, "")
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Contains(t, recorder.Body.String(), "tenant-owner")
+	assert.Contains(t, recorder.Body.String(), "platform-admin")
+
+	// A password reset by root is recorded without the new password.
+	reset := adminScopeRequest(router, http.MethodPost, "/api/admin/users/"+strconv.Itoa(f.owner.Id)+"/reset-password", rootToken, `{"password":"N3wStr0ngPass!2026"}`)
+	require.Equal(t, http.StatusOK, reset.Code, reset.Body.String())
+	assert.NotContains(t, reset.Body.String(), "N3wStr0ngPass!2026")
+	var audits []model.AuditLog
+	require.NoError(t, f.db.Where("action = ?", "root_user.reset_password").Find(&audits).Error)
+	require.NotEmpty(t, audits)
+	for _, entry := range audits {
+		assert.NotContains(t, entry.Content, "N3wStr0ngPass!2026")
 	}
 }

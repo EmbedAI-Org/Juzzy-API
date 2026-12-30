@@ -226,18 +226,34 @@ func Query(params QueryParams) (QueryResult, error) {
 }
 
 func QuerySummaryAll(hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
-	return querySummaryAllForTenant(0, hours, groups, recentModels...)
+	return querySummaryAllForTenant(0, hours, groups, nil, recentModels...)
 }
 
 // QuerySummaryAllForTenant aggregates performance summaries scoped to one
 // customer tenant so public dashboards never read another tenant's buckets.
 func QuerySummaryAllForTenant(customerTenantID int64, hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
-	return querySummaryAllForTenant(customerTenantID, hours, groups, recentModels...)
+	return querySummaryAllForTenant(customerTenantID, hours, groups, nil, recentModels...)
 }
 
-func querySummaryAllForTenant(customerTenantID int64, hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
+// QuerySummaryAllForTenantModels restricts the aggregate to the supplied model
+// catalog in addition to the customer tenant scope. A nil allowedModels map
+// keeps every model of the tenant.
+func QuerySummaryAllForTenantModels(customerTenantID int64, hours int, groups []string, allowedModels map[string]struct{}, recentModels ...string) (SummaryAllResult, error) {
+	return querySummaryAllForTenant(customerTenantID, hours, groups, allowedModels, recentModels...)
+}
+
+func querySummaryAllForTenant(customerTenantID int64, hours int, groups []string, allowedModels map[string]struct{}, recentModels ...string) (SummaryAllResult, error) {
 	if len(recentModels) > MaxRecentModels {
 		return SummaryAllResult{}, common.NewMessage("Invalid parameters")
+	}
+	if allowedModels != nil {
+		filtered := make([]string, 0, len(recentModels))
+		for _, name := range recentModels {
+			if _, ok := allowedModels[name]; ok {
+				filtered = append(filtered, name)
+			}
+		}
+		recentModels = filtered
 	}
 	now := time.Now()
 	startTs, endTs := queryWindow(now, hours)
@@ -274,6 +290,11 @@ func querySummaryAllForTenant(customerTenantID int64, hours int, groups []string
 
 	modelBuckets := map[string]map[int64]counters{}
 	for _, row := range rows {
+		if allowedModels != nil {
+			if _, ok := allowedModels[row.ModelName]; !ok {
+				continue
+			}
+		}
 		value := counters{
 			requestCount:   row.RequestCount,
 			successCount:   row.SuccessCount,
@@ -288,6 +309,11 @@ func querySummaryAllForTenant(customerTenantID int64, hours int, groups []string
 		k := key.(bucketKey)
 		if k.bucketTs > endTs {
 			return true
+		}
+		if allowedModels != nil {
+			if _, ok := allowedModels[k.model]; !ok {
+				return true
+			}
 		}
 		if allowedGroups != nil {
 			if _, ok := allowedGroups[k.group]; !ok {

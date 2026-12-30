@@ -46,6 +46,7 @@ func ChannelSatisfiesFilters(ch *Channel, modelName string, filters []dto.Channe
 // Caller must hold channelSyncLock (read lock). The input slice is never mutated.
 // A missing id in channelsIDM is kept for request_path (downstream consistency
 // error) and dropped for the other filters.
+//
 // ProviderConstraintEnforced reports whether filters carry a mandatory
 // provider allowlist.
 func ProviderConstraintEnforced(filters []dto.ChannelFilter) bool {
@@ -60,22 +61,23 @@ func ProviderConstraintEnforced(filters []dto.ChannelFilter) bool {
 // ProviderAllowedByFilters enforces the provider allowlist across all filters.
 // When no provider constraint is present it returns true.
 func ProviderAllowedByFilters(ch *Channel, filters []dto.ChannelFilter) bool {
-	enforced := false
-	var allowed []int64
-	for _, filter := range filters {
-		if filter.AllowedProviderTenantIds != nil {
-			enforced = true
-			allowed = filter.AllowedProviderTenantIds
-			break
+	if ch == nil || ch.ProviderTenantId <= 0 {
+		for _, filter := range filters {
+			if filter.AllowedProviderTenantIds != nil {
+				return false
+			}
 		}
-	}
-	if !enforced {
 		return true
 	}
-	if ch == nil || ch.ProviderTenantId <= 0 {
-		return false
+	for _, filter := range filters {
+		if filter.AllowedProviderTenantIds == nil {
+			continue
+		}
+		if !slices.Contains(filter.AllowedProviderTenantIds, ch.ProviderTenantId) {
+			return false
+		}
 	}
-	return slices.Contains(allowed, ch.ProviderTenantId)
+	return true
 }
 
 func filterCandidateIDs(ids []int, modelName string, filters []dto.ChannelFilter) (kept []int, emptiedBy dto.ChannelFilterKind) {

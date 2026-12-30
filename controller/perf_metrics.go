@@ -55,6 +55,20 @@ func getPerfMetricsSummary(c *gin.Context, groups []string) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
 	}
+	set, ok, setErr := tenantDiscoverableModelSet(c, groups)
+	if setErr != nil {
+		common.ApiError(c, setErr)
+		return
+	}
+	if ok {
+		result, err := perfmetrics.QuerySummaryAllForTenantModels(perfMetricsTenantID(c), hours, groups, set, recentModels...)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+		return
+	}
 	result, err := perfmetrics.QuerySummaryAllForTenant(perfMetricsTenantID(c), hours, groups, recentModels...)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -87,6 +101,15 @@ func GetPerfMetrics(c *gin.Context) {
 		}
 	}
 
+	if set, ok, setErr := tenantDiscoverableModelSet(c, usablePerfMetricGroups(c)); setErr != nil {
+		common.ApiError(c, setErr)
+		return
+	} else if ok {
+		if _, allowed := set[modelName]; !allowed {
+			common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("model not available"))
+			return
+		}
+	}
 	result, err := perfmetrics.Query(perfmetrics.QueryParams{
 		CustomerTenantID: perfMetricsTenantID(c),
 		Model:            modelName,

@@ -756,7 +756,7 @@ func TestSecurityAndOperationEventsUseAuditTable(t *testing.T) {
 	require.NoError(t, err)
 	var count int64
 	require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Count(&count).Error)
-	assert.EqualValues(t, 10, count)
+	assert.EqualValues(t, 9, count)
 }
 
 // Released schemas copied from v1.0.0-rc.33; only the Go type names differ.
