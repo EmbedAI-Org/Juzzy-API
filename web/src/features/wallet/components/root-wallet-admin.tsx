@@ -1,0 +1,412 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { handleServerError } from '@/lib/handle-server-error'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
+
+import {
+  getCompensationLimits,
+  issueManualCompensation,
+  listManualCompensations,
+  listWalletHolds,
+  reconcileWalletProjection,
+  resolveWalletHold,
+  updateCompensationLimits,
+} from '../admin-api'
+
+export function RootWalletAdmin() {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const isRoot = useAuthStore(
+    (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
+  )
+  const [singleLimit, setSingleLimit] = useState('')
+  const [monthlyLimit, setMonthlyLimit] = useState('')
+  const [compTenant, setCompTenant] = useState('')
+  const [compUser, setCompUser] = useState('')
+  const [compQuota, setCompQuota] = useState('')
+  const [compReason, setCompReason] = useState('')
+  const [reconcileTenant, setReconcileTenant] = useState('')
+  const [reconcileUser, setReconcileUser] = useState('')
+  const [reconcileResult, setReconcileResult] = useState<string | null>(null)
+  const [resolveTarget, setResolveTarget] = useState<number | null>(null)
+  const [resolveReason, setResolveReason] = useState('')
+  const [resolveNote, setResolveNote] = useState('')
+
+  const limitsQuery = useQuery({
+    queryKey: ['admin', 'wallet', 'compensation-limits'],
+    queryFn: getCompensationLimits,
+    enabled: isRoot,
+  })
+  const compensationsQuery = useQuery({
+    queryKey: ['admin', 'wallet', 'compensations'],
+    queryFn: () => listManualCompensations({ p: 1, page_size: 20 }),
+    enabled: isRoot,
+  })
+  const holdsQuery = useQuery({
+    queryKey: ['admin', 'wallet', 'holds'],
+    queryFn: () => listWalletHolds({ p: 1, page_size: 20 }),
+    enabled: isRoot,
+  })
+
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: ['admin', 'wallet'] })
+
+  const limitsMutation = useMutation({
+    mutationFn: (payload: {
+      single_limit_minor: number
+      monthly_limit_minor: number
+    }) => updateCompensationLimits(payload),
+    onSuccess: async () => {
+      toast.success(t('Saved'))
+      await refresh()
+    },
+    onError: (error) => handleServerError(error, t('Save failed')),
+  })
+
+  const compensateMutation = useMutation({
+    mutationFn: (payload: {
+      tenant_id: number
+      user_id: number
+      quota: number
+      reason: string
+      idempotency_key: string
+    }) => issueManualCompensation(payload),
+    onSuccess: async () => {
+      toast.success(t('Compensation issued'))
+      setCompQuota('')
+      setCompReason('')
+      await refresh()
+    },
+    onError: (error) => handleServerError(error, t('Operation failed')),
+  })
+
+  const reconcileMutation = useMutation({
+    mutationFn: (payload: { tenant_id?: number; user_id?: number }) =>
+      reconcileWalletProjection(payload),
+    onSuccess: async (result) => {
+      setReconcileResult(
+        `${t('Findings')}: ${result.total}, ${t('Newly frozen')}: ${result.frozen_count}`
+      )
+      await refresh()
+    },
+    onError: (error) => handleServerError(error, t('Operation failed')),
+  })
+
+  const resolveMutation = useMutation({
+    mutationFn: (input: { id: number; reason: string; note: string }) =>
+      resolveWalletHold(input.id, {
+        reason: input.reason,
+        adjustment_note: input.note,
+      }),
+    onSuccess: async () => {
+      toast.success(t('Saved'))
+      setResolveTarget(null)
+      setResolveReason('')
+      setResolveNote('')
+      await refresh()
+    },
+    onError: (error) => handleServerError(error, t('Operation failed')),
+  })
+
+  if (!isRoot) return null
+
+  const limits = limitsQuery.data
+  const compensations = compensationsQuery.data?.items ?? []
+  const holds = holdsQuery.data?.items ?? []
+
+  return (
+    <Card className='mt-4'>
+      <CardHeader>
+        <CardTitle>{t('Wallet administration (Root)')}</CardTitle>
+      </CardHeader>
+      <CardContent className='space-y-6'>
+        <section className='space-y-2'>
+          <div className='text-sm font-medium'>
+            {t('Manual compensation limits')}
+          </div>
+          {limits ? (
+            <p className='text-muted-foreground text-xs'>
+              {t('Current limits')}: {limits.single_limit_minor} /{' '}
+              {limits.monthly_limit_minor} ({t('minor units')}) ·{' '}
+              {t('Used this month')}: {limits.used_quota}
+            </p>
+          ) : null}
+          <div className='flex flex-wrap items-end gap-2'>
+            <div className='space-y-1'>
+              <Label>{t('Single limit (minor)')}</Label>
+              <Input
+                className='w-36'
+                inputMode='numeric'
+                value={
+                  singleLimit !== ''
+                    ? singleLimit
+                    : String(limits?.single_limit_minor ?? 0)
+                }
+                onChange={(event) => setSingleLimit(event.target.value)}
+              />
+            </div>
+            <div className='space-y-1'>
+              <Label>{t('Monthly limit (minor)')}</Label>
+              <Input
+                className='w-36'
+                inputMode='numeric'
+                value={
+                  monthlyLimit !== ''
+                    ? monthlyLimit
+                    : String(limits?.monthly_limit_minor ?? 0)
+                }
+                onChange={(event) => setMonthlyLimit(event.target.value)}
+              />
+            </div>
+            <Button
+              size='sm'
+              disabled={limitsMutation.isPending}
+              onClick={() =>
+                limitsMutation.mutate({
+                  single_limit_minor: Number(
+                    singleLimit !== ''
+                      ? singleLimit
+                      : (limits?.single_limit_minor ?? 0)
+                  ),
+                  monthly_limit_minor: Number(
+                    monthlyLimit !== ''
+                      ? monthlyLimit
+                      : (limits?.monthly_limit_minor ?? 0)
+                  ),
+                })
+              }
+            >
+              {t('Save limits')}
+            </Button>
+          </div>
+        </section>
+
+        <section className='space-y-2'>
+          <div className='text-sm font-medium'>
+            {t('Issue manual compensation')}
+          </div>
+          <div className='flex flex-wrap items-end gap-2'>
+            <div className='space-y-1'>
+              <Label>{t('Tenant ID')}</Label>
+              <Input
+                className='w-28'
+                inputMode='numeric'
+                value={compTenant}
+                onChange={(event) => setCompTenant(event.target.value)}
+              />
+            </div>
+            <div className='space-y-1'>
+              <Label>{t('User ID')}</Label>
+              <Input
+                className='w-28'
+                inputMode='numeric'
+                value={compUser}
+                onChange={(event) => setCompUser(event.target.value)}
+              />
+            </div>
+            <div className='space-y-1'>
+              <Label>{t('Quota')}</Label>
+              <Input
+                className='w-32'
+                inputMode='numeric'
+                value={compQuota}
+                onChange={(event) => setCompQuota(event.target.value)}
+              />
+            </div>
+            <div className='space-y-1'>
+              <Label>{t('Reason')}</Label>
+              <Input
+                className='w-52'
+                value={compReason}
+                onChange={(event) => setCompReason(event.target.value)}
+              />
+            </div>
+            <Button
+              size='sm'
+              disabled={compensateMutation.isPending}
+              onClick={() =>
+                compensateMutation.mutate({
+                  tenant_id: Number(compTenant),
+                  user_id: Number(compUser),
+                  quota: Number(compQuota),
+                  reason: compReason,
+                  idempotency_key: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+                })
+              }
+            >
+              {t('Issue compensation')}
+            </Button>
+          </div>
+          {compensations.length > 0 ? (
+            <div className='space-y-1'>
+              {compensations.map((item) => (
+                <div
+                  key={item.id}
+                  className='flex flex-wrap gap-3 rounded-md border px-2 py-1 text-xs'
+                >
+                  <span>
+                    {t('Tenant ID')}: {item.tenant_id}
+                  </span>
+                  <span>
+                    {t('User ID')}: {item.user_id}
+                  </span>
+                  <span>
+                    {t('Quota')}: {item.quota}
+                  </span>
+                  <span className='text-muted-foreground'>{item.reason}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </section>
+
+        <section className='space-y-2'>
+          <div className='text-sm font-medium'>
+            {t('Reconcile wallet projection')}
+          </div>
+          <div className='flex flex-wrap items-end gap-2'>
+            <div className='space-y-1'>
+              <Label>{t('Tenant ID')}</Label>
+              <Input
+                className='w-28'
+                inputMode='numeric'
+                value={reconcileTenant}
+                onChange={(event) => setReconcileTenant(event.target.value)}
+              />
+            </div>
+            <div className='space-y-1'>
+              <Label>{t('User ID')}</Label>
+              <Input
+                className='w-28'
+                inputMode='numeric'
+                value={reconcileUser}
+                onChange={(event) => setReconcileUser(event.target.value)}
+              />
+            </div>
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={reconcileMutation.isPending}
+              onClick={() =>
+                reconcileMutation.mutate({
+                  tenant_id: reconcileTenant ? Number(reconcileTenant) : undefined,
+                  user_id: reconcileUser ? Number(reconcileUser) : undefined,
+                })
+              }
+            >
+              {t('Reconcile')}
+            </Button>
+            {reconcileResult ? (
+              <span className='text-xs'>{reconcileResult}</span>
+            ) : null}
+          </div>
+        </section>
+
+        <section className='space-y-2'>
+          <div className='text-sm font-medium'>{t('Wallet holds')}</div>
+          {holds.length === 0 ? (
+            <p className='text-muted-foreground text-xs'>{t('No holds')}</p>
+          ) : (
+            <div className='space-y-2'>
+              {holds.map((hold) => (
+                <div
+                  key={hold.id}
+                  className='space-y-1 rounded-md border p-2 text-xs'
+                >
+                  <div className='flex flex-wrap items-center gap-2'>
+                    <span>
+                      #{hold.id} · {t('Tenant ID')}: {hold.tenant_id} ·{' '}
+                      {t('User ID')}: {hold.user_id}
+                    </span>
+                    <Badge variant='outline'>{hold.status}</Badge>
+                    <span>
+                      {t('Discrepancy')}: {hold.discrepancy_quota}
+                    </span>
+                    <span className='text-muted-foreground'>{hold.reason}</span>
+                    {hold.status === 'pending' || hold.status === 'frozen' ? (
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        className='h-6 px-2 text-xs'
+                        onClick={() => setResolveTarget(hold.id)}
+                      >
+                        {t('Resolve')}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {resolveTarget === hold.id ? (
+                    <div className='flex flex-wrap items-end gap-2 pt-1'>
+                      <div className='space-y-1'>
+                        <Label className='text-xs'>{t('Reason')}</Label>
+                        <Input
+                          className='h-7 w-48'
+                          value={resolveReason}
+                          onChange={(event) =>
+                            setResolveReason(event.target.value)
+                          }
+                        />
+                      </div>
+                      <div className='space-y-1'>
+                        <Label className='text-xs'>
+                          {t('Adjustment note')}
+                        </Label>
+                        <Input
+                          className='h-7 w-56'
+                          value={resolveNote}
+                          onChange={(event) =>
+                            setResolveNote(event.target.value)
+                          }
+                        />
+                      </div>
+                      <Button
+                        size='sm'
+                        className='h-7 px-2 text-xs'
+                        disabled={resolveMutation.isPending}
+                        onClick={() =>
+                          resolveMutation.mutate({
+                            id: hold.id,
+                            reason: resolveReason,
+                            note: resolveNote,
+                          })
+                        }
+                      >
+                        {t('Confirm')}
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </CardContent>
+    </Card>
+  )
+}

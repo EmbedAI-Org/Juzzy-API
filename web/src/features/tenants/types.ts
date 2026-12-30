@@ -220,11 +220,81 @@ export interface TenantReport {
   used_quota_sum: number
 }
 
-export interface TenantModelRow {
+export type TenantModelStatus = 'listed' | 'hidden' | 'delisted'
+
+export interface TenantModelSource {
+  id?: number
+  tenant_id?: number
   model_name?: string
+  provider_tenant_id: number
+  status: string
+  platform_auto_dispatch?: boolean
+  accept_confirm_ref?: string
+  confirm_by?: number
+  confirmed_at?: number | null
+}
+
+export interface ModelAccessDecision {
+  allowed: boolean
+  displayable: boolean
+  status?: string
+  reason?: string
+  status_version?: number
+  pricing_version?: number
+  provider_tenant_ids?: number[]
+  root_locked?: boolean
+}
+
+export interface TenantModelUpdatePayload {
+  status: TenantModelStatus
+  status_reason?: string
+  sort_order?: number
+  display_text?: string
+  source_policy?: string
+  version?: number
+  root_locked?: boolean
+}
+
+export interface TenantModelSourcePayload {
+  status: string
+  platform_auto_dispatch?: boolean
+  accept_confirm_ref?: string
+  confirm_by?: number
+}
+
+export interface TenantModelRow {
+  model_name: string
   model?: string
   description?: string
+  icon?: string
+  tags?: string
+  global_status?: number
+  status: TenantModelStatus
+  root_locked: boolean
+  status_reason?: string
+  sort_order?: number
+  display_text?: string
+  source_policy?: string
+  version: number
+  sources: TenantModelSource[]
+  access?: ModelAccessDecision | null
   [key: string]: unknown
+}
+
+export interface TenantChannelRow {
+  id: number
+  name: string
+  type: number
+  status: number
+  models: string
+  group?: string
+  base_url?: string | null
+  priority?: number | null
+  weight?: number | null
+  remark?: string | null
+  provider_tenant_id: number
+  used_quota?: number
+  created_time?: number
 }
 
 export interface PagedResult<T> {

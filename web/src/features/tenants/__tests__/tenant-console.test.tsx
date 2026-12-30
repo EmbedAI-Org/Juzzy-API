@@ -30,9 +30,17 @@ const getTenantSettings = vi.fn()
 const updateTenantSettings = vi.fn()
 
 vi.mock('../api', () => ({
+  createTenantChannel: vi.fn(),
+  deleteAdminTenantModelSource: vi.fn(),
+  getAdminTenantModels: vi.fn(),
   getTenantBrand: vi.fn(),
   getTenantChannels: vi.fn(),
   getTenantModels: vi.fn(),
+  updateAdminTenantModel: vi.fn(),
+  updateTenantChannel: vi.fn(),
+  updateTenantChannelStatus: vi.fn(),
+  updateTenantModel: vi.fn(),
+  upsertAdminTenantModelSource: vi.fn(),
   getTenantRedemptions: vi.fn(),
   getTenantReports: vi.fn(),
   getTenantSettings: (...args: unknown[]) => getTenantSettings(...args),

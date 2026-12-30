@@ -9,9 +9,14 @@ import type {
   SettlementRulePayload,
   SettlementRuleView,
   Tenant,
+  TenantChannelRow,
   TenantDetail,
   TenantDomain,
   TenantModelRow,
+  TenantModelSource,
+  TenantModelSourcePayload,
+  TenantModelStatus,
+  TenantModelUpdatePayload,
   TenantOwnerAccountPayload,
   TenantOwnerAccountResult,
   TenantRedemptionRow,
@@ -264,9 +269,116 @@ export async function getTenantModels(): Promise<TenantModelRow[]> {
   return unwrap(res.data, 'Failed to load tenant models').items ?? []
 }
 
-export async function getTenantChannels(): Promise<Record<string, unknown>[]> {
-  const res = await api.get<ApiEnvelope<{ items: Record<string, unknown>[] }>>(
+export async function updateTenantModel(
+  modelName: string,
+  payload: TenantModelUpdatePayload
+): Promise<TenantModelRow> {
+  const res = await api.put<ApiEnvelope<{ item: TenantModelRow }>>(
+    `/api/tenant/models/${encodeURIComponent(modelName)}`,
+    payload
+  )
+  return unwrap(res.data, 'Failed to update tenant model').item
+}
+
+export async function getTenantChannels(): Promise<TenantChannelRow[]> {
+  const res = await api.get<ApiEnvelope<{ items: TenantChannelRow[] }>>(
     '/api/tenant/channels'
   )
   return unwrap(res.data, 'Failed to load tenant channels').items ?? []
 }
+
+export interface TenantChannelPayload {
+  name?: string
+  type?: number
+  base_url?: string
+  key?: string
+  models?: string
+  group?: string
+  priority?: number
+  weight?: number
+  remark?: string
+  status?: number
+}
+
+export async function createTenantChannel(
+  payload: TenantChannelPayload
+): Promise<TenantChannelRow> {
+  const res = await api.post<ApiEnvelope<{ channel: TenantChannelRow }>>(
+    '/api/tenant/channels',
+    payload
+  )
+  return unwrap(res.data, 'Failed to create channel').channel
+}
+
+export async function updateTenantChannel(
+  id: number,
+  payload: TenantChannelPayload
+): Promise<TenantChannelRow> {
+  const res = await api.put<ApiEnvelope<{ channel: TenantChannelRow }>>(
+    `/api/tenant/channels/${id}`,
+    payload
+  )
+  return unwrap(res.data, 'Failed to update channel').channel
+}
+
+export async function updateTenantChannelStatus(
+  id: number,
+  status: number
+): Promise<{ changed: boolean }> {
+  const res = await api.post<ApiEnvelope<{ changed: boolean }>>(
+    `/api/tenant/channels/${id}/status`,
+    { status }
+  )
+  return unwrap(res.data, 'Failed to update channel status')
+}
+
+// ---------------------------------------------------------------------------
+// Root tenant model administration APIs
+// ---------------------------------------------------------------------------
+
+export async function getAdminTenantModels(
+  tenantId: number
+): Promise<TenantModelRow[]> {
+  const res = await api.get<ApiEnvelope<{ items: TenantModelRow[] }>>(
+    `/api/admin/tenants/${tenantId}/models`
+  )
+  return unwrap(res.data, 'Failed to load tenant models').items ?? []
+}
+
+export async function updateAdminTenantModel(
+  tenantId: number,
+  modelName: string,
+  payload: TenantModelUpdatePayload
+): Promise<TenantModelRow> {
+  const res = await api.put<ApiEnvelope<{ item: TenantModelRow }>>(
+    `/api/admin/tenants/${tenantId}/models/${encodeURIComponent(modelName)}`,
+    payload
+  )
+  return unwrap(res.data, 'Failed to update tenant model').item
+}
+
+export async function upsertAdminTenantModelSource(
+  tenantId: number,
+  modelName: string,
+  providerTenantId: number,
+  payload: TenantModelSourcePayload
+): Promise<TenantModelSource> {
+  const res = await api.post<ApiEnvelope<{ source: TenantModelSource }>>(
+    `/api/admin/tenants/${tenantId}/models/${encodeURIComponent(modelName)}/sources/${providerTenantId}`,
+    payload
+  )
+  return unwrap(res.data, 'Failed to update model source').source
+}
+
+export async function deleteAdminTenantModelSource(
+  tenantId: number,
+  modelName: string,
+  providerTenantId: number
+): Promise<void> {
+  const res = await api.delete<ApiEnvelope<{ deleted: boolean }>>(
+    `/api/admin/tenants/${tenantId}/models/${encodeURIComponent(modelName)}/sources/${providerTenantId}`
+  )
+  unwrap(res.data, 'Failed to remove model source')
+}
+
+export type { TenantModelStatus }

@@ -20,6 +20,7 @@ import { PlaygroundChat } from './components/chat/playground-chat'
 import { PlaygroundInput } from './components/input/playground-input'
 import {
   useChatHandler,
+  usePlaygroundCenters,
   usePlaygroundConversation,
   usePlaygroundOptions,
   usePlaygroundState,
@@ -73,6 +74,11 @@ export function Playground() {
     setModels,
     updateConfig,
   })
+  const { centers, showCenterSelector } = usePlaygroundCenters({
+    model: config.model,
+    center: config.center,
+    updateConfig,
+  })
 
   return (
     <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
@@ -108,6 +114,10 @@ export function Playground() {
           onConfigChange={updateConfig}
           onClearMessages={handleClearMessages}
           onModelChange={(value) => updateConfig('model', value)}
+          centers={centers}
+          showCenterSelector={showCenterSelector}
+          centerValue={config.center}
+          onCenterChange={(value) => updateConfig('center', value)}
           onParameterEnabledChange={updateParameterEnabled}
           onStop={stopGeneration}
           onSubmit={handleSendMessage}

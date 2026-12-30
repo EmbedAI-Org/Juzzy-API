@@ -55,7 +55,9 @@ function getUserStorageKey(key: string): string | null {
     localStorage.removeItem(legacyKey)
   }
   const userId = useAuthStore.getState().auth.user?.id
-  return userId == null ? null : `${tenantScopedKey(key)}:${userId}`
+  return userId == null
+    ? null
+    : `${tenantScopedKey(key)}:${userId}:v${STORAGE_VERSION}`
 }
 
 function readStoredValue(baseKey: string): unknown | null {

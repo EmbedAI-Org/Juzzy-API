@@ -117,10 +117,17 @@ export interface ChatCompletionResponse {
   }
 }
 
+export interface ComputeCenterOption {
+  id: number
+  code: string
+  name: string
+}
+
 // Configuration types
 export interface PlaygroundConfig {
   model: string
   group: string
+  center: string
   temperature: number
   top_p: number
   max_tokens: number

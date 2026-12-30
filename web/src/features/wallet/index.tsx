@@ -30,6 +30,7 @@ import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialo
 import { RechargeFormCard } from './components/recharge-form-card'
 import { WalletLedgerCard } from './components/wallet-ledger-card'
 import { WalletStatsCard } from './components/wallet-stats-card'
+import { RootWalletAdmin } from './components/root-wallet-admin'
 import { PAYMENT_TYPES } from './constants'
 import {
   useTopupInfo,
@@ -313,6 +314,7 @@ export function Wallet(props: WalletProps) {
                 loading={ledgerLoading}
                 onPageChange={setLedgerPage}
               />
+              <RootWalletAdmin />
             </div>
           </div>
         </SectionPageLayout.Content>

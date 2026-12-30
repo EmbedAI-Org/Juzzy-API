@@ -36,6 +36,7 @@ export const MESSAGE_STATUS = {
 export const API_ENDPOINTS = {
   CHAT_COMPLETIONS: '/pg/chat/completions',
   USER_MODELS: '/api/user/models',
+  USER_MODEL_CENTERS: '/api/user/model-centers',
   USER_GROUPS: '/api/user/self/groups',
 } as const
 
@@ -47,6 +48,7 @@ export const DEFAULT_GROUP = 'default' as const
 export const DEFAULT_CONFIG: PlaygroundConfig = {
   model: 'gpt-4o',
   group: DEFAULT_GROUP,
+  center: '',
   temperature: 0.7,
   top_p: 1,
   max_tokens: 4096,
