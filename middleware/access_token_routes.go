@@ -81,6 +81,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/passkey/verify/finish":         accessTokenAnyRule,
 	"DELETE /api/user/passkey":                     accessTokenScopeRule("account_security:write"),
 	"GET /api/user/aff":                            accessTokenScopeRule("wallet:read"),
+	"GET /api/user/wallet/summary":                 accessTokenScopeRule("wallet:read"),
+	"GET /api/user/wallet/ledger":                  accessTokenScopeRule("wallet:read"),
 	"GET /api/user/topup/info":                     accessTokenScopeRule("wallet:read"),
 	"GET /api/user/topup/self":                     accessTokenScopeRule("wallet:read"),
 	"POST /api/user/topup":                         accessTokenScopeRule("wallet:write"),
@@ -326,6 +328,15 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/admin/tenants/:id/owners":                           accessTokenSessionRule,
 	"POST /api/admin/tenants/:id/settlement-rule":                  accessTokenSessionRule,
 	"DELETE /api/admin/tenants/:id/members/:userId":                accessTokenSessionRule,
+
+	// router/api-router.go: /api/admin/wallet (Root-only, session required)
+	"GET /api/admin/wallet/compensation-limits": accessTokenSessionRule,
+	"PUT /api/admin/wallet/compensation-limits": accessTokenSessionRule,
+	"GET /api/admin/wallet/compensations":       accessTokenSessionRule,
+	"POST /api/admin/wallet/compensations":      accessTokenSessionRule,
+	"GET /api/admin/wallet/holds":               accessTokenSessionRule,
+	"POST /api/admin/wallet/reconcile":          accessTokenSessionRule,
+	"POST /api/admin/wallet/holds/:id/resolve":  accessTokenSessionRule,
 
 	// router/relay-router.go
 	"POST /pg/chat/completions": accessTokenSessionRule,
