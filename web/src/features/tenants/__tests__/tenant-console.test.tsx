@@ -60,6 +60,8 @@ vi.mock('../api', () => ({
     getTenantPrepaidOrders(...args),
   getTenantRedemptions: (...args: unknown[]) => getTenantRedemptions(...args),
   getTenantReports: vi.fn(),
+  getTenantRevenueReport: vi.fn(),
+  downloadTenantRevenueReport: vi.fn(),
   refundTenantPrepaidOrder: (...args: unknown[]) =>
     refundTenantPrepaidOrder(...args),
   getTenantSettings: (...args: unknown[]) => getTenantSettings(...args),

@@ -370,3 +370,110 @@ func ReduceBillingReceivableGapTx(tx *gorm.DB, operationID string, cut int64, re
 	}
 	return applied, nil
 }
+
+// ReverseBillingReceivableRepayTx reverses part of a committed repayment
+// action (payment reversal). It restores the receivable outstanding amount and
+// the matching wallet debt remaining quota, and appends a reverse action that
+// points at the original repay action.
+func ReverseBillingReceivableRepayTx(tx *gorm.DB, originalActionID, quota int64, reversalKey, reason string) (int64, error) {
+	if tx == nil || originalActionID <= 0 || quota < 0 || strings.TrimSpace(reversalKey) == "" {
+		return 0, ErrBillingReceivableActionInvalid
+	}
+	var action BillingReceivableAction
+	if err := lockForUpdate(tx).First(&action, originalActionID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, ErrBillingReceivableActionInvalid
+		}
+		return 0, err
+	}
+	if action.ActionType != BillingReceivableActionRepay {
+		return 0, ErrBillingReceivableActionInvalid
+	}
+	var reversed int64
+	if err := tx.Model(&BillingReceivableAction{}).
+		Where("original_action_id = ? AND action_type = ?", action.Id, BillingReceivableActionReverse).
+		Select("COALESCE(SUM(quota), 0)").Scan(&reversed).Error; err != nil {
+		return 0, err
+	}
+	available := action.Quota - reversed
+	if available <= 0 {
+		return 0, ErrBillingReceivableActionConflict
+	}
+	if quota == 0 {
+		quota = available
+	}
+	take := min(quota, available)
+	var rec BillingReceivable
+	if err := lockForUpdate(tx).First(&rec, action.ReceivableId).Error; err != nil {
+		return 0, err
+	}
+	if rec.RepaidQuota < take {
+		return 0, ErrBillingReceivableInvalid
+	}
+	newOutstanding := rec.OutstandingQuota + take
+	newRepaid := rec.RepaidQuota - take
+	if newOutstanding+newRepaid+rec.WrittenOffQuota+rec.ReversedQuota != rec.OriginalQuota {
+		return 0, ErrBillingReceivableInvalid
+	}
+	result := tx.Model(&BillingReceivable{}).Where("id = ? AND version = ?", rec.Id, rec.Version).Updates(map[string]any{
+		"repaid_quota":      newRepaid,
+		"outstanding_quota": newOutstanding,
+		"version":           gorm.Expr("version + 1"),
+	})
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return 0, ErrBillingReceivableInvalid
+	}
+	reverseAction := &BillingReceivableAction{
+		TenantId:              rec.TenantId,
+		UserId:                rec.UserId,
+		ReceivableId:          rec.Id,
+		OperationId:           rec.OperationId,
+		ActionType:            BillingReceivableActionReverse,
+		SourceType:            "payment_reversal",
+		RequestKey:            reversalKey,
+		RequestHash:           billingReceivableActionHash("reverse_repay", rec.OperationId, rec.Id, action.Id, take),
+		LineNo:                0,
+		Quota:                 take,
+		OutstandingAfterQuota: newOutstanding,
+		OriginalActionId:      action.Id,
+		AdjustmentSequence:    action.AdjustmentSequence,
+		Reason:                reason,
+	}
+	if _, err := AppendBillingReceivableActionTx(tx, reverseAction); err != nil {
+		return 0, err
+	}
+	if tx.Migrator().HasTable(&WalletDebtReceivable{}) {
+		var debts []WalletDebtReceivable
+		if err := lockForUpdate(tx).
+			Where("operation_id = ? AND remaining_quota < principal_quota", rec.OperationId).
+			Order("id asc").Find(&debts).Error; err != nil {
+			return 0, err
+		}
+		left := take
+		for i := range debts {
+			if left <= 0 {
+				break
+			}
+			debt := &debts[i]
+			capacity := debt.PrincipalQuota - debt.RemainingQuota
+			if capacity <= 0 {
+				continue
+			}
+			add := min(left, capacity)
+			if err := tx.Model(&WalletDebtReceivable{}).Where("id = ?", debt.Id).Updates(map[string]any{
+				"remaining_quota": debt.RemainingQuota + add,
+				"status":          WalletDebtStatusOpen,
+			}).Error; err != nil {
+				return 0, err
+			}
+			left -= add
+		}
+		if left > 0 {
+			return 0, ErrBillingReceivableInvalid
+		}
+	}
+	return take, nil
+}

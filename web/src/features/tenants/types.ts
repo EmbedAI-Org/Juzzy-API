@@ -208,6 +208,132 @@ export interface TenantReport {
   used_quota_sum: number
 }
 
+export type RevenueReportView = 'events' | 'shares' | 'provider_entries'
+
+export interface RevenueReportScope {
+  is_root: boolean
+  tenant_id: number
+  tenant_type: TenantType | string
+}
+
+export interface RevenueReportQuery {
+  view?: RevenueReportView
+  customer_tenant_id?: number
+  provider_tenant_id?: number
+  beneficiary_id?: number
+  usage_period?: string
+  model_name?: string
+  event_type?: string
+  entry_type?: string
+  operation_id?: string
+  created_from?: number
+  created_to?: number
+  page?: number
+  page_size?: number
+}
+
+export interface RevenueEventReportRow {
+  id: number
+  operation_id: string
+  settlement_sequence: number
+  projection_seq: number
+  event_type: string
+  customer_tenant_id: number
+  provider_tenant_id: number
+  user_id: number
+  token_id: number
+  channel_id: number
+  model_name: string
+  usage_period: string
+  pre_consumed_quota: number
+  final_quota: number
+  amount: number
+  consumption_micro_minor: string
+  commissionable_amount: number
+  commissionable_micro_minor: string
+  currency: string
+  funding_source_detail: string
+  price_rule_snapshot: string
+  original_event_id: number | null
+  adjustment_reason: string
+  created_at: number
+}
+
+export interface RevenueShareReportRow {
+  id: number
+  event_id: number
+  operation_id: string
+  settlement_sequence: number
+  projection_seq: number
+  event_type: string
+  customer_tenant_id: number
+  provider_tenant_id: number
+  model_name: string
+  beneficiary_id: number
+  beneficiary_type: string
+  beneficiary_code: string
+  beneficiary_tenant_id: number | null
+  rule_item_id: number
+  ratio_bps: number
+  payable_micro_minor: string
+  usage_period: string
+  settlement_period: string | null
+  original_share_id: number | null
+  rule_snapshot: string
+  created_at: number
+}
+
+export interface RevenueProviderEntryReportRow {
+  id: number
+  operation_id: string
+  settlement_sequence: number
+  projection_seq: number
+  customer_tenant_id: number
+  provider_tenant_id: number
+  beneficiary_id: number
+  beneficiary_type: string
+  beneficiary_code: string
+  entry_type: string
+  rule_item_id: number
+  ratio_bps: number
+  amount_micro_minor: string
+  source_action_key: string
+  original_entry_id: number | null
+  settlement_period: string | null
+  usage_period: string
+  model_name: string
+  created_at: number
+}
+
+export interface RevenueReportSummary {
+  event_count: number
+  total_amount_quota: number
+  total_consumption_micro_minor: string
+  total_commissionable_amount_quota: number
+  total_commissionable_micro_minor: string
+  share_count: number
+  total_share_payable_micro_minor: string
+  provider_entry_count: number
+  debt_recovery_micro_minor: string
+  compensation_cost_micro_minor: string
+  total_provider_entry_micro_minor: string
+}
+
+export type RevenueReportRow =
+  | RevenueEventReportRow
+  | RevenueShareReportRow
+  | RevenueProviderEntryReportRow
+
+export interface RevenueReportResult {
+  scope: RevenueReportScope
+  filters: RevenueReportQuery
+  summary: RevenueReportSummary
+  items: RevenueReportRow[]
+  total: number
+  page: number
+  page_size: number
+}
+
 export type TenantModelStatus = 'listed' | 'hidden' | 'delisted'
 
 export interface TenantModelSource {

@@ -208,6 +208,38 @@ func StartBillingOperation(info *relaycommon.RelayInfo, estimatedQuota int64) (*
 			pid := info.RequestedProviderTenantId
 			op.RequestedProviderTenantId = &pid
 		}
+		if strings.TrimSpace(op.ModelName) != "" {
+			candidates := make([]int64, 0, 4)
+			requiredProvider := int64(0)
+			if info.RequestedProviderTenantId > 0 {
+				// An explicit compute-center request pins one provider.
+				candidates = append(candidates, info.RequestedProviderTenantId)
+				requiredProvider = info.RequestedProviderTenantId
+			} else {
+				if info.ProviderTenantId > 0 {
+					// The distributor already selected a concrete channel. Its
+					// supplying center must be covered before the operation is
+					// admitted; other authorized centers stay bookmarked for
+					// retries within this request.
+					candidates = append(candidates, info.ProviderTenantId)
+					requiredProvider = info.ProviderTenantId
+				}
+				if tx.Migrator().HasTable(&model.Tenant{}) && tx.Migrator().HasTable(&model.TenantModelSource{}) {
+					allowed, allowErr := model.AuthorizedProviderTenantIdsForModelTx(tx, tenantID, op.ModelName)
+					if allowErr != nil {
+						return allowErr
+					}
+					candidates = append(candidates, allowed...)
+				} else {
+					candidates = append(candidates, tenantID)
+				}
+			}
+			bookmarks, bookmarkErr := SelectCandidateRuleBookmarksTx(tx, tenantID, op.ModelName, candidates, requiredProvider, createdAt)
+			if bookmarkErr != nil {
+				return bookmarkErr
+			}
+			op.CandidateRuleBookmarks = model.EncodeCandidateRuleBookmarks(bookmarks)
+		}
 		if err := model.CreateBillingOperationTx(tx, &op); err != nil {
 			return err
 		}
@@ -409,6 +441,7 @@ func PrepareBillingOperationWithProvider(operationID string, actualQuota int64, 
 		actualQuota = 0
 	}
 	var out *model.BillingOperation
+	var freezeFailure error
 	err := model.DB.Transaction(func(tx *gorm.DB) error {
 		op, err := model.FindBillingOperationTx(tx, operationID, true)
 		if err != nil {
@@ -424,14 +457,19 @@ func PrepareBillingOperationWithProvider(operationID string, actualQuota int64, 
 		if usageSnapshot == "" {
 			usageSnapshot = fmt.Sprintf(`{"actual_quota":%d}`, actualQuota)
 		}
+		providerID := providerTenantID
+		if providerID <= 0 {
+			providerID = providerTenantIDForOperation(op, nil)
+		}
 		updates := map[string]any{
 			"status":         model.BillingOperationStatusSettling,
 			"actual_quota":   actualQuota,
 			"usage_snapshot": usageSnapshot,
 			"version":        gorm.Expr("version + 1"),
 		}
-		if providerTenantID > 0 && op.ProviderTenantId == nil {
-			updates["provider_tenant_id"] = providerTenantID
+		if providerID > 0 && op.ProviderTenantId == nil {
+			updates["provider_tenant_id"] = providerID
+			op.ProviderTenantId = &providerID
 		}
 		if err := tx.Model(&model.BillingOperation{}).Where("id = ?", op.Id).Updates(updates).Error; err != nil {
 			return err
@@ -439,10 +477,21 @@ func PrepareBillingOperationWithProvider(operationID string, actualQuota int64, 
 		op.Status = model.BillingOperationStatusSettling
 		op.ActualQuota = actualQuota
 		op.UsageSnapshot = usageSnapshot
+		if _, freezeErr := FreezeSettlementRuleAtFinalProviderTx(tx, op, providerID, op.CreatedAt); freezeErr != nil {
+			freezeFailure = freezeErr
+			op.FailureReason = freezeErr.Error()
+			_ = tx.Model(&model.BillingOperation{}).Where("id = ?", op.Id).Updates(map[string]any{
+				"failure_reason": freezeErr.Error(),
+				"version":        gorm.Expr("version + 1"),
+			}).Error
+		}
 		out = op
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	return out, freezeFailure
 }
 
 func loadOperationWalletAllocationsTx(tx *gorm.DB, operationID string) ([]model.WalletLotAllocation, error) {
@@ -613,6 +662,7 @@ func settlementSequenceFor(op *model.BillingOperation) int {
 func FinalizeBillingOperation(operationID string) (*model.BillingOperation, error) {
 	var finalized *model.BillingOperation
 	var userQuotaDelta int64
+	projectedSeq := -1
 	err := model.DB.Transaction(func(tx *gorm.DB) error {
 		user, op, err := lockUserAndBillingOperationTx(tx, operationID)
 		if err != nil {
@@ -628,6 +678,9 @@ func FinalizeBillingOperation(operationID string) (*model.BillingOperation, erro
 		}
 		if op.Status == model.BillingOperationStatusRefunding {
 			return ErrBillingOperationInvalidState
+		}
+		if strings.TrimSpace(op.ModelName) != "" && strings.TrimSpace(op.RuleSnapshot) == "" {
+			return model.ErrSettlementRuleFreezeMissing
 		}
 
 		rawActual := op.ActualQuota
@@ -786,32 +839,38 @@ func FinalizeBillingOperation(operationID string) (*model.BillingOperation, erro
 			}
 		}
 
-		payload, _ := common.Marshal(map[string]any{
-			"operation_id":          operationID,
-			"settlement_sequence":   seq,
-			"event_type":            model.BillingEventTypeFinal,
-			"amount":                charge,
-			"commissionable_amount": commissionable,
-			"final_quota":           charge,
-			"actual_quota":          charge,
-			"pre_consumed_quota":    op.PreConsumedQuota,
-			"funding_applied":       walletApplied,
-			"funding_gap":           fundingGap,
-			"provider_excess":       providerExcess,
-			"admission_mode":        op.AdmissionMode,
-			"provider_tenant_id":    op.ProviderTenantId,
-			"customer_tenant_id":    op.CustomerTenantId,
-			"user_id":               op.UserId,
-			"model_name":            op.ModelName,
-			"channel_id":            op.ChannelId,
-			"token_id":              op.TokenId,
-			"created_at":            op.CreatedAt,
-		})
-		outbox, err := model.CreateBillingOutboxTx(tx, operationID, seq, string(payload))
-		if err != nil {
+		fundingDetailRaw, _, detailErr := BuildFundingSourceDetailTx(tx, operationID, OperationQuotaPerUnit(op.PriceSnapshot))
+		if detailErr != nil {
+			return detailErr
+		}
+		providerID := providerTenantIDForOperation(op, nil)
+		payload := BillingOutboxPayload{
+			OperationId:          operationID,
+			SettlementSequence:   seq,
+			EventType:            model.BillingEventTypeFinal,
+			Amount:               charge,
+			CommissionableAmount: commissionable,
+			FinalQuota:           charge,
+			ActualQuota:          charge,
+			PreConsumedQuota:     op.PreConsumedQuota,
+			FundingApplied:       walletApplied,
+			FundingGap:           fundingGap,
+			ProviderExcess:       providerExcess,
+			AdmissionMode:        op.AdmissionMode,
+			ProviderTenantId:     &providerID,
+			CustomerTenantId:     op.CustomerTenantId,
+			UserId:               op.UserId,
+			ModelName:            op.ModelName,
+			ChannelId:            op.ChannelId,
+			TokenId:              op.TokenId,
+			CreatedAt:            op.CreatedAt,
+			FundingSourceDetail:  fundingDetailRaw,
+			PriceRuleSnapshot:    op.PriceSnapshot,
+		}
+		if _, err := model.CreateBillingOutboxTx(tx, operationID, seq, EncodeBillingOutboxPayload(payload)); err != nil {
 			return err
 		}
-		_ = outbox
+		projectedSeq = seq
 
 		if err := tx.Model(&model.BillingOperation{}).Where("id = ?", op.Id).Updates(map[string]any{
 			"status":                      model.BillingOperationStatusFinalized,
@@ -851,6 +910,9 @@ func FinalizeBillingOperation(operationID string) (*model.BillingOperation, erro
 	}
 	if finalized != nil && finalized.Status == model.BillingOperationStatusFinalized {
 		_ = applyBillingCompensation(operationID, finalized.ActualQuota)
+	}
+	if projectedSeq >= 0 && finalized != nil && finalized.Status == model.BillingOperationStatusFinalized {
+		_ = ProjectPendingBillingOutboxByOperationSeq(operationID, projectedSeq)
 	}
 	return finalized, err
 }
@@ -1061,6 +1123,7 @@ func AdjustFinalizedBillingOperation(operationID string, actualQuota int64, reas
 func adjustFinalizedBillingOperationTx(operationID string, actualQuota int64, reason string) (*model.BillingOperation, error) {
 	var result *model.BillingOperation
 	var userQuotaDelta int64
+	projectedSeq := -1
 	err := model.DB.Transaction(func(tx *gorm.DB) error {
 		user, op, err := lockUserAndBillingOperationTx(tx, operationID)
 		if err != nil {
@@ -1070,150 +1133,318 @@ func adjustFinalizedBillingOperationTx(operationID string, actualQuota int64, re
 			result = op
 			return nil
 		}
-		if actualQuota == op.ActualQuota {
-			result = op
-			return nil
-		}
-
-		oldActual := op.ActualQuota
-		oldApplied := op.FundingAppliedQuota
-		oldGap := op.FundingGapQuota
-		seq := settlementSequenceFor(op)
-		charge := actualQuota
-		providerExcess := int64(0)
-		newApplied := oldApplied
-		newGap := oldGap
-		walletDelta := int64(0)
-		quotaBefore := user.Quota
-		var moveAllocs []model.WalletLotAllocation
-
-		if actualQuota > oldActual {
-			delta := actualQuota - oldActual
-			available := max(int64(0), user.Quota)
-			payable := min(delta, available)
-			providerExcess = delta - payable
-			charge = oldActual + payable
-			if payable > 0 {
-				allocs, err := debitOperationWalletTx(tx, op.CustomerTenantId, op.UserId, operationID, payable, model.WalletActionSettleDebit)
-				if err != nil {
-					return err
-				}
-				moveAllocs = allocs
-				walletDelta = payable
-				newApplied = oldApplied + payable
-			}
-		} else {
-			reduce := oldActual - actualQuota
-			if oldGap > 0 {
-				gapCut := min(reduce, oldGap)
-				appliedGapCut, err := model.ReduceBillingReceivableGapTx(tx, op.OperationId, gapCut, seq, reason)
-				if err != nil {
-					return err
-				}
-				newGap -= appliedGapCut
-				reduce -= appliedGapCut
-			}
-			refund := min(reduce, oldApplied)
-			if refund > 0 {
-				allocs, err := loadOperationWalletAllocationsTx(tx, operationID)
-				if err != nil {
-					return err
-				}
-				refunded, err := refundOperationWalletWithActionTx(tx, op.CustomerTenantId, op.UserId, operationID, refund, allocs, model.WalletActionSettleRefund)
-				if err != nil {
-					return err
-				}
-				if allocationsTotal(refunded) < refund {
-					return model.ErrWalletProjectionMismatch
-				}
-				moveAllocs = refunded
-				walletDelta = -refund
-				newApplied = oldApplied - refund
-				charge = oldActual - (oldGap - newGap) - refund
-			} else {
-				charge = oldActual - (oldGap - newGap)
-			}
-		}
-
-		if len(moveAllocs) > 0 {
-			for _, alloc := range moveAllocs {
-				ref := ""
-				if alloc.LotId > 0 {
-					ref = strconv.FormatInt(alloc.LotId, 10)
-				}
-				if walletDelta < 0 {
-					if _, err := model.AppendBillingFundingMovementTx(tx, operationID, model.BillingMovementAdjustment, alloc.SourceType, ref, actualQuota-oldActual, alloc.Quota, alloc.CommissionableQuota); err != nil {
-						return err
-					}
-				} else {
-					if _, err := model.AppendBillingFundingMovementTx(tx, operationID, model.BillingMovementAdjustment, alloc.SourceType, ref, actualQuota-oldActual, -alloc.Quota, -alloc.CommissionableQuota); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		if walletDelta != 0 {
-			quotaAfter, err := readUserQuotaTx(tx, op.UserId)
-			if err != nil {
-				return err
-			}
-			userQuotaDelta = quotaAfter - quotaBefore
-		}
-
-		commissionable, err := operationCommissionableTx(tx, operationID)
+		res, delta, seq, changed, err := applyFinalizedBillingAdjustmentInTx(tx, user, op, actualQuota, reason)
 		if err != nil {
 			return err
 		}
-		if commissionable > newApplied {
-			commissionable = newApplied
+		result = res
+		userQuotaDelta = delta
+		if changed {
+			projectedSeq = seq
 		}
-		if commissionable < 0 {
-			commissionable = 0
-		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	postFinalizedBillingMutation(result, userQuotaDelta, projectedSeq, operationID, "billing operation adjustment")
+	return result, nil
+}
 
-		eventType := model.BillingEventTypeAdjustment
-		amountDelta := charge - oldActual
-		if amountDelta < 0 {
-			eventType = model.BillingEventTypeRefund
+// postFinalizedBillingMutation performs the post-commit side effects shared by
+// late quota adjustments and commissionable attribute corrections.
+func postFinalizedBillingMutation(result *model.BillingOperation, userQuotaDelta int64, projectedSeq int, operationID, cacheReason string) {
+	if result != nil && userQuotaDelta != 0 {
+		model.SyncUserQuotaCacheDelta(result.UserId, userQuotaDelta, cacheReason)
+	}
+	if result != nil && result.Status == model.BillingOperationStatusFinalized {
+		_ = applyBillingCompensation(operationID, result.ActualQuota)
+	}
+	if projectedSeq >= 0 && result != nil && result.Status == model.BillingOperationStatusFinalized {
+		_ = ProjectPendingBillingOutboxByOperationSeq(operationID, projectedSeq)
+	}
+}
+
+// applyFinalizedBillingAdjustmentInTx applies a late quota adjustment inside an
+// existing transaction that already holds the user and operation row locks.
+func applyFinalizedBillingAdjustmentInTx(tx *gorm.DB, user *model.User, op *model.BillingOperation, actualQuota int64, reason string) (*model.BillingOperation, int64, int, bool, error) {
+	if strings.TrimSpace(op.ModelName) != "" && strings.TrimSpace(op.RuleSnapshot) == "" {
+		return nil, 0, -1, false, model.ErrSettlementRuleFreezeMissing
+	}
+	oldActual := op.ActualQuota
+	oldApplied := op.FundingAppliedQuota
+	oldGap := op.FundingGapQuota
+	seq := settlementSequenceFor(op)
+	charge := actualQuota
+	providerExcess := int64(0)
+	newApplied := oldApplied
+	newGap := oldGap
+	walletDelta := int64(0)
+	userQuotaDelta := int64(0)
+	quotaBefore := user.Quota
+	var moveAllocs []model.WalletLotAllocation
+
+	if actualQuota > oldActual {
+		delta := actualQuota - oldActual
+		available := max(int64(0), user.Quota)
+		payable := min(delta, available)
+		providerExcess = delta - payable
+		charge = oldActual + payable
+		if payable > 0 {
+			allocs, err := debitOperationWalletTx(tx, op.CustomerTenantId, op.UserId, op.OperationId, payable, model.WalletActionSettleDebit)
+			if err != nil {
+				return nil, 0, -1, false, err
+			}
+			moveAllocs = allocs
+			walletDelta = payable
+			newApplied = oldApplied + payable
 		}
-		payload, _ := common.Marshal(map[string]any{
-			"operation_id":          operationID,
-			"settlement_sequence":   seq,
-			"event_type":            eventType,
-			"amount":                amountDelta,
-			"commissionable_amount": commissionable - op.CommissionableActualQuota,
-			"final_quota":           charge,
-			"actual_quota":          charge,
-			"pre_consumed_quota":    op.PreConsumedQuota,
-			"funding_applied":       newApplied,
-			"funding_gap":           newGap,
-			"provider_excess":       providerExcess,
-			"reason":                reason,
-			"admission_mode":        op.AdmissionMode,
-			"provider_tenant_id":    op.ProviderTenantId,
-			"customer_tenant_id":    op.CustomerTenantId,
-			"user_id":               op.UserId,
-			"model_name":            op.ModelName,
-			"channel_id":            op.ChannelId,
-			"token_id":              op.TokenId,
-			"created_at":            op.CreatedAt,
-		})
-		if _, err := model.CreateBillingOutboxTx(tx, operationID, seq, string(payload)); err != nil {
+	} else if actualQuota < oldActual {
+		reduce := oldActual - actualQuota
+		if oldGap > 0 {
+			gapCut := min(reduce, oldGap)
+			appliedGapCut, err := model.ReduceBillingReceivableGapTx(tx, op.OperationId, gapCut, seq, reason)
+			if err != nil {
+				return nil, 0, -1, false, err
+			}
+			newGap -= appliedGapCut
+			reduce -= appliedGapCut
+		}
+		refund := min(reduce, oldApplied)
+		if refund > 0 {
+			allocs, err := loadOperationWalletAllocationsTx(tx, op.OperationId)
+			if err != nil {
+				return nil, 0, -1, false, err
+			}
+			refunded, err := refundOperationWalletWithActionTx(tx, op.CustomerTenantId, op.UserId, op.OperationId, refund, allocs, model.WalletActionSettleRefund)
+			if err != nil {
+				return nil, 0, -1, false, err
+			}
+			if allocationsTotal(refunded) < refund {
+				return nil, 0, -1, false, model.ErrWalletProjectionMismatch
+			}
+			moveAllocs = refunded
+			walletDelta = -refund
+			newApplied = oldApplied - refund
+			charge = oldActual - (oldGap - newGap) - refund
+		} else {
+			charge = oldActual - (oldGap - newGap)
+		}
+	}
+
+	if len(moveAllocs) > 0 {
+		for _, alloc := range moveAllocs {
+			ref := ""
+			if alloc.LotId > 0 {
+				ref = strconv.FormatInt(alloc.LotId, 10)
+			}
+			if walletDelta < 0 {
+				if _, err := model.AppendBillingFundingMovementTx(tx, op.OperationId, model.BillingMovementAdjustment, alloc.SourceType, ref, actualQuota-oldActual, alloc.Quota, alloc.CommissionableQuota); err != nil {
+					return nil, 0, -1, false, err
+				}
+			} else {
+				if _, err := model.AppendBillingFundingMovementTx(tx, op.OperationId, model.BillingMovementAdjustment, alloc.SourceType, ref, actualQuota-oldActual, -alloc.Quota, -alloc.CommissionableQuota); err != nil {
+					return nil, 0, -1, false, err
+				}
+			}
+		}
+	}
+	if walletDelta != 0 {
+		quotaAfter, err := readUserQuotaTx(tx, op.UserId)
+		if err != nil {
+			return nil, 0, -1, false, err
+		}
+		userQuotaDelta = quotaAfter - quotaBefore
+	}
+
+	commissionable, err := operationCommissionableTx(tx, op.OperationId)
+	if err != nil {
+		return nil, 0, -1, false, err
+	}
+	if commissionable > newApplied {
+		commissionable = newApplied
+	}
+	if commissionable < 0 {
+		commissionable = 0
+	}
+
+	amountDelta := charge - oldActual
+	commissionableDelta := commissionable - op.CommissionableActualQuota
+	if amountDelta == 0 && commissionableDelta == 0 {
+		return op, userQuotaDelta, -1, false, nil
+	}
+
+	eventType := model.BillingEventTypeAdjustment
+	if amountDelta < 0 {
+		eventType = model.BillingEventTypeRefund
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "late quota adjustment"
+	}
+	fundingDetailRaw, _, detailErr := BuildFundingSourceDetailTx(tx, op.OperationId, OperationQuotaPerUnit(op.PriceSnapshot))
+	if detailErr != nil {
+		return nil, 0, -1, false, detailErr
+	}
+	providerID := providerTenantIDForOperation(op, nil)
+	payload := BillingOutboxPayload{
+		OperationId:          op.OperationId,
+		SettlementSequence:   seq,
+		EventType:            eventType,
+		Amount:               amountDelta,
+		CommissionableAmount: commissionableDelta,
+		FinalQuota:           charge,
+		ActualQuota:          charge,
+		PreConsumedQuota:     op.PreConsumedQuota,
+		FundingApplied:       newApplied,
+		FundingGap:           newGap,
+		ProviderExcess:       providerExcess,
+		Reason:               reason,
+		AdmissionMode:        op.AdmissionMode,
+		ProviderTenantId:     &providerID,
+		CustomerTenantId:     op.CustomerTenantId,
+		UserId:               op.UserId,
+		ModelName:            op.ModelName,
+		ChannelId:            op.ChannelId,
+		TokenId:              op.TokenId,
+		CreatedAt:            op.CreatedAt,
+		FundingSourceDetail:  fundingDetailRaw,
+		PriceRuleSnapshot:    op.PriceSnapshot,
+	}
+	if _, err := model.CreateBillingOutboxTx(tx, op.OperationId, seq, EncodeBillingOutboxPayload(payload)); err != nil {
+		return nil, 0, -1, false, err
+	}
+
+	usageSnapshot := op.UsageSnapshot
+	if updated, err := common.Marshal(map[string]any{"actual_quota": charge, "reported_quota": actualQuota, "reason": reason}); err == nil {
+		usageSnapshot = string(updated)
+	}
+	if err := tx.Model(&model.BillingOperation{}).Where("id = ?", op.Id).Updates(map[string]any{
+		"status":                      model.BillingOperationStatusFinalized,
+		"actual_quota":                charge,
+		"funding_applied_quota":       newApplied,
+		"funding_gap_quota":           newGap,
+		"commissionable_actual_quota": commissionable,
+		"provider_excess_quota":       op.ProviderExcessQuota + providerExcess,
+		"usage_snapshot":              usageSnapshot,
+		"next_settlement_seq":         seq + 1,
+		"pending_settlement_sequence": nil,
+		"token_compensation_status":   model.BillingCompensationPending,
+		"stats_compensation_status":   model.BillingCompensationPending,
+		"compensation_updated_at":     time.Now().Unix(),
+		"version":                     gorm.Expr("version + 1"),
+	}).Error; err != nil {
+		return nil, 0, -1, false, err
+	}
+	op.Status = model.BillingOperationStatusFinalized
+	op.ActualQuota = charge
+	op.FundingAppliedQuota = newApplied
+	op.FundingGapQuota = newGap
+	op.CommissionableActualQuota = commissionable
+	op.ProviderExcessQuota += providerExcess
+	op.NextSettlementSeq = seq + 1
+	op.PendingSettlementSeq = nil
+	op.TokenCompensationStatus = model.BillingCompensationPending
+	op.StatsCompensationStatus = model.BillingCompensationPending
+	return op, userQuotaDelta, seq, true, nil
+}
+
+// AdjustFinalizedBillingOperationCommissionable applies an audited correction
+// to the commissionable attribute of a finalized operation without changing
+// total consumption. It writes an adjustment movement (zero applied delta), an
+// amount=0 adjustment event and the corresponding positive/negative shares.
+func AdjustFinalizedBillingOperationCommissionable(operationID string, targetCommissionable int64, reason string) (*model.BillingOperation, error) {
+	if model.DB == nil || operationID == "" {
+		return nil, model.ErrBillingOperationNotFound
+	}
+	if targetCommissionable < 0 {
+		return nil, ErrBillingProjectionInvalidAmount
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "commissionable attribute correction"
+	}
+	var result *model.BillingOperation
+	projectedSeq := -1
+	err := model.DB.Transaction(func(tx *gorm.DB) error {
+		_, op, err := lockUserAndBillingOperationTx(tx, operationID)
+		if err != nil {
 			return err
 		}
-
-		usageSnapshot := op.UsageSnapshot
-		if updated, err := common.Marshal(map[string]any{"actual_quota": charge, "reported_quota": actualQuota, "reason": reason}); err == nil {
-			usageSnapshot = string(updated)
+		if op.Status != model.BillingOperationStatusFinalized {
+			result = op
+			return nil
+		}
+		if strings.TrimSpace(op.ModelName) != "" && strings.TrimSpace(op.RuleSnapshot) == "" {
+			return model.ErrSettlementRuleFreezeMissing
+		}
+		delta := targetCommissionable - op.CommissionableActualQuota
+		if delta == 0 {
+			result = op
+			return nil
+		}
+		_, detail, err := BuildFundingSourceDetailTx(tx, operationID, OperationQuotaPerUnit(op.PriceSnapshot))
+		if err != nil {
+			return err
+		}
+		if targetCommissionable > op.FundingAppliedQuota || targetCommissionable > detail.paidConsumedQuota() {
+			return ErrBillingProjectionInvalidAmount
+		}
+		quotaPerUnit := OperationQuotaPerUnit(op.PriceSnapshot)
+		deltaMicro, err := QuotaToMicroMinor(delta, quotaPerUnit)
+		if err != nil {
+			return err
+		}
+		var priorCommMicro int64
+		if err := tx.Model(&model.RevenueEvent{}).
+			Where("operation_id = ?", operationID).
+			Select("COALESCE(SUM(commissionable_micro_minor), 0)").
+			Row().Scan(&priorCommMicro); err != nil {
+			return err
+		}
+		netCapMicro, err := operationNetCollectedCapMicroMinorTx(tx, operationID)
+		if err != nil {
+			return err
+		}
+		if err := commissionableMicroWithinNetCap(priorCommMicro, deltaMicro, netCapMicro); err != nil {
+			return err
+		}
+		if _, err := model.AppendBillingFundingMovementTx(tx, operationID, model.BillingMovementAdjustment, "", "", 0, 0, -delta); err != nil {
+			return err
+		}
+		seq := settlementSequenceFor(op)
+		fundingDetailRaw, _, err := BuildFundingSourceDetailTx(tx, operationID, OperationQuotaPerUnit(op.PriceSnapshot))
+		if err != nil {
+			return err
+		}
+		providerID := providerTenantIDForOperation(op, nil)
+		payload := BillingOutboxPayload{
+			OperationId:          operationID,
+			SettlementSequence:   seq,
+			EventType:            model.BillingEventTypeAdjustment,
+			Amount:               0,
+			CommissionableAmount: delta,
+			FinalQuota:           op.ActualQuota,
+			ActualQuota:          op.ActualQuota,
+			PreConsumedQuota:     op.PreConsumedQuota,
+			FundingApplied:       op.FundingAppliedQuota,
+			FundingGap:           op.FundingGapQuota,
+			Reason:               reason,
+			AdmissionMode:        op.AdmissionMode,
+			ProviderTenantId:     &providerID,
+			CustomerTenantId:     op.CustomerTenantId,
+			UserId:               op.UserId,
+			ModelName:            op.ModelName,
+			ChannelId:            op.ChannelId,
+			TokenId:              op.TokenId,
+			CreatedAt:            op.CreatedAt,
+			FundingSourceDetail:  fundingDetailRaw,
+			PriceRuleSnapshot:    op.PriceSnapshot,
+		}
+		if _, err := model.CreateBillingOutboxTx(tx, operationID, seq, EncodeBillingOutboxPayload(payload)); err != nil {
+			return err
 		}
 		if err := tx.Model(&model.BillingOperation{}).Where("id = ?", op.Id).Updates(map[string]any{
 			"status":                      model.BillingOperationStatusFinalized,
-			"actual_quota":                charge,
-			"funding_applied_quota":       newApplied,
-			"funding_gap_quota":           newGap,
-			"commissionable_actual_quota": commissionable,
-			"provider_excess_quota":       op.ProviderExcessQuota + providerExcess,
-			"usage_snapshot":              usageSnapshot,
+			"commissionable_actual_quota": targetCommissionable,
 			"next_settlement_seq":         seq + 1,
 			"pending_settlement_sequence": nil,
 			"token_compensation_status":   model.BillingCompensationPending,
@@ -1223,28 +1454,17 @@ func adjustFinalizedBillingOperationTx(operationID string, actualQuota int64, re
 		}).Error; err != nil {
 			return err
 		}
-		op.Status = model.BillingOperationStatusFinalized
-		op.ActualQuota = charge
-		op.FundingAppliedQuota = newApplied
-		op.FundingGapQuota = newGap
-		op.CommissionableActualQuota = commissionable
-		op.ProviderExcessQuota += providerExcess
+		op.CommissionableActualQuota = targetCommissionable
 		op.NextSettlementSeq = seq + 1
 		op.PendingSettlementSeq = nil
-		op.TokenCompensationStatus = model.BillingCompensationPending
-		op.StatsCompensationStatus = model.BillingCompensationPending
 		result = op
+		projectedSeq = seq
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if result != nil && userQuotaDelta != 0 {
-		model.SyncUserQuotaCacheDelta(result.UserId, userQuotaDelta, "billing operation adjustment")
-	}
-	if result != nil && result.Status == model.BillingOperationStatusFinalized {
-		_ = applyBillingCompensation(operationID, result.ActualQuota)
-	}
+	postFinalizedBillingMutation(result, 0, projectedSeq, operationID, "billing commissionable correction")
 	return result, nil
 }
 
@@ -1309,6 +1529,9 @@ func RunBillingMaintenanceOnce() {
 	}
 	if _, err := RecoverPendingBillingCompensations(100); err != nil {
 		common.SysLog(common.LogText("billing compensation recovery failed: %s", err.Error()))
+	}
+	if _, err := RunBillingProjectionPass(200); err != nil {
+		common.SysLog(common.LogText("billing revenue projection recovery failed: %s", err.Error()))
 	}
 }
 

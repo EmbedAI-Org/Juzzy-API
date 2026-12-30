@@ -878,6 +878,19 @@ func AllowedProviderTenantIdsForModel(tenantID int64, modelName string) ([]int64
 	return tenantImplicitSources(DB, tenantID, modelName)
 }
 
+// AllowedProviderTenantIdsForModelTx is the transaction-scoped variant of
+// AllowedProviderTenantIdsForModel used while creating a billing operation.
+func AllowedProviderTenantIdsForModelTx(tx *gorm.DB, tenantID int64, modelName string) ([]int64, error) {
+	return tenantImplicitSources(tx, tenantID, modelName)
+}
+
+// AuthorizedProviderTenantIdsForModelTx returns every provider tenant a
+// tenant is authorized to route a model to, including explicitly selectable
+// platform sources. Billing operations bookmark a rule for each candidate.
+func AuthorizedProviderTenantIdsForModelTx(tx *gorm.DB, tenantID int64, modelName string) ([]int64, error) {
+	return tenantAuthorizedSources(tx, tenantID, modelName)
+}
+
 // ListDiscoverableModelsForTenant returns model names that are displayable
 // (listed) for the tenant and available in the supplied groups. When group is
 // empty, all groups are considered.

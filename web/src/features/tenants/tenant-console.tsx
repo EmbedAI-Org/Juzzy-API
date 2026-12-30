@@ -50,6 +50,7 @@ import type {
 
 import { TenantChannelConsole } from './channel-console'
 import { TenantModelCatalog } from './model-catalog'
+import { RevenueReportPanel } from './revenue-report-panel'
 
 function formatValue(value: unknown): string {
   if (value === undefined || value === null) return ''
@@ -297,41 +298,46 @@ function ReportsSection() {
     queryFn: getTenantReports,
   })
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('Tenant Reports')}</CardTitle>
-      </CardHeader>
-      <CardContent className='grid gap-3 sm:grid-cols-3'>
-        {reportsQuery.isLoading ? (
-          <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
-        ) : (
-          <>
-            <div className='rounded-md border p-3'>
-              <div className='text-muted-foreground text-xs'>{t('Users')}</div>
-              <div className='text-lg font-medium'>
-                {reportsQuery.data?.user_count ?? 0}
+    <div className='space-y-4'>
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('Tenant Reports')}</CardTitle>
+        </CardHeader>
+        <CardContent className='grid gap-3 sm:grid-cols-3'>
+          {reportsQuery.isLoading ? (
+            <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
+          ) : (
+            <>
+              <div className='rounded-md border p-3'>
+                <div className='text-muted-foreground text-xs'>
+                  {t('Users')}
+                </div>
+                <div className='text-lg font-medium'>
+                  {reportsQuery.data?.user_count ?? 0}
+                </div>
               </div>
-            </div>
-            <div className='rounded-md border p-3'>
-              <div className='text-muted-foreground text-xs'>
-                {t('Balance')}
+              <div className='rounded-md border p-3'>
+                <div className='text-muted-foreground text-xs'>
+                  {t('Balance')}
+                </div>
+                <div className='text-lg font-medium'>
+                  {reportsQuery.data?.quota_sum ?? 0}
+                </div>
               </div>
-              <div className='text-lg font-medium'>
-                {reportsQuery.data?.quota_sum ?? 0}
+              <div className='rounded-md border p-3'>
+                <div className='text-muted-foreground text-xs'>
+                  {t('Used')}
+                </div>
+                <div className='text-lg font-medium'>
+                  {reportsQuery.data?.used_quota_sum ?? 0}
+                </div>
               </div>
-            </div>
-            <div className='rounded-md border p-3'>
-              <div className='text-muted-foreground text-xs'>
-                {t('Used')}
-              </div>
-              <div className='text-lg font-medium'>
-                {reportsQuery.data?.used_quota_sum ?? 0}
-              </div>
-            </div>
-          </>
-        )}
-      </CardContent>
-    </Card>
+            </>
+          )}
+        </CardContent>
+      </Card>
+      <RevenueReportPanel mode='tenant' />
+    </div>
   )
 }
 

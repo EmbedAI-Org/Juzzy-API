@@ -31,8 +31,70 @@ func setupBillingOperationTestDB(t *testing.T) (*gorm.DB, *model.Tenant, *model.
 		&model.BillingReceivable{},
 		&model.BillingReceivableAction{},
 		&model.BillingLastOrder{},
+		&model.TenantModelSource{},
+		&model.TenantSettlementScope{},
+		&model.TenantSettlementRule{},
+		&model.TenantSettlementBeneficiary{},
+		&model.TenantSettlementRuleItem{},
+		&model.RevenueEvent{},
+		&model.RevenueShare{},
+		&model.ProviderEntry{},
 	))
+	seedTestSettlementRule(t, db, tenant.Id, tenant.Id, nil, 10000)
 	return db, tenant, user
+}
+
+var testSettlementSeedCounter atomic.Int64
+
+// seedTestSettlementRule inserts an active settlement scope/rule for a tenant
+// and provider. modelName nil means the tenant default scope; ratios are
+// beneficiary ratios in basis points and must total 10000.
+func seedTestSettlementRule(t *testing.T, db *gorm.DB, tenantID, providerID int64, modelName *string, ratios ...int) *model.TenantSettlementRule {
+	t.Helper()
+	seq := testSettlementSeedCounter.Add(1)
+	total := 0
+	items := make([]model.TenantSettlementRuleItem, 0, len(ratios))
+	for i, ratio := range ratios {
+		total += ratio
+		beneficiary := model.TenantSettlementBeneficiary{
+			Type:   model.TenantSettlementBeneficiaryPlatform,
+			Code:   fmt.Sprintf("test-ben-%d-%d-%d-%d-%d", tenantID, providerID, seq, len(ratios), i),
+			Status: model.TenantSettlementBeneficiaryActive,
+		}
+		if providerID > 0 && i == 0 {
+			beneficiary.Type = model.TenantSettlementBeneficiaryComputeCenter
+			beneficiary.TenantId = &providerID
+		}
+		require.NoError(t, db.Create(&beneficiary).Error)
+		items = append(items, model.TenantSettlementRuleItem{BeneficiaryId: beneficiary.Id, RatioBps: ratio, SortOrder: i})
+	}
+	require.Equal(t, 10000, total, "test settlement rule ratios must total 10000")
+	ruleType := model.TenantSettlementScopeDefault
+	specificity := 0
+	scopeKey := fmt.Sprintf("test:%d:%d:%d:default", tenantID, providerID, seq)
+	if modelName != nil {
+		ruleType = model.TenantSettlementScopeModelProvider
+		specificity = 3
+		scopeKey = fmt.Sprintf("test:%d:%d:%d:model:%s", tenantID, providerID, seq, *modelName)
+	}
+	provider := providerID
+	scope := model.TenantSettlementScope{
+		TenantId:         tenantID,
+		ModelName:        modelName,
+		ProviderTenantId: &provider,
+		RuleType:         ruleType,
+		Specificity:      specificity,
+		Status:           model.TenantSettlementScopeStatusActive,
+		ScopeKey:         scopeKey,
+	}
+	require.NoError(t, db.Create(&scope).Error)
+	rule := model.TenantSettlementRule{ScopeId: scope.Id, ValidFrom: 0, Version: 1, Status: model.TenantSettlementRuleStatusActive}
+	require.NoError(t, db.Create(&rule).Error)
+	for i := range items {
+		items[i].RuleId = rule.Id
+		require.NoError(t, db.Create(&items[i]).Error)
+	}
+	return &rule
 }
 
 func creditTestWallet(t *testing.T, tenantID int64, userID int, sourceType, sourceKey string, netMinor, issuedQuota int64) {

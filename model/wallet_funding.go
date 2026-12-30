@@ -549,7 +549,11 @@ func repayOutstandingDebtTx(
 					FundingLotId:          fundingLotID,
 					AdjustmentSequence:    br.SettlementSequence,
 				}
-				if _, err := AppendBillingReceivableActionTx(tx, action); err != nil {
+				recordedAction, err := AppendBillingReceivableActionTx(tx, action)
+				if err != nil {
+					return 0, nil, err
+				}
+				if err := createDebtRecoveryOutboxTx(tx, br.OperationId, br.ProviderTenantId, recordedAction, take); err != nil {
 					return 0, nil, err
 				}
 				actionLine++

@@ -6,6 +6,8 @@ import type {
   CreateTenantPayload,
   DomainVerificationChallenge,
   PagedResult,
+  RevenueReportQuery,
+  RevenueReportResult,
   SettlementRulePayload,
   SettlementRuleView,
   Tenant,
@@ -243,6 +245,82 @@ export async function getTenantUsers(
 export async function getTenantReports(): Promise<TenantReport> {
   const res = await api.get<ApiEnvelope<TenantReport>>('/api/tenant/reports')
   return unwrap(res.data, 'Failed to load tenant reports')
+}
+
+function cleanRevenueReportParams(
+  params: RevenueReportQuery
+): Record<string, string | number> {
+  const cleaned: Record<string, string | number> = {}
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === '') continue
+    cleaned[key] = value as string | number
+  }
+  return cleaned
+}
+
+export async function getTenantRevenueReport(
+  params: RevenueReportQuery = {}
+): Promise<RevenueReportResult> {
+  const res = await api.get<ApiEnvelope<RevenueReportResult>>(
+    '/api/tenant/reports/ledger',
+    { params: cleanRevenueReportParams(params) }
+  )
+  return unwrap(res.data, 'Failed to load revenue report')
+}
+
+export async function getAdminRevenueReport(
+  params: RevenueReportQuery = {}
+): Promise<RevenueReportResult> {
+  const res = await api.get<ApiEnvelope<RevenueReportResult>>(
+    '/api/admin/revenue/reports',
+    { params: cleanRevenueReportParams(params) }
+  )
+  return unwrap(res.data, 'Failed to load revenue report')
+}
+
+function filenameFromContentDisposition(
+  header: unknown,
+  fallback: string
+): string {
+  if (typeof header !== 'string') return fallback
+  const match = /filename="?([^";]+)"?/i.exec(header)
+  return match?.[1] ?? fallback
+}
+
+function saveRevenueReportBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
+async function downloadRevenueReport(
+  url: string,
+  params: RevenueReportQuery
+): Promise<void> {
+  const res = await api.get<Blob>(url, {
+    params: cleanRevenueReportParams(params),
+    responseType: 'blob',
+  })
+  const filename = filenameFromContentDisposition(
+    res.headers?.['content-disposition'],
+    'revenue-report.csv'
+  )
+  saveRevenueReportBlob(res.data, filename)
+}
+
+export async function downloadTenantRevenueReport(
+  params: RevenueReportQuery = {}
+): Promise<void> {
+  await downloadRevenueReport('/api/tenant/reports/export', params)
+}
+
+export async function downloadAdminRevenueReport(
+  params: RevenueReportQuery = {}
+): Promise<void> {
+  await downloadRevenueReport('/api/admin/revenue/reports/export', params)
 }
 
 export async function getTenantModels(): Promise<TenantModelRow[]> {

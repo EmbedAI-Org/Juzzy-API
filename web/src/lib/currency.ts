@@ -635,3 +635,57 @@ export function formatLocalCurrencyAmount(
 
   return formatCurrencyValue(amount, merged, meta)
 }
+
+const MICRO_MINOR_SCALE = 100000000n
+
+/**
+ * Format a signed micro-minor amount (1e-8 CNY) as an exact CNY string.
+ *
+ * The value is processed as a decimal integer string / BigInt so it never
+ * passes through IEEE-754 Number, preserving 64-bit precision values such as
+ * 9007199254740993 and -9007199254740993.
+ */
+export function formatMicroMinorAmount(
+  value: string | null | undefined,
+  options?: CurrencyFormatOptions
+): string {
+  if (value == null) return '-'
+  const normalized = value.trim()
+  if (!/^-?\d+$/.test(normalized)) return '-'
+
+  const negative = normalized.startsWith('-')
+  const digits = negative ? normalized.slice(1) : normalized
+  const scaled = BigInt(digits)
+  const integer = scaled / MICRO_MINOR_SCALE
+  const fraction = (scaled % MICRO_MINOR_SCALE)
+    .toString()
+    .padStart(8, '0')
+    .replace(/0+$/, '')
+  const isZero = scaled === 0n
+
+  const merged = mergeOptions(options)
+  const locale = merged.locale
+  const groupedInteger = new Intl.NumberFormat(locale).format(integer)
+  const numberText =
+    fraction === '' ? groupedInteger : `${groupedInteger}.${fraction}`
+  const sign = negative && !isZero ? '-' : ''
+
+  if (!merged.showSymbol) return `${sign}${numberText}`
+
+  const { config } = getCurrencyDisplay()
+  const meta = getBillingDisplayMeta(config)
+  if (meta.kind === 'currency') {
+    const symbol = new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency: meta.currencyCode,
+      currencyDisplay: 'narrowSymbol',
+    })
+      .formatToParts(0)
+      .find((part) => part.type === 'currency')?.value
+    return symbol ? `${sign}${symbol}${numberText}` : `${sign}${numberText}`
+  }
+  if (meta.kind === 'custom') {
+    return `${sign}${meta.symbol} ${numberText}`
+  }
+  return `${sign}${numberText}`
+}

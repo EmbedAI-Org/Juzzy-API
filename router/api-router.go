@@ -254,6 +254,7 @@ func SetApiRouter(router *gin.Engine) {
 		registerAuthzRoutes(apiRouter)
 		registerTenantAdminRoutes(apiRouter)
 		registerTenantOwnerRoutes(apiRouter)
+		registerRevenueAdminRoutes(apiRouter)
 		adminUsersRoute := apiRouter.Group("/admin/users")
 		adminUsersRoute.Use(middleware.DisableCache(), middleware.RootAuth())
 		{

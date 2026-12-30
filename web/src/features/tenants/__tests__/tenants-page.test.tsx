@@ -22,6 +22,7 @@ const upsertSettlementRule = vi.fn()
 const bindTenantDomain = vi.fn()
 const getPlatformTenantBrand = vi.fn()
 const updatePlatformTenantBrand = vi.fn()
+const getAdminRevenueReport = vi.fn()
 
 vi.mock('../api', () => ({
   listTenants: (...args: unknown[]) => listTenants(...args),
@@ -43,7 +44,32 @@ vi.mock('../api', () => ({
     getPlatformTenantBrand(...args),
   updatePlatformTenantBrand: (...args: unknown[]) =>
     updatePlatformTenantBrand(...args),
+  getAdminRevenueReport: (...args: unknown[]) =>
+    getAdminRevenueReport(...args),
+  downloadAdminRevenueReport: vi.fn(),
 }))
+
+const emptyRevenueReport = {
+  scope: { is_root: true, tenant_id: 0, tenant_type: 'platform' },
+  filters: { view: 'events', page: 1, page_size: 20 },
+  summary: {
+    event_count: 0,
+    total_amount_quota: 0,
+    total_consumption_micro_minor: '0',
+    total_commissionable_amount_quota: 0,
+    total_commissionable_micro_minor: '0',
+    share_count: 0,
+    total_share_payable_micro_minor: '0',
+    provider_entry_count: 0,
+    debt_recovery_micro_minor: '0',
+    compensation_cost_micro_minor: '0',
+    total_provider_entry_micro_minor: '0',
+  },
+  items: [],
+  total: 0,
+  page: 1,
+  page_size: 20,
+}
 
 let client: QueryClient
 
@@ -89,6 +115,7 @@ beforeEach(() => {
     values: {},
     overrides: {},
   })
+  getAdminRevenueReport.mockResolvedValue(emptyRevenueReport)
   updatePlatformTenantBrand.mockResolvedValue({
     values: {},
     overrides: {},

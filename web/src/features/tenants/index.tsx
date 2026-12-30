@@ -68,6 +68,7 @@ import {
   tenantTypeLabel,
   beneficiaryTypeLabel,
 } from './labels'
+import { RevenueReportPanel } from './revenue-report-panel'
 import {
   ownerAccountUsernameSchema,
   ownerActivationPasswordSchema,
@@ -1118,6 +1119,10 @@ export function Tenants() {
           </Card>
 
           <div className='space-y-4'>{detailBody}</div>
+        </div>
+
+        <div className='mt-4'>
+          <RevenueReportPanel mode='root' />
         </div>
 
         {createOpen && (

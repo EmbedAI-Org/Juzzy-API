@@ -23,6 +23,9 @@ func CreditWalletWithLot(req model.CreditWalletLotRequest) (*model.CreditWalletL
 	if result != nil && !result.IdempotentReplay && result.WalletQuotaAdded > 0 {
 		model.SyncUserQuotaCacheDelta(req.UserId, result.WalletQuotaAdded, "wallet lot credit/refund")
 	}
+	if result != nil && model.BillingOperationsAvailable() {
+		_, _ = RunBillingProjectionPass(50)
+	}
 	return result, nil
 }
 
@@ -58,6 +61,9 @@ func RefundWalletLots(req model.RefundWalletLotsRequest) (*model.RefundWalletLot
 	}
 	if result != nil && !result.IdempotentReplay && result.WalletQuotaAdded > 0 {
 		model.SyncUserQuotaCacheDelta(req.UserId, result.WalletQuotaAdded, "wallet lot credit/refund")
+	}
+	if result != nil && model.BillingOperationsAvailable() {
+		_, _ = RunBillingProjectionPass(50)
 	}
 	return result, nil
 }
