@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -40,6 +41,118 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 	return filtered
 }
 
+func applyTenantPricing(c *gin.Context, pricing []model.Pricing) []model.Pricing {
+	tenantID := middleware.EntryTenantID(c)
+	if tenantID <= 0 {
+		return pricing
+	}
+	tenant, err := model.GetTenantById(tenantID)
+	if err != nil || tenant == nil {
+		return pricing
+	}
+	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	switch tenant.Type {
+	case model.TenantTypeDistributor:
+		out := make([]model.Pricing, len(pricing))
+		copy(out, pricing)
+		for i := range out {
+			resolved, resolveErr := service.ResolveTenantPrice(c.Request.Context(), service.TenantPriceRequest{
+				TenantID: tenantID, ModelName: out[i].ModelName, UserGroup: userGroup,
+			})
+			if resolveErr != nil {
+				continue
+			}
+			out[i].ProviderVariants = nil
+			out[i].BillingPluginVariants = nil
+			out[i].PricingVersion = resolved.PricingVersion
+			out[i].ModelPrice = resolved.ModelPrice
+			out[i].ModelRatio = resolved.ModelRatio
+			out[i].CompletionRatio = resolved.CompletionRatio
+			if resolved.UsePrice {
+				out[i].QuotaType = 1
+			}
+			if resolved.CacheRatio > 0 {
+				ratio := resolved.CacheRatio
+				out[i].CacheRatio = &ratio
+			}
+			if resolved.CreateCacheRatio > 0 {
+				ratio := resolved.CreateCacheRatio
+				out[i].CreateCacheRatio = &ratio
+			}
+			if resolved.ImageRatio > 0 {
+				ratio := resolved.ImageRatio
+				out[i].ImageRatio = &ratio
+			}
+			if resolved.AudioRatio > 0 {
+				ratio := resolved.AudioRatio
+				out[i].AudioRatio = &ratio
+			}
+			if resolved.AudioCompletionRatio > 0 {
+				ratio := resolved.AudioCompletionRatio
+				out[i].AudioCompletionRatio = &ratio
+			}
+			out[i].BillingMode = resolved.BillingMode
+			out[i].BillingExpr = resolved.BillingExpr
+		}
+		return out
+	case model.TenantTypePlatform:
+		out := make([]model.Pricing, len(pricing))
+		copy(out, pricing)
+		for i := range out {
+			decision, decisionErr := model.ResolveModelAccess(tenantID, out[i].ModelName)
+			if decisionErr != nil || decision == nil || len(decision.ProviderTenantIds) == 0 {
+				continue
+			}
+			variants := make([]model.PricingProviderVariant, 0, len(decision.ProviderTenantIds))
+			for _, providerID := range decision.ProviderTenantIds {
+				row, rowErr := model.GetTenantModelPricing(providerID, out[i].ModelName)
+				if rowErr != nil {
+					continue
+				}
+				config, configErr := model.ParseTenantPriceConfig(row.PriceConfig)
+				if configErr != nil || len(config) == 0 {
+					continue
+				}
+				variant := model.PricingProviderVariant{
+					ProviderTenantId: providerID,
+					ModelPrice:       out[i].ModelPrice,
+					ModelRatio:       out[i].ModelRatio,
+					CompletionRatio:  out[i].CompletionRatio,
+					BillingMode:      out[i].BillingMode,
+					BillingExpr:      out[i].BillingExpr,
+				}
+				if value, ok := config["ModelPrice"].(float64); ok {
+					variant.ModelPrice = value
+					variant.ModelRatio = 0
+				}
+				if value, ok := config["ModelRatio"].(float64); ok {
+					variant.ModelRatio = value
+					variant.ModelPrice = 0
+				}
+				if value, ok := config["CompletionRatio"].(float64); ok {
+					variant.CompletionRatio = value
+				}
+				if value, ok := config["billing_setting.billing_mode"].(string); ok {
+					variant.BillingMode = value
+				}
+				if value, ok := config["billing_setting.billing_expr"].(string); ok {
+					variant.BillingExpr = value
+				}
+				if provider, providerErr := model.GetTenantById(providerID); providerErr == nil {
+					variant.ProviderName = provider.Name
+				}
+				variants = append(variants, variant)
+			}
+			if len(variants) > 0 {
+				out[i].ProviderVariants = variants
+			}
+		}
+		return out
+	default:
+		return pricing
+	}
+}
+
 func GetPricing(c *gin.Context) {
 	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	usableGroup := service.GetUserUsableGroups(userGroup)
@@ -56,6 +169,7 @@ func GetPricing(c *gin.Context) {
 		}
 		pricing = filtered
 	}
+	pricing = applyTenantPricing(c, pricing)
 	groupRatio := ratio_setting.GetGroupRatioCopy()
 	for group := range groupRatio {
 		if _, ok := usableGroup[group]; !ok {

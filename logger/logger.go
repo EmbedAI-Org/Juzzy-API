@@ -127,8 +127,7 @@ func LogQuota(quota int64) string {
 	q := float64(quota)
 	switch operation_setting.GetQuotaDisplayType() {
 	case operation_setting.QuotaDisplayTypeCNY:
-		usd := q / float64(common.QuotaPerUnit)
-		cny := usd * operation_setting.USDExchangeRate
+		cny := q / float64(common.QuotaPerUnit)
 		return common.LogText("¥%.6f quota", cny)
 	case operation_setting.QuotaDisplayTypeCustom:
 		usd := q / float64(common.QuotaPerUnit)
@@ -153,8 +152,7 @@ func FormatQuota(quota int64) string {
 	q := float64(quota)
 	switch operation_setting.GetQuotaDisplayType() {
 	case operation_setting.QuotaDisplayTypeCNY:
-		usd := q / float64(common.QuotaPerUnit)
-		cny := usd * operation_setting.USDExchangeRate
+		cny := q / float64(common.QuotaPerUnit)
 		return fmt.Sprintf("¥%.6f", cny)
 	case operation_setting.QuotaDisplayTypeCustom:
 		usd := q / float64(common.QuotaPerUnit)

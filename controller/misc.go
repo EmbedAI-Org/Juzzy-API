@@ -115,9 +115,6 @@ func GetStatus(c *gin.Context) {
 
 		"password_login_encryption_enabled": common.PasswordLoginEncryptionEnabled,
 
-		"usd_exchange_rate": operation_setting.USDExchangeRate,
-		"price":             operation_setting.Price,
-
 		// 面板启用开关
 		"announcements_enabled": tenantSettingBool(c, "console.announcements_enabled", cs.AnnouncementsEnabled),
 		"faq_enabled":           tenantSettingBool(c, "console.faq_enabled", cs.FAQEnabled),

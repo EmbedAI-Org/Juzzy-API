@@ -78,6 +78,19 @@ func IsModelPricingOption(key string) bool {
 	return slices.Contains(modelPricingOptionKeys, key)
 }
 
+// optionKeyColWithDB returns the quoted key column for a database connection.
+// Tests may open a connection without running InitDB, so fall back to the
+// dialector name when the package-level column cache is empty.
+func optionKeyColWithDB(db *gorm.DB) string {
+	if commonKeyCol != "" {
+		return commonKeyCol
+	}
+	if db != nil && db.Dialector != nil && db.Dialector.Name() == "postgres" {
+		return `"key"`
+	}
+	return "`key`"
+}
+
 func ModelPricingVersion(values PricingValues) string {
 	encoded, _ := common.Marshal(values)
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
@@ -98,7 +111,7 @@ func defaultPricingMaps() map[string]map[string]any {
 
 func readModelPricingMaps(db *gorm.DB) (map[string]map[string]any, map[string]bool, []string, error) {
 	var rows []Option
-	if err := db.Where(commonKeyCol+" IN ?", modelPricingOptionKeys).Find(&rows).Error; err != nil {
+	if err := db.Where(optionKeyColWithDB(db)+" IN ?", modelPricingOptionKeys).Find(&rows).Error; err != nil {
 		return nil, nil, nil, err
 	}
 	values := defaultPricingMaps()
@@ -641,7 +654,7 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 			return ErrModelPricingConflict
 		}
 	}
-	return mutateModelPricingOptions(func(_ *gorm.DB, values map[string]map[string]any) error {
+	return mutateModelPricingOptions(func(tx *gorm.DB, values map[string]map[string]any) error {
 		defaults := defaultPricingMaps()
 		for _, change := range changes {
 			previous := modelPricingValues(values, change.ModelName)
@@ -657,6 +670,11 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 			}
 			replaceModelPricing(values, change.ModelName, pricing)
 		}
+		for _, change := range changes {
+			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, change.ModelName, effectiveModelPricing(values, change.ModelName), nil); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
@@ -664,7 +682,7 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 // UpdateModelPricingOptions keeps legacy single-option callers on the same
 // locking, validation and transaction path as the model-level API.
 func UpdateModelPricingOptions(updates map[string]string) error {
-	return mutateModelPricingOptions(func(_ *gorm.DB, values map[string]map[string]any) error {
+	return mutateModelPricingOptions(func(tx *gorm.DB, values map[string]map[string]any) error {
 		previous := maps.Clone(values)
 		names := make(map[string]bool)
 		for key, raw := range updates {
@@ -694,6 +712,11 @@ func UpdateModelPricingOptions(updates map[string]string) error {
 		}
 		for name := range names {
 			if err := validateModelPricing(name, modelPricingValues(values, name), modelPricingValues(previous, name)); err != nil {
+				return err
+			}
+		}
+		for name := range names {
+			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, name, effectiveModelPricing(values, name), nil); err != nil {
 				return err
 			}
 		}
@@ -735,9 +758,12 @@ func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any) 
 			if err != nil {
 				return err
 			}
-			if err := tx.Model(&Option{}).Where(commonKeyCol+" = ?", key).Update("value", string(encoded)).Error; err != nil {
+			if err := tx.Model(&Option{}).Where(optionKeyColWithDB(tx)+" = ?", key).Update("value", string(encoded)).Error; err != nil {
 				return err
 			}
+		}
+		if err := bumpSyncTopic(tx, SyncTopicTenantPricing); err != nil {
+			return err
 		}
 		committed = values
 		return nil

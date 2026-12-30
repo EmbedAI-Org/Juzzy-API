@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -31,6 +32,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// frozenTaskPricing keeps the first attempt's task pricing identity so retries
+// within the same request cannot switch to another expression or schema.
+type frozenTaskPricing struct {
+	exprStr     string
+	usageSchema map[string]jsplugin.UsageFieldSchema
+	snapshot    *billingexpr.BillingSnapshot
+}
+
 type TaskSubmitResult struct {
 	UpstreamTaskID string
 	TaskData       []byte
@@ -40,6 +49,18 @@ type TaskSubmitResult struct {
 	Immediate      *relaycommon.TaskInfo
 	PluginState    []byte
 	//PerCallPrice   types.PriceData
+}
+
+func taskUsageSchemaForPlugin(pinned jsplugin.PinnedPlugin, pluginKey, modelName, mappedModel string) map[string]jsplugin.UsageFieldSchema {
+	if pinned.Plugin != nil {
+		if schema, _ := pinned.Plugin.Meta.UsageForModels(mappedModel, modelName); len(schema) > 0 {
+			return schema
+		}
+		if schema, _ := pinned.Plugin.Meta.UsageForModel(modelName); len(schema) > 0 {
+			return schema
+		}
+	}
+	return service.ResolveTenantUsageSchema(pluginKey, modelName, mappedModel)
 }
 
 // ResolveOriginTask 处理基于已有任务的提交（remix / continuation）：
@@ -260,8 +281,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		}
 	}
 
-	// 4. 价格计算：基础模型价格。重试可能换了插件或渠道，每次尝试都重新定价，
-	//    不沿用上一次尝试的表达式快照。
+	// 4. 价格计算：基础模型价格。任务提交冻结最终表达式、版本、usage schema、
+	//    CNY 模型价、quota_per_unit、pricing_evaluated_at 与白名单请求上下文；
+	//    同一请求内的自动重试只允许进入兼容冻结表达式与 schema 的供应方。
 	info.OriginModelName = modelName
 	info.TieredBillingSnapshot = nil
 	var priceData types.PriceData
@@ -272,16 +294,56 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	if pinnedPlugin.Plugin != nil {
 		pluginKey = pinnedPlugin.Plugin.Meta.Key
 	}
-	exprStr, overridden, exists := billing_setting.ResolveTaskBillingExpr(pluginKey, modelName, info.UpstreamModelName)
-	useTiered := exists || billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeTieredExpr
+	taskTenantID := info.CustomerTenantId
+	if taskTenantID <= 0 {
+		taskTenantID = model.ResolvePlatformTenantId()
+	}
+	resolvedPrice, priceResolveErr := service.ResolveTenantPrice(c.Request.Context(), service.TenantPriceRequest{
+		TenantID:         taskTenantID,
+		ModelName:        modelName,
+		UserGroup:        info.UserGroup,
+		UsingGroup:       info.UsingGroup,
+		PluginKey:        pluginKey,
+		MappedModel:      info.UpstreamModelName,
+		ResolveModelName: true,
+	})
+	if priceResolveErr != nil {
+		return nil, service.TaskErrorWrapper(priceResolveErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+	}
+	usageSchema := taskUsageSchemaForPlugin(pinnedPlugin, pluginKey, modelName, info.UpstreamModelName)
+	if usageSchema == nil {
+		usageSchema = resolvedPrice.UsageSchema
+	}
+	frozenValue, hasFrozen := c.Get("task_frozen_pricing")
+	frozen, _ := frozenValue.(*frozenTaskPricing)
+	var exprStr string
+	var overridden, exists bool
+	if hasFrozen && frozen != nil {
+		if !service.TaskExprCompatibleOnModel(frozen.exprStr, usageSchema) {
+			return nil, service.TaskErrorWrapper(fmt.Errorf("task model %s retry provider %s is incompatible with the frozen billing expression and usage schema", modelName, pluginKey), "task_price_incompatible", http.StatusUnprocessableEntity, common.UpstreamAddresses(c)...)
+		}
+		exprStr, exists = frozen.exprStr, true
+	} else {
+		var resolveErr error
+		exprStr, overridden, exists, resolveErr = service.ResolveTaskPricingExpression(taskTenantID, pluginKey, modelName, info.UpstreamModelName)
+		if resolveErr != nil {
+			return nil, service.TaskErrorWrapper(resolveErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+		}
+	}
+	billingMode, modeErr := service.TenantBillingModeForModel(c.Request.Context(), taskTenantID, modelName)
+	if modeErr != nil {
+		return nil, service.TaskErrorWrapper(modeErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+	}
+	useTiered := exists || billingMode == billing_setting.BillingModeTieredExpr
 	// A plugin that also relays the model charges its chat requests with the
 	// model-level price. Its tasks share only a per-call price or a usage
 	// expression; any other price would charge them a chat price.
 	relaysModel := pinnedPlugin.Plugin != nil && pinnedPlugin.Plugin.Meta.RelaysModel(modelName)
-	if exists && !billing_setting.TaskPriceExpr(exprStr, overridden, relaysModel) {
+	if exists && !hasFrozen && !service.TaskPriceExprOnModel(exprStr, overridden, relaysModel) {
 		err = errors.New(i18n.T(c, i18n.MsgRelayTaskPriceNotConfigured, map[string]any{"Model": modelName, "Plugin": pluginKey}))
 		return nil, service.TaskErrorWrapper(err, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 	}
+	info.TaskUsageSchema = usageSchema
 	if useTiered {
 		provider, supported := adaptor.(channel.TaskUsageFactsProvider)
 		if billingexpr.UsesFixedPricing(exprStr) {
@@ -293,7 +355,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		sharedModel := pinnedPlugin.Generation.SharedModel(modelName) || pinnedPlugin.Generation.SharedModel(info.UpstreamModelName)
 		if sharedModel && pinnedPlugin.Plugin != nil {
 			schema, _ := pinnedPlugin.Plugin.Meta.UsageForModels(info.UpstreamModelName, modelName)
-			if !billing_setting.TaskExprCompatible(exprStr, schema) {
+			if !service.TaskExprCompatibleOnModel(exprStr, schema) {
 				return nil, service.TaskErrorWrapper(fmt.Errorf("task model %s pricing is not configured for plugin %s", modelName, pluginKey), "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 			}
 		}
@@ -306,7 +368,21 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		} else {
 			facts = provider.ExtractUsageFacts(c, info)
 		}
-		cost, trace, runErr := billingexpr.RunExprWithRequest(exprStr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
+		if err := service.ValidateTaskPricingBounds(modelName, resolvedPrice, exprStr, usageSchema); err != nil {
+			return nil, service.TaskErrorWrapper(err, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+		}
+		usedVars := billingexpr.UsedVarsByHash(exprStr, billingexpr.ExprHashString(exprStr))
+		requestInput, inputErr := helper.ResolveIncomingBillingExprRequestInput(c, info, usedVars["param"])
+		if inputErr != nil {
+			return nil, service.TaskErrorWrapper(inputErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+		}
+		evaluatedAt := time.Unix(resolvedPrice.PricingEvaluatedAt, 0)
+		requestInput.EvaluatedAt = &evaluatedAt
+		headers, params := billingexpr.RequestReferences(exprStr)
+		frozenContext := billingexpr.SnapshotRequestInput(requestInput, headers, params)
+		frozenContext.EvaluatedAt = &evaluatedAt
+		evalInput := billingexpr.RestoreRequestInput(frozenContext, facts)
+		cost, trace, runErr := billingexpr.RunExprByHashWithRequest(exprStr, billingexpr.ExprHashString(exprStr), billingexpr.TokenParams{}, evalInput)
 		if runErr != nil || cost < 0 {
 			if runErr == nil {
 				runErr = fmt.Errorf("negative task expression result")
@@ -314,10 +390,36 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			return nil, service.TaskErrorWrapper(runErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 		}
 		groupRatioInfo := helper.HandleGroupRatio(c, info)
-		quota, clamp := common.QuotaRoundChecked(cost * float64(common.QuotaPerUnit) * groupRatioInfo.GroupRatio)
+		quotaPerUnit := resolvedPrice.QuotaPerUnit
+		if quotaPerUnit <= 0 {
+			quotaPerUnit = int64(common.QuotaPerUnit)
+		}
+		quota, clamp := common.QuotaRoundChecked(cost * float64(quotaPerUnit) * groupRatioInfo.GroupRatio)
 		noteTaskQuotaClamp(info, clamp)
-		priceData = types.PriceData{Quota: quota, QuotaToPreConsume: quota, GroupRatioInfo: groupRatioInfo}
-		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: billing_setting.BillingModeTieredExpr, ModelName: modelName, ExprString: exprStr, ExprHash: billingexpr.ExprHashString(exprStr), GroupRatio: groupRatioInfo.GroupRatio, EstimatedQuotaBeforeGroup: cost * float64(common.QuotaPerUnit), EstimatedQuotaAfterGroup: quota, EstimatedTier: trace.MatchedTier, QuotaPerUnit: common.QuotaPerUnit, ExprVersion: billingexpr.ExprVersion(exprStr), TaskUsageBilling: true, UsageFacts: facts}
+		priceData = types.PriceData{Quota: quota, QuotaToPreConsume: quota, GroupRatioInfo: groupRatioInfo,
+			BillingMode: billing_setting.BillingModeTieredExpr, BillingExpr: exprStr,
+			PricingVersion: resolvedPrice.PricingVersion, TokenPricePolicyVersion: resolvedPrice.TokenPricePolicyVersion,
+			QuotaPerUnit: resolvedPrice.QuotaPerUnit, PricingEvaluatedAt: resolvedPrice.PricingEvaluatedAt}
+		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+			BillingMode:               billing_setting.BillingModeTieredExpr,
+			ModelName:                 modelName,
+			ExprString:                exprStr,
+			ExprHash:                  billingexpr.ExprHashString(exprStr),
+			GroupRatio:                groupRatioInfo.GroupRatio,
+			EstimatedQuotaBeforeGroup: cost * float64(quotaPerUnit),
+			EstimatedQuotaAfterGroup:  quota,
+			EstimatedTier:             trace.MatchedTier,
+			QuotaPerUnit:              quotaPerUnit,
+			ExprVersion:               billingexpr.ExprVersion(exprStr),
+			PricingEvaluatedAt:        resolvedPrice.PricingEvaluatedAt,
+			TokenPricePolicyVersion:   resolvedPrice.TokenPricePolicyVersion,
+			RequestContext:            &frozenContext,
+			TaskUsageBilling:          true,
+			UsageFacts:                facts,
+		}
+		if !hasFrozen {
+			c.Set("task_frozen_pricing", &frozenTaskPricing{exprStr: exprStr, usageSchema: usageSchema, snapshot: info.TieredBillingSnapshot})
+		}
 	} else {
 		priceData, err = helper.ModelPriceHelperPerCall(c, info)
 		if err == nil && relaysModel && !priceData.UsePrice {

@@ -776,7 +776,7 @@ func executeTaskSubmissionWith(
 		relayInfo.LastError = taskAPIError
 		decision := decideTaskRetry(c, taskErr, common.RetryTimes-retryParam.GetRetry())
 		service.RecordPolicyFailure(c, channel.Id, taskAPIError, decision)
-		if !taskErr.LocalError {
+		if !taskErr.LocalError && taskErr.Code != "task_price_incompatible" {
 			processChannelError(c,
 				*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey,
 					common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()),
@@ -846,15 +846,32 @@ func executeTaskSubmissionWith(
 	task.PrivateData.BillingSource = relayInfo.BillingSource
 	task.PrivateData.TokenId = relayInfo.TokenId
 	task.PrivateData.NodeName = common.NodeName
-	task.PrivateData.BillingContext = &model.TaskBillingContext{
-		ModelPrice:      relayInfo.PriceData.ModelPrice,
-		GroupRatio:      relayInfo.PriceData.GroupRatioInfo.GroupRatio,
-		ModelRatio:      relayInfo.PriceData.ModelRatio,
-		OtherRatios:     relayInfo.PriceData.OtherRatios(),
-		OriginModelName: relayInfo.OriginModelName,
-		PerCallBilling:  common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
-		TieredSnapshot:  relayInfo.TieredBillingSnapshot,
+	taskBillingContext := &model.TaskBillingContext{
+		ModelPrice:              relayInfo.PriceData.ModelPrice,
+		GroupRatio:              relayInfo.PriceData.GroupRatioInfo.GroupRatio,
+		ModelRatio:              relayInfo.PriceData.ModelRatio,
+		OtherRatios:             relayInfo.PriceData.OtherRatios(),
+		OriginModelName:         relayInfo.OriginModelName,
+		PerCallBilling:          common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
+		UsageSchema:             relayInfo.TaskUsageSchema,
+		QuotaPerUnit:            relayInfo.PriceData.QuotaPerUnit,
+		PricingEvaluatedAt:      relayInfo.PriceData.PricingEvaluatedAt,
+		TokenPricePolicyVersion: relayInfo.PriceData.TokenPricePolicyVersion,
+		TieredSnapshot:          relayInfo.TieredBillingSnapshot,
 	}
+	if taskBillingContext.QuotaPerUnit <= 0 {
+		taskBillingContext.QuotaPerUnit = int64(common.QuotaPerUnit)
+	}
+	if snap := relayInfo.TieredBillingSnapshot; snap != nil {
+		taskBillingContext.BillingExpr = snap.ExprString
+		taskBillingContext.BillingExprVersion = snap.ExprVersion
+		taskBillingContext.UsageSchema = relayInfo.TaskUsageSchema
+		taskBillingContext.QuotaPerUnit = snap.QuotaPerUnit
+		taskBillingContext.PricingEvaluatedAt = snap.PricingEvaluatedAt
+		taskBillingContext.TokenPricePolicyVersion = snap.TokenPricePolicyVersion
+		taskBillingContext.RequestContext = snap.RequestContext
+	}
+	task.PrivateData.BillingContext = taskBillingContext
 	task.Quota = result.Quota
 	task.Data = result.TaskData
 	if len(result.PluginState) > 0 {
@@ -1049,6 +1066,8 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 		stop.Reason, stop.Source = "attempt_budget_exhausted", "global"
 	case service.GetChannelConstraints(c).SuppressesRetry():
 		stop.Reason, stop.Source = "pinned_channel", "channel_constraint"
+	case taskErr.Code == "task_price_incompatible":
+		return retry
 	case taskErr.StatusCode == http.StatusTooManyRequests, taskErr.StatusCode == 307:
 		return retry
 	case taskErr.StatusCode/100 == 5:

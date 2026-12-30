@@ -17,7 +17,6 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -66,10 +65,10 @@ func setupChannelGapsTest(t *testing.T) {
 	t.Helper()
 	setupTaskPluginBindChannelTest(t)
 	service.InitHttpClient()
-	previousMemoryCache, previousInterval, previousRate := common.MemoryCacheEnabled, common.RequestInterval, operation_setting.USDExchangeRate
-	common.MemoryCacheEnabled, common.RequestInterval, operation_setting.USDExchangeRate = false, 0, 7.3
+	previousMemoryCache, previousInterval := common.MemoryCacheEnabled, common.RequestInterval
+	common.MemoryCacheEnabled, common.RequestInterval = false, 0
 	t.Cleanup(func() {
-		common.MemoryCacheEnabled, common.RequestInterval, operation_setting.USDExchangeRate = previousMemoryCache, previousInterval, previousRate
+		common.MemoryCacheEnabled, common.RequestInterval = previousMemoryCache, previousInterval
 	})
 }
 
@@ -239,10 +238,10 @@ func TestGapsUpdateChannelBalanceOfAPluginChannel(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(raw), &response))
 		require.True(t, response.Success, raw)
 		assert.Equal(t, []string{"/balance/token", "/balance"}, paths)
-		assert.InDelta(t, 1.0, response.Balance, 1e-9, "CNY converts at the exchange rate setting")
+		assert.InDelta(t, 7.3, response.Balance, 1e-9, "CNY balance is used without exchange-rate conversion")
 		assert.JSONEq(t, `{"amount":7.3,"currency":"CNY","unlimited":false,"windows":[]}`, string(response.BalanceDetail))
 		stored := storedGapsChannel(t, channel.Id)
-		assert.InDelta(t, 1.0, stored.Balance, 1e-9)
+		assert.InDelta(t, 7.3, stored.Balance, 1e-9)
 		assert.Positive(t, stored.BalanceUpdatedTime)
 		detail, err := common.Marshal(stored.GetBalanceDetail())
 		require.NoError(t, err)

@@ -22,9 +22,6 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
-
-	"github.com/shopspring/decimal"
 
 	"github.com/gin-gonic/gin"
 )
@@ -279,7 +276,7 @@ func updateChannelSiliconFlowBalance(channel *model.Channel) (float64, error) {
 	return balance, nil
 }
 
-func getDeepSeekBalanceUSD(response DeepSeekUsageResponse, usdExchangeRate float64) (float64, error) {
+func getDeepSeekBalanceCNY(response DeepSeekUsageResponse) (float64, error) {
 	var usdBalance *string
 	var cnyBalance *string
 
@@ -297,54 +294,33 @@ func getDeepSeekBalanceUSD(response DeepSeekUsageResponse, usdExchangeRate float
 		}
 	}
 
-	if usdBalance != nil {
-		balance, err := strconv.ParseFloat(*usdBalance, 64)
+	if cnyBalance != nil {
+		balanceCNY, err := strconv.ParseFloat(*cnyBalance, 64)
 		if err != nil {
 			return 0, err
 		}
-		if math.IsNaN(balance) || math.IsInf(balance, 0) {
-			return 0, errors.New("USD balance must be finite")
+		if math.IsNaN(balanceCNY) || math.IsInf(balanceCNY, 0) {
+			return 0, errors.New("CNY balance must be finite")
 		}
-		if balance < 0 {
-			return 0, errors.New("USD balance must be non-negative")
+		if balanceCNY < 0 {
+			return 0, errors.New("CNY balance must be non-negative")
 		}
-		if balance > 0 {
-			return balance, nil
-		}
+		return balanceCNY, nil
 	}
-	if cnyBalance == nil {
-		// An empty USD wallet is a valid balance. Only report a missing
-		// currency when the response carried neither USD nor CNY.
-		if usdBalance != nil {
-			return 0, nil
-		}
+	if usdBalance == nil {
 		return 0, errors.New("currency USD or CNY not found")
 	}
-	if math.IsNaN(usdExchangeRate) || math.IsInf(usdExchangeRate, 0) {
-		return 0, errors.New("USD exchange rate must be finite")
-	}
-	if usdExchangeRate <= 0 {
-		return 0, errors.New("USD exchange rate must be greater than zero")
-	}
-
-	balanceCNY, err := strconv.ParseFloat(*cnyBalance, 64)
+	balance, err := strconv.ParseFloat(*usdBalance, 64)
 	if err != nil {
 		return 0, err
 	}
-	if math.IsNaN(balanceCNY) || math.IsInf(balanceCNY, 0) {
-		return 0, errors.New("CNY balance must be finite")
+	if math.IsNaN(balance) || math.IsInf(balance, 0) {
+		return 0, errors.New("USD balance must be finite")
 	}
-	if balanceCNY < 0 {
-		return 0, errors.New("CNY balance must be non-negative")
+	if balance < 0 {
+		return 0, errors.New("USD balance must be non-negative")
 	}
-	balanceUSD := decimal.NewFromFloat(balanceCNY).Div(decimal.NewFromFloat(usdExchangeRate)).InexactFloat64()
-	if math.IsNaN(balanceUSD) || math.IsInf(balanceUSD, 0) {
-		return 0, errors.New("converted USD balance must be finite")
-	}
-	if balanceUSD < 0 {
-		return 0, errors.New("converted USD balance must be non-negative")
-	}
-	return balanceUSD, nil
+	return balance, nil
 }
 
 func updateChannelDeepSeekBalance(channel *model.Channel) (float64, error) {
@@ -358,7 +334,7 @@ func updateChannelDeepSeekBalance(channel *model.Channel) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	balance, err := getDeepSeekBalanceUSD(response, operation_setting.USDExchangeRate)
+	balance, err := getDeepSeekBalanceCNY(response)
 	if err != nil {
 		return 0, err
 	}
@@ -426,9 +402,8 @@ func updateChannelMoonshotBalance(channel *model.Channel) (float64, error) {
 		return 0, fmt.Errorf("failed to update moonshot balance, status: %v, code: %d, scode: %s", response.Status, response.Code, response.Scode)
 	}
 	availableBalanceCny := response.Data.AvailableBalance
-	availableBalanceUsd := decimal.NewFromFloat(availableBalanceCny).Div(decimal.NewFromFloat(operation_setting.Price)).InexactFloat64()
-	channel.UpdateBalance(availableBalanceUsd)
-	return availableBalanceUsd, nil
+	channel.UpdateBalance(availableBalanceCny)
+	return availableBalanceCny, nil
 }
 
 func updateChannelSub2APIBalance(channel *model.Channel) (float64, error) {

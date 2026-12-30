@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -19,9 +21,14 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+func serviceDBPtr() *gorm.DB   { return model.DB }
+func setServiceDB(db *gorm.DB) { model.DB = db }
 
 func TestModelPriceHelperTieredUsesPreloadedRequestInput(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -803,3 +810,101 @@ func (s *priceTestReservation) GetPreConsumedQuota() int64 { return s.held }
 func (s *priceTestReservation) Reserve(quota int64) error  { s.held = max(s.held, quota); return nil }
 
 func (s *priceTestReservation) ReserveBeforeSubmit(quota int64) error { return s.Reserve(quota) }
+
+func setupHelperPricingDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	prevDB := serviceDBPtr()
+	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared&_busy_timeout=5000", t.Name())), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	setServiceDB(db)
+	service.InvalidateTenantPricingCache()
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.Tenant{}, &model.TenantModelPricing{}, &model.ModelTokenPricePolicy{}, &model.SystemTask{}, &model.Channel{}))
+	t.Cleanup(func() {
+		setServiceDB(prevDB)
+		service.InvalidateTenantPricingCache()
+		_ = sqlDB.Close()
+	})
+	return db
+}
+
+func TestPriceReadViaResolver(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := setupHelperPricingDB(t)
+	require.NoError(t, db.Save(&model.Option{Key: "ModelRatio", Value: `{"m-resolver":0.5}`}).Error)
+	require.NoError(t, db.Save(&model.Option{Key: "ModelPrice", Value: `{}`}).Error)
+
+	platform := &model.Tenant{Code: "platform-h", Type: model.TenantTypePlatform, Name: "Platform", Status: model.TenantStatusEnabled}
+	require.NoError(t, db.Create(platform).Error)
+	center := &model.Tenant{Code: "center-h", Type: model.TenantTypeComputeCenter, Name: "Center", Status: model.TenantStatusEnabled}
+	require.NoError(t, db.Create(center).Error)
+	_, err := model.UpsertTenantModelPricing(center.Id, "m-resolver", `{"ModelPrice":3,"CompletionRatio":2}`, "", "")
+	require.NoError(t, err)
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	ctx.Set("group", "default")
+
+	platformInfo := &relaycommon.RelayInfo{
+		OriginModelName:  "m-resolver",
+		CustomerTenantId: platform.Id,
+		UserId:           1,
+		UserGroup:        "default",
+		UsingGroup:       "default",
+		StartTime:        time.Unix(1700000123, 0),
+	}
+	platformPrice, err := ModelPriceHelper(ctx, platformInfo, 1000, &types.TokenCountMeta{})
+	require.NoError(t, err)
+	assert.InDelta(t, 0.5, platformPrice.ModelRatio, 1e-9)
+	assert.EqualValues(t, 500, platformPrice.QuotaToPreConsume)
+	assert.EqualValues(t, 1700000123, platformPrice.PricingEvaluatedAt)
+
+	centerInfo := &relaycommon.RelayInfo{
+		OriginModelName:  "m-resolver",
+		CustomerTenantId: center.Id,
+		UserId:           1,
+		UserGroup:        "default",
+		UsingGroup:       "default",
+		StartTime:        time.Unix(1700000456, 0),
+	}
+	centerPrice, err := ModelPriceHelper(ctx, centerInfo, 1000, &types.TokenCountMeta{})
+	require.NoError(t, err)
+	assert.True(t, centerPrice.UsePrice)
+	assert.InDelta(t, 3.0, centerPrice.ModelPrice, 1e-9)
+	assert.EqualValues(t, 1_500_000, centerPrice.QuotaToPreConsume)
+	assert.EqualValues(t, 1700000456, centerPrice.PricingEvaluatedAt)
+	assert.NotEmpty(t, centerPrice.PricingVersion)
+}
+
+func TestCnyExpressionRegression(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	saved := map[string]string{}
+	require.NoError(t, config.GlobalConfig.SaveToDB(func(key, value string) error {
+		saved[key] = value
+		return nil
+	}))
+	t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(saved)) })
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode": `{"m-cny-expr":"tiered_expr","m-cny-fixed":"tiered_expr"}`,
+		"billing_setting.billing_expr": `{"m-cny-expr":"p * 1","m-cny-fixed":"tier(\"base\", fixed(2))"}`,
+	}))
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	ctx.Set("group", "default")
+
+	tokenInfo := &relaycommon.RelayInfo{OriginModelName: "m-cny-expr", UserGroup: "default", UsingGroup: "default"}
+	tokenPrice, err := ModelPriceHelper(ctx, tokenInfo, 1_000_000, &types.TokenCountMeta{})
+	require.NoError(t, err)
+	// 1 CNY per million tokens at QuotaPerUnit=500000 is 500000 quota.
+	assert.EqualValues(t, 500_000, tokenPrice.QuotaToPreConsume)
+
+	fixedInfo := &relaycommon.RelayInfo{OriginModelName: "m-cny-fixed", UserGroup: "default", UsingGroup: "default"}
+	fixedPrice, err := ModelPriceHelper(ctx, fixedInfo, 10, &types.TokenCountMeta{})
+	require.NoError(t, err)
+	// fixed(2) is 2 CNY = 1,000,000 quota, not a dollar amount.
+	assert.EqualValues(t, 1_000_000, fixedPrice.QuotaToPreConsume)
+}

@@ -108,28 +108,24 @@ func TestInitPlatformIdempotent(t *testing.T) {
 	require.NoError(t, fixture.db.Where(commonKeyCol+" = ?", "general_setting.quota_display_type").First(&currency).Error)
 	assert.Equal(t, operation_setting.QuotaDisplayTypeCNY, currency.Value)
 	var exchangeRate Option
-	require.NoError(t, fixture.db.Where(commonKeyCol+" = ?", "USDExchangeRate").First(&exchangeRate).Error)
-	assert.Equal(t, "1", exchangeRate.Value)
+	require.Error(t, fixture.db.Where(commonKeyCol+" = ?", "USDExchangeRate").First(&exchangeRate).Error)
 
 	// Simulate a fresh process loading the persisted options. CNY is the native
-	// display unit for a new deployment, so 500000 quota must be exactly ¥1.
+	// display unit for a new deployment, so 500000 quota is exactly ¥1.
 	savedConfigs := config.GlobalConfig.ExportAllConfigs()
-	oldExchangeRate := operation_setting.USDExchangeRate
 	common.OptionMapRWMutex.Lock()
 	oldOptions := common.OptionMap
 	common.OptionMap = make(map[string]string)
 	common.OptionMapRWMutex.Unlock()
 	t.Cleanup(func() {
 		require.NoError(t, config.GlobalConfig.LoadFromDB(savedConfigs))
-		operation_setting.USDExchangeRate = oldExchangeRate
 		common.OptionMapRWMutex.Lock()
 		common.OptionMap = oldOptions
 		common.OptionMapRWMutex.Unlock()
 	})
 	require.NoError(t, LoadOptionsFromDatabase())
 	assert.Equal(t, operation_setting.QuotaDisplayTypeCNY, operation_setting.GetQuotaDisplayType())
-	assert.Equal(t, 1.0, operation_setting.USDExchangeRate)
-	assert.Equal(t, 1.0, float64(common.QuotaPerUnit)/float64(common.QuotaPerUnit)*operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate))
+	assert.EqualValues(t, 500000, common.QuotaPerUnit)
 }
 
 func TestInitPlatformRejectsCorruptedDefaultRule(t *testing.T) {

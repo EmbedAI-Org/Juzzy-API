@@ -19,6 +19,7 @@ const (
 	SyncTopicPlugins        = "plugins"
 	SyncTopicOAuthProviders = "oauth_providers"
 	SyncTopicModels         = "models"
+	SyncTopicTenantPricing  = "tenant_pricing"
 )
 
 // syncTaskTypePrefix starts the type of every sync task; the topic follows.
@@ -144,4 +145,22 @@ func UpdateSyncTaskProgress(task *SystemTask, state any, errorMessage string) er
 			"error":      errorMessage,
 			"updated_at": common.GetTimestamp(),
 		}).Error
+}
+
+// SyncTopicTenantPricingRevision returns the newest sync task id for tenant
+// pricing. Nodes that lag behind the database revision must bypass cached
+// inherited prices and resolve directly from the database.
+func SyncTopicTenantPricingRevision() (int64, error) {
+	var newest SystemTask
+	err := DB.Select("id").Where("type = ?", SyncTaskType(SyncTopicTenantPricing)).Order("id desc").Limit(1).Find(&newest).Error
+	if err != nil {
+		return 0, err
+	}
+	return newest.ID, nil
+}
+
+// SyncTenantPricing is the exported transaction-aware revision bump used by
+// pricing writes outside the model package.
+func SyncTenantPricing(tx *gorm.DB) error {
+	return bumpSyncTopic(tx, SyncTopicTenantPricing)
 }

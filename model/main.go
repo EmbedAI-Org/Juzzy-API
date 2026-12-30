@@ -361,6 +361,7 @@ func migrateDB() error {
 		&TenantModel{},
 		&TenantModelSource{},
 		&TenantModelPricing{},
+		&ModelTokenPricePolicy{},
 		&ReferralRelationship{},
 		&EnterpriseProfile{},
 		&UserVerification{},

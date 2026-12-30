@@ -790,11 +790,9 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 	}
 }
 
-// A retry prices the plugin it lands on from scratch and holds that price
-// before the upstream sees the request. Plugin A fails upstream on the first
-// attempt; the retry runs on plugin B, pinned the way
-// SetupContextForSelectedChannel pins another candidate plugin's channel.
-func TestRelayTaskSubmitRetryRepricesAndReservesBeforeUpstream(t *testing.T) {
+// A retry inside one submission keeps the frozen billing expression and schema
+// from the first attempt and only lands on providers compatible with them.
+func TestRelayTaskSubmitRetryKeepsFrozenExpressionAndSchema(t *testing.T) {
 	service.InitHttpClient()
 	const source = `
 export const meta = {apiVersion:1,key:"KEY",name:"KEY",version:"1.0.0",author:{name:"Test"},models:["declared-model"],fetchMode:"per_task",usageSchema:{seconds:{type:"number",unit:"second",description:"Video generation unit price"}}};
@@ -804,16 +802,24 @@ export function buildQueryRequest(ctx) { return {url: ctx.baseUrl+"/query"}; }
 export function parseTaskResult() { return {status:"SUCCESS"}; }
 export function extractUsage() { return {seconds:2}; }
 `
-	pricier := map[string]string{"retry-a::declared-model": `tier("a", u("seconds") * 0.05)`, "retry-b::declared-model": `tier("b", u("seconds") * 0.4)`}
+	const incompatibleSource = `
+export const meta = {apiVersion:1,key:"KEY",name:"KEY",version:"1.0.0",author:{name:"Test"},models:["declared-model"],fetchMode:"per_task",usageSchema:{credits:{type:"number",unit:"credit",description:"Credit unit price"}}};
+export function buildSubmitRequest(ctx) { return {url: ctx.baseUrl+"/submit", method:"POST", body:{model: ctx.model}, action:"text_to_video"}; }
+export function parseSubmitResponse(ctx, response) { return {taskId: response.body.id}; }
+export function buildQueryRequest(ctx) { return {url: ctx.baseUrl+"/query"}; }
+export function parseTaskResult() { return {status:"SUCCESS"}; }
+export function extractUsage() { return {credits:2}; }
+`
 	for _, tc := range []struct {
 		name, perCallPrice, wantCode string
 		expressions                  map[string]string
+		secondSource                 string
 		wallet, wantQuota            int64
 		wantSubmitted                []string
 	}{
-		{name: "per-call plugin drops the previous expression", expressions: map[string]string{"retry-a::declared-model": `tier("a", u("seconds") * 0.02)`}, perCallPrice: `{"declared-model":0.04}`, wallet: 1 << 30, wantQuota: 40000, wantSubmitted: []string{"a", "b"}},
-		{name: "pricier plugin is held before submission", expressions: pricier, perCallPrice: `{}`, wallet: 1 << 30, wantQuota: 400000, wantSubmitted: []string{"a", "b"}},
-		{name: "unaffordable plugin is never submitted", expressions: pricier, perCallPrice: `{}`, wallet: 100000, wantCode: "insufficient_user_quota", wantSubmitted: []string{"a"}},
+		{name: "retry keeps the frozen expression", expressions: map[string]string{"retry-a::declared-model": `tier("a", u("seconds") * 0.02)`, "retry-b::declared-model": `tier("b", u("seconds") * 0.4)`}, perCallPrice: `{}`, wallet: 1 << 30, wantQuota: 20000, wantSubmitted: []string{"a", "b"}},
+		{name: "per-call plugin never replaces the frozen expression", expressions: map[string]string{"retry-a::declared-model": `tier("a", u("seconds") * 0.02)`}, perCallPrice: `{"declared-model":0.04}`, wallet: 1 << 30, wantQuota: 20000, wantSubmitted: []string{"a", "b"}},
+		{name: "incompatible schema is rejected", expressions: map[string]string{"retry-a::declared-model": `tier("a", u("seconds") * 0.02)`, "retry-b::declared-model": `tier("b", u("seconds") * 0.4)`}, secondSource: incompatibleSource, perCallPrice: `{}`, wallet: 1 << 30, wantCode: "task_price_incompatible", wantSubmitted: []string{"a"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			saveBillingConfig(t)
@@ -829,12 +835,14 @@ export function extractUsage() { return {seconds:2}; }
 				"group_ratio_setting.group_ratio":       `{"default":1}`,
 			}))
 			registry := pluginruntime.NewRegistry()
-			for _, key := range []string{"retry-a", "retry-b"} {
-				_, err := registry.Register(strings.ReplaceAll(source, "KEY", key), pluginruntime.Options{})
-				require.NoError(t, err)
+			sourceB := source
+			if tc.secondSource != "" {
+				sourceB = tc.secondSource
 			}
-			// The fake stands in for the session the first attempt created; its
-			// limit is the most the wallet can hold.
+			_, err = registry.Register(strings.ReplaceAll(source, "KEY", "retry-a"), pluginruntime.Options{})
+			require.NoError(t, err)
+			_, err = registry.Register(strings.ReplaceAll(sourceB, "KEY", "retry-b"), pluginruntime.Options{})
+			require.NoError(t, err)
 			billing := &imageReservation{limit: tc.wallet}
 			var submitted []string
 			var heldAtSubmit []int64
@@ -866,6 +874,10 @@ export function extractUsage() { return {seconds:2}; }
 				if attempt == "a" {
 					require.NotNil(t, taskErr)
 					require.Equal(t, http.StatusInternalServerError, taskErr.StatusCode, "the first attempt fails upstream and is retried")
+					continue
+				}
+				if tc.wantCode != "" {
+					break
 				}
 			}
 
@@ -873,18 +885,13 @@ export function extractUsage() { return {seconds:2}; }
 			if tc.wantCode != "" {
 				require.NotNil(t, taskErr)
 				assert.EqualValues(t, tc.wantCode, taskErr.Code)
-				assert.EqualValues(t, http.StatusForbidden, taskErr.StatusCode)
 				return
 			}
 			require.Nil(t, taskErr, "submission error: %+v", taskErr)
 			assert.EqualValues(t, tc.wantQuota, result.Quota)
 			assert.EqualValues(t, tc.wantQuota, heldAtSubmit[1], "plugin B must not see the request before its price is held")
-			if tc.perCallPrice != `{}` {
-				assert.Nil(t, info.TieredBillingSnapshot, "a per-call plugin must not settle with the previous plugin's expression")
-				return
-			}
 			require.NotNil(t, info.TieredBillingSnapshot)
-			assert.EqualValues(t, tc.expressions["retry-b::declared-model"], info.TieredBillingSnapshot.ExprString)
+			assert.EqualValues(t, tc.expressions["retry-a::declared-model"], info.TieredBillingSnapshot.ExprString)
 		})
 	}
 }

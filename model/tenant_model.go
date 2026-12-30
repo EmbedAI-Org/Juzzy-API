@@ -2,11 +2,15 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"gorm.io/gorm"
 )
 
@@ -26,16 +30,17 @@ const (
 )
 
 var (
-	ErrTenantModelInvalid         = errors.New("tenant model configuration is invalid")
-	ErrTenantModelNotFound        = errors.New("tenant model not found")
-	ErrTenantModelRootLocked      = errors.New("tenant model is locked by root")
-	ErrTenantModelSourceInvalid   = errors.New("tenant model source is invalid")
-	ErrTenantModelRuleNotCovered  = errors.New("settlement rule does not cover the provider")
-	ErrTenantModelVersionConflict = errors.New("tenant model was updated concurrently")
-	ErrChannelProviderInvalid     = errors.New("channel provider tenant is invalid")
-	ErrChannelSingleEnabled       = errors.New("compute center already has an enabled channel")
-	ErrChannelInFlight            = errors.New("channel still has in-flight requests or tasks")
-	ErrChannelHardDeleteDisabled  = errors.New("channel must be disabled before hard delete")
+	ErrTenantModelInvalid             = errors.New("tenant model configuration is invalid")
+	ErrTenantUnifiedSalePriceRequired = errors.New("distributor model providers have different inherited prices; configure a tenant unified price or restrict sources")
+	ErrTenantModelNotFound            = errors.New("tenant model not found")
+	ErrTenantModelRootLocked          = errors.New("tenant model is locked by root")
+	ErrTenantModelSourceInvalid       = errors.New("tenant model source is invalid")
+	ErrTenantModelRuleNotCovered      = errors.New("settlement rule does not cover the provider")
+	ErrTenantModelVersionConflict     = errors.New("tenant model was updated concurrently")
+	ErrChannelProviderInvalid         = errors.New("channel provider tenant is invalid")
+	ErrChannelSingleEnabled           = errors.New("compute center already has an enabled channel")
+	ErrChannelInFlight                = errors.New("channel still has in-flight requests or tasks")
+	ErrChannelHardDeleteDisabled      = errors.New("channel must be disabled before hard delete")
 )
 
 type TenantModel struct {
@@ -71,17 +76,20 @@ type TenantModelSource struct {
 
 func (TenantModelSource) TableName() string { return "tenant_model_sources" }
 
-// TenantModelPricing is reserved for stage 06; the table is created now so
-// access-decision version fences can carry a pricing version later.
+// TenantModelPricing stores the selling tenant's CNY price configuration,
+// its published snapshot and the token price constraint version it was
+// validated against.
 type TenantModelPricing struct {
-	Id            int64  `json:"id" gorm:"primaryKey"`
-	TenantId      int64  `json:"tenant_id" gorm:"not null;uniqueIndex:ux_tenant_model_pricing,priority:1"`
-	ModelName     string `json:"model_name" gorm:"type:varchar(128);not null;uniqueIndex:ux_tenant_model_pricing,priority:2"`
-	Version       int64  `json:"version" gorm:"not null;default:1"`
-	PriceSnapshot string `json:"price_snapshot" gorm:"type:text"`
-	PublishedAt   *int64 `json:"published_at"`
-	CreatedAt     int64  `json:"created_at" gorm:"autoCreateTime;column:created_at"`
-	UpdatedAt     int64  `json:"updated_at" gorm:"autoUpdateTime;column:updated_at"`
+	Id                int64  `json:"id" gorm:"primaryKey"`
+	TenantId          int64  `json:"tenant_id" gorm:"not null;uniqueIndex:ux_tenant_model_price,priority:1"`
+	ModelName         string `json:"model_name" gorm:"type:varchar(128);not null;uniqueIndex:ux_tenant_model_price,priority:2"`
+	PriceConfig       string `json:"price_config" gorm:"type:text"`
+	PriceSnapshot     string `json:"price_snapshot" gorm:"type:text"`
+	ConstraintVersion string `json:"constraint_version" gorm:"type:varchar(64)"`
+	Version           int64  `json:"version" gorm:"not null;default:1"`
+	PublishedAt       *int64 `json:"published_at"`
+	CreatedAt         int64  `json:"created_at" gorm:"autoCreateTime;column:created_at"`
+	UpdatedAt         int64  `json:"updated_at" gorm:"autoUpdateTime;column:updated_at"`
 }
 
 func (TenantModelPricing) TableName() string { return "tenant_model_pricing" }
@@ -539,6 +547,65 @@ type TenantModelInput struct {
 	RootLocked   *bool  `json:"root_locked"`
 }
 
+// providerSalePriceSignature captures the selling price a plugin provider
+// would charge for a model without a tenant-level unified price.
+func providerSalePriceSignature(pluginKey, modelName string) string {
+	if expr, ok := billing_setting.GetPluginBillingExpr(pluginKey, modelName); ok && strings.TrimSpace(expr) != "" {
+		return "expr:" + strings.TrimSpace(expr)
+	}
+	if billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeTieredExpr {
+		if expr, ok := billing_setting.GetBillingExpr(modelName); ok && strings.TrimSpace(expr) != "" {
+			return "expr:" + strings.TrimSpace(expr)
+		}
+	}
+	if price, ok := ratio_setting.GetModelPrice(modelName, false); ok {
+		return fmt.Sprintf("price:%.6f", price)
+	}
+	if ratio, found, _ := ratio_setting.GetModelRatio(modelName); found {
+		return fmt.Sprintf("ratio:%.6f", ratio)
+	}
+	return "none"
+}
+
+// distributorUnifiedSalePriceTx enforces one sale price across all providers
+// of a distributor's listed model unless the distributor has its own unified
+// price configuration.
+func distributorUnifiedSalePriceTx(tx *gorm.DB, tenantID int64, modelName string) error {
+	tenant, err := getTenantByIdTx(tx, tenantID)
+	if err != nil {
+		return err
+	}
+	if tenant.Type != TenantTypeDistributor {
+		return nil
+	}
+	var pricing TenantModelPricing
+	err = tx.Where("tenant_id = ? AND model_name = ?", tenantID, modelName).First(&pricing).Error
+	if err == nil {
+		config, parseErr := ParseTenantPriceConfig(pricing.PriceConfig)
+		if parseErr != nil {
+			return parseErr
+		}
+		if len(config) > 0 {
+			return nil
+		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	generation := jsplugin.DefaultRegistry.Generation()
+	providers := generation.PluginsByModel(modelName)
+	if len(providers) < 2 {
+		return nil
+	}
+	signatures := make(map[string]struct{}, len(providers))
+	for _, provider := range providers {
+		signatures[providerSalePriceSignature(provider.Meta.Key, modelName)] = struct{}{}
+	}
+	if len(signatures) > 1 {
+		return ErrTenantUnifiedSalePriceRequired
+	}
+	return nil
+}
+
 func UpsertTenantModel(tenantID int64, modelName string, input TenantModelInput, rootOperator bool) (*TenantModel, error) {
 	if tenantID <= 0 || strings.TrimSpace(modelName) == "" {
 		return nil, ErrTenantModelInvalid
@@ -579,6 +646,9 @@ func UpsertTenantModel(tenantID int64, modelName string, input TenantModelInput,
 				if !ok {
 					return ErrTenantModelRuleNotCovered
 				}
+				if priceErr := distributorUnifiedSalePriceTx(tx, tenantID, modelName); priceErr != nil {
+					return priceErr
+				}
 			}
 			updates := map[string]any{
 				"status":        status,
@@ -599,7 +669,7 @@ func UpsertTenantModel(tenantID int64, modelName string, input TenantModelInput,
 				return err
 			}
 			result = &existing
-			return nil
+			return bumpSyncTopic(tx, SyncTopicTenantPricing)
 		}
 		if !rootOperator && tenant.Type != TenantTypeComputeCenter && tenant.Type != TenantTypeDistributor {
 			return ErrTenantModelInvalid
@@ -615,6 +685,9 @@ func UpsertTenantModel(tenantID int64, modelName string, input TenantModelInput,
 			}
 			if !ok {
 				return ErrTenantModelRuleNotCovered
+			}
+			if priceErr := distributorUnifiedSalePriceTx(tx, tenantID, modelName); priceErr != nil {
+				return priceErr
 			}
 		}
 		locked := rootOperator && input.RootLocked != nil && *input.RootLocked
@@ -635,7 +708,7 @@ func UpsertTenantModel(tenantID int64, modelName string, input TenantModelInput,
 			return err
 		}
 		result = row
-		return nil
+		return bumpSyncTopic(tx, SyncTopicTenantPricing)
 	})
 	if err != nil {
 		return nil, err
@@ -671,14 +744,16 @@ func DeleteTenantModelSource(tenantID int64, modelName string, providerTenantID 
 	if tenantID <= 0 || providerTenantID <= 0 || strings.TrimSpace(modelName) == "" {
 		return ErrTenantModelSourceInvalid
 	}
-	result := DB.Where("tenant_id = ? AND model_name = ? AND provider_tenant_id = ?", tenantID, modelName, providerTenantID).Delete(&TenantModelSource{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrTenantModelSourceInvalid
-	}
-	return nil
+	return DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Where("tenant_id = ? AND model_name = ? AND provider_tenant_id = ?", tenantID, modelName, providerTenantID).Delete(&TenantModelSource{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrTenantModelSourceInvalid
+		}
+		return bumpSyncTopic(tx, SyncTopicTenantPricing)
+	})
 }
 
 // UpsertTenantModelSource adds or updates an authorized source for a tenant
@@ -735,6 +810,17 @@ func UpsertTenantModelSource(tenantID int64, modelName string, providerTenantID 
 	}
 	var result TenantModelSource
 	err = DB.Transaction(func(tx *gorm.DB) error {
+		if status == TenantModelSourceActive {
+			var modelRow TenantModel
+			if findErr := tx.Where("tenant_id = ? AND model_name = ? AND status IN ?", tenantID, modelName,
+				[]string{TenantModelStatusListed, TenantModelStatusHidden}).First(&modelRow).Error; findErr == nil {
+				if priceErr := distributorUnifiedSalePriceTx(tx, tenantID, modelName); priceErr != nil {
+					return priceErr
+				}
+			} else if !errors.Is(findErr, gorm.ErrRecordNotFound) {
+				return findErr
+			}
+		}
 		var existing TenantModelSource
 		findErr := lockForUpdate(tx).Where("tenant_id = ? AND model_name = ? AND provider_tenant_id = ?", tenantID, modelName, providerTenantID).First(&existing).Error
 		now := time.Now().Unix()
@@ -752,7 +838,10 @@ func UpsertTenantModelSource(tenantID int64, modelName string, providerTenantID 
 			if err := tx.Model(&TenantModelSource{}).Where("id = ?", existing.Id).Updates(updates).Error; err != nil {
 				return err
 			}
-			return tx.First(&result, existing.Id).Error
+			if err := tx.First(&result, existing.Id).Error; err != nil {
+				return err
+			}
+			return bumpSyncTopic(tx, SyncTopicTenantPricing)
 		}
 		if !errors.Is(findErr, gorm.ErrRecordNotFound) {
 			return findErr
@@ -775,7 +864,7 @@ func UpsertTenantModelSource(tenantID int64, modelName string, providerTenantID 
 			return err
 		}
 		result = *row
-		return nil
+		return bumpSyncTopic(tx, SyncTopicTenantPricing)
 	})
 	if err != nil {
 		return nil, err

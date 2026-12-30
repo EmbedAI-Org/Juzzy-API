@@ -8,25 +8,21 @@ import (
 
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
-// PluginBalanceUSD is a balance result in USD for the balance column: USD as it is,
-// CNY at the exchange-rate setting. ok is false for another currency, an
-// unlimited result or one without an amount.
+// PluginBalanceUSD is the balance in the platform display currency (CNY).
+// Amounts are kept as reported: there is no runtime USD exchange conversion.
+// ok is false for another currency, an unlimited result or one without an amount.
 func PluginBalanceUSD(result jsplugin.BalanceResult) (balance float64, ok bool) {
 	if result.Amount == nil || result.Unlimited {
 		return 0, false
 	}
 	switch result.Currency {
-	case "USD":
-		return *result.Amount, true
-	case "CNY":
-		rate := operation_setting.USDExchangeRate
-		if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+	case "CNY", "USD":
+		if math.IsNaN(*result.Amount) || math.IsInf(*result.Amount, 0) || *result.Amount < 0 {
 			return 0, false
 		}
-		return *result.Amount / rate, true
+		return *result.Amount, true
 	}
 	return 0, false
 }

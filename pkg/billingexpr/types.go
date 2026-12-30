@@ -3,6 +3,7 @@ package billingexpr
 import (
 	"crypto/sha256"
 	"fmt"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 )
@@ -11,6 +12,11 @@ type RequestInput struct {
 	Headers map[string]string
 	Body    []byte
 	Usage   map[string]any
+	// Params holds frozen whitelisted param(path) values captured at operation
+	// creation. When non-nil it is used before reading Body.
+	Params map[string]any
+	// EvaluatedAt freezes time functions for the operation lifetime.
+	EvaluatedAt *time.Time
 	// ImageCount is a validated billing quantity, separate from the frozen
 	// request's n. Settlement can replace it with the actual returned count.
 	ImageCount *int
@@ -63,24 +69,27 @@ type TraceResult struct {
 // auto-group retry and settlement. It is fully serializable and contains no
 // compiled program pointers.
 type BillingSnapshot struct {
-	EstimatedImageCount       *int           `json:"estimated_image_count,omitempty"`
-	BillingMode               string         `json:"billing_mode"`
-	ModelName                 string         `json:"model_name"`
-	ExprString                string         `json:"expr_string"`
-	ExprHash                  string         `json:"expr_hash"`
-	GroupRatio                float64        `json:"group_ratio"`
-	EstimatedPromptTokens     int            `json:"estimated_prompt_tokens"`
-	EstimatedCompletionTokens int            `json:"estimated_completion_tokens"`
-	PreConsumeMultiplier      float64        `json:"pre_consume_multiplier,omitempty"` // Reservation only; zero in older snapshots means 1.
-	EstimatedQuotaBeforeGroup float64        `json:"estimated_quota_before_group"`
-	EstimatedQuotaAfterGroup  int64          `json:"estimated_quota_after_group"`
-	EstimatedTier             string         `json:"estimated_tier"`
-	EstimatedBillingUnit      BillingUnit    `json:"estimated_billing_unit,omitempty"`
-	EstimatedFixedPrice       *float64       `json:"estimated_fixed_price,omitempty"`
-	QuotaPerUnit              int64          `json:"quota_per_unit"`
-	ExprVersion               int            `json:"expr_version"`
-	TaskUsageBilling          bool           `json:"task_usage_billing,omitempty"`
-	UsageFacts                map[string]any `json:"usage_facts,omitempty"`
+	EstimatedImageCount       *int                  `json:"estimated_image_count,omitempty"`
+	BillingMode               string                `json:"billing_mode"`
+	ModelName                 string                `json:"model_name"`
+	ExprString                string                `json:"expr_string"`
+	ExprHash                  string                `json:"expr_hash"`
+	GroupRatio                float64               `json:"group_ratio"`
+	EstimatedPromptTokens     int                   `json:"estimated_prompt_tokens"`
+	EstimatedCompletionTokens int                   `json:"estimated_completion_tokens"`
+	PreConsumeMultiplier      float64               `json:"pre_consume_multiplier,omitempty"` // Reservation only; zero in older snapshots means 1.
+	EstimatedQuotaBeforeGroup float64               `json:"estimated_quota_before_group"`
+	EstimatedQuotaAfterGroup  int64                 `json:"estimated_quota_after_group"`
+	EstimatedTier             string                `json:"estimated_tier"`
+	EstimatedBillingUnit      BillingUnit           `json:"estimated_billing_unit,omitempty"`
+	EstimatedFixedPrice       *float64              `json:"estimated_fixed_price,omitempty"`
+	QuotaPerUnit              int64                 `json:"quota_per_unit"`
+	ExprVersion               int                   `json:"expr_version"`
+	PricingEvaluatedAt        int64                 `json:"pricing_evaluated_at,omitempty"`
+	TokenPricePolicyVersion   string                `json:"token_price_policy_version,omitempty"`
+	RequestContext            *FrozenRequestContext `json:"request_context,omitempty"`
+	TaskUsageBilling          bool                  `json:"task_usage_billing,omitempty"`
+	UsageFacts                map[string]any        `json:"usage_facts,omitempty"`
 }
 
 // TieredResult holds everything needed after running tiered settlement.

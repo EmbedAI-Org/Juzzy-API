@@ -50,26 +50,26 @@ const (
 const TaskRefundLegacyCutoff int64 = 1771718400 // 2026-02-22 00:00:00 UTC
 
 type Task struct {
-	ID         int64                 `json:"id" gorm:"primary_key;AUTO_INCREMENT"`
-	CreatedAt  int64                 `json:"created_at" gorm:"index"`
-	UpdatedAt  int64                 `json:"updated_at"`
-	TaskID     string                `json:"task_id" gorm:"type:varchar(191);index"` // 第三方id，不一定有/ song id\ Task id
-	Platform   constant.TaskPlatform `json:"platform" gorm:"type:varchar(30);index"` // 平台
-	UserId     int                   `json:"user_id" gorm:"index"`
-	Group      string                `json:"group" gorm:"type:varchar(50)"` // 修正计费用
-	ChannelId  int                   `json:"channel_id" gorm:"index"`
-	CustomerTenantId int64           `json:"customer_tenant_id" gorm:"not null;default:0;index"`
-	ProviderTenantId int64           `json:"provider_tenant_id" gorm:"not null;default:0;index"`
-	Quota      int64                 `json:"quota" gorm:"type:bigint"`
-	Action     string                `json:"action" gorm:"type:varchar(40);index"` // 任务类型, song, lyrics, description-mode
-	Status     TaskStatus            `json:"status" gorm:"type:varchar(20);index"` // 任务状态
-	FailReason string                `json:"fail_reason"`
-	SubmitTime int64                 `json:"submit_time" gorm:"index"`
-	StartTime  int64                 `json:"start_time" gorm:"index"`
-	FinishTime int64                 `json:"finish_time" gorm:"index"`
-	Progress   string                `json:"progress" gorm:"type:varchar(20);index"`
-	Properties Properties            `json:"properties" gorm:"type:json"`
-	Username   string                `json:"username,omitempty" gorm:"-"`
+	ID               int64                 `json:"id" gorm:"primary_key;AUTO_INCREMENT"`
+	CreatedAt        int64                 `json:"created_at" gorm:"index"`
+	UpdatedAt        int64                 `json:"updated_at"`
+	TaskID           string                `json:"task_id" gorm:"type:varchar(191);index"` // 第三方id，不一定有/ song id\ Task id
+	Platform         constant.TaskPlatform `json:"platform" gorm:"type:varchar(30);index"` // 平台
+	UserId           int                   `json:"user_id" gorm:"index"`
+	Group            string                `json:"group" gorm:"type:varchar(50)"` // 修正计费用
+	ChannelId        int                   `json:"channel_id" gorm:"index"`
+	CustomerTenantId int64                 `json:"customer_tenant_id" gorm:"not null;default:0;index"`
+	ProviderTenantId int64                 `json:"provider_tenant_id" gorm:"not null;default:0;index"`
+	Quota            int64                 `json:"quota" gorm:"type:bigint"`
+	Action           string                `json:"action" gorm:"type:varchar(40);index"` // 任务类型, song, lyrics, description-mode
+	Status           TaskStatus            `json:"status" gorm:"type:varchar(20);index"` // 任务状态
+	FailReason       string                `json:"fail_reason"`
+	SubmitTime       int64                 `json:"submit_time" gorm:"index"`
+	StartTime        int64                 `json:"start_time" gorm:"index"`
+	FinishTime       int64                 `json:"finish_time" gorm:"index"`
+	Progress         string                `json:"progress" gorm:"type:varchar(20);index"`
+	Properties       Properties            `json:"properties" gorm:"type:json"`
+	Username         string                `json:"username,omitempty" gorm:"-"`
 	// 禁止返回给用户，内部可能包含key等隐私信息
 	PrivateData TaskPrivateData `json:"-" gorm:"column:private_data;type:json"`
 	Data        json.RawMessage `json:"data" gorm:"type:json"`
@@ -153,11 +153,13 @@ type TaskPrivateData struct {
 // task is created (price, conversion factor, original timestamp, per-provider
 // rule bookmarks and billing operation id).
 type TaskSettlementSnapshot struct {
-	ModelPrice        float64              `json:"model_price,omitempty"`
-	QuotaPerUnit      int64                `json:"quota_per_unit,omitempty"`
-	OriginalCreatedAt int64                `json:"original_created_at,omitempty"`
-	OperationId       string               `json:"operation_id,omitempty"`
-	RuleSelections    []TaskRuleSelection  `json:"rule_selections,omitempty"`
+	ModelPrice              float64             `json:"model_price,omitempty"`
+	QuotaPerUnit            int64               `json:"quota_per_unit,omitempty"`
+	OriginalCreatedAt       int64               `json:"original_created_at,omitempty"`
+	PricingEvaluatedAt      int64               `json:"pricing_evaluated_at,omitempty"`
+	TokenPricePolicyVersion string              `json:"token_price_policy_version,omitempty"`
+	OperationId             string              `json:"operation_id,omitempty"`
+	RuleSelections          []TaskRuleSelection `json:"rule_selections,omitempty"`
 }
 
 // TaskRuleSelection records which settlement rule a candidate provider would
@@ -213,13 +215,20 @@ type TaskPluginAuthorSnapshot struct {
 
 // TaskBillingContext 记录任务提交时的计费参数，以便轮询阶段可以重新计算额度。
 type TaskBillingContext struct {
-	ModelPrice      float64                      `json:"model_price,omitempty"`       // 模型单价
-	GroupRatio      float64                      `json:"group_ratio,omitempty"`       // 分组倍率
-	ModelRatio      float64                      `json:"model_ratio,omitempty"`       // 模型倍率
-	OtherRatios     map[string]float64           `json:"other_ratios,omitempty"`      // 附加倍率（时长、分辨率等）
-	OriginModelName string                       `json:"origin_model_name,omitempty"` // 模型名称，必须为OriginModelName
-	PerCallBilling  bool                         `json:"per_call_billing,omitempty"`  // 按次计费：跳过轮询阶段的差额结算
-	TieredSnapshot  *billingexpr.BillingSnapshot `json:"tiered_snapshot,omitempty"`
+	ModelPrice              float64                              `json:"model_price,omitempty"`                // 模型单价（CNY）
+	GroupRatio              float64                              `json:"group_ratio,omitempty"`                // 分组倍率
+	ModelRatio              float64                              `json:"model_ratio,omitempty"`                // 模型倍率
+	OtherRatios             map[string]float64                   `json:"other_ratios,omitempty"`               // 附加倍率（时长、分辨率等）
+	OriginModelName         string                               `json:"origin_model_name,omitempty"`          // 模型名称，必须为OriginModelName
+	PerCallBilling          bool                                 `json:"per_call_billing,omitempty"`           // 按次计费：跳过轮询阶段的差额结算
+	BillingExpr             string                               `json:"billing_expr,omitempty"`               // 冻结的最终表达式
+	BillingExprVersion      int                                  `json:"billing_expr_version,omitempty"`       // 冻结的表达式版本
+	UsageSchema             map[string]jsplugin.UsageFieldSchema `json:"usage_schema,omitempty"`               // 提交时冻结的 usage schema
+	QuotaPerUnit            int64                                `json:"quota_per_unit,omitempty"`             // 冻结的 quota/CNY 换算
+	PricingEvaluatedAt      int64                                `json:"pricing_evaluated_at,omitempty"`       // 冻结的计价时间
+	TokenPricePolicyVersion string                               `json:"token_price_policy_version,omitempty"` // 冻结的约束版本
+	RequestContext          *billingexpr.FrozenRequestContext    `json:"request_context,omitempty"`            // 白名单 header/param 上下文
+	TieredSnapshot          *billingexpr.BillingSnapshot         `json:"tiered_snapshot,omitempty"`
 }
 
 // ResultRetrievable reports whether retrieval surfaces (native query routes,
@@ -336,9 +345,14 @@ func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) 
 	}
 	now := time.Now().Unix()
 	privateData.SettlementSnapshot = &TaskSettlementSnapshot{
-		QuotaPerUnit:      int64(common.QuotaPerUnit),
-		OriginalCreatedAt: now,
-		OperationId:       "task:" + taskID,
+		QuotaPerUnit:            int64(common.QuotaPerUnit),
+		OriginalCreatedAt:       now,
+		PricingEvaluatedAt:      relayInfo.PriceData.PricingEvaluatedAt,
+		TokenPricePolicyVersion: relayInfo.PriceData.TokenPricePolicyVersion,
+		OperationId:             "task:" + taskID,
+	}
+	if privateData.SettlementSnapshot.PricingEvaluatedAt <= 0 {
+		privateData.SettlementSnapshot.PricingEvaluatedAt = now
 	}
 	if relayInfo.PriceData.ModelPrice > 0 {
 		privateData.SettlementSnapshot.ModelPrice = relayInfo.PriceData.ModelPrice
