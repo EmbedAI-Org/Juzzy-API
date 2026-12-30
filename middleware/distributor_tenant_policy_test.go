@@ -163,3 +163,41 @@ func TestApplyTenantModelPolicyProviderRouting(t *testing.T) {
 	require.True(t, c.IsAborted())
 	assert.Equal(t, http.StatusNotFound, recorder.Code)
 }
+
+func TestEnforceTenantModelPolicyRefreshesOnRetry(t *testing.T) {
+	f := setupTenantPolicyTest(t)
+	require.NoError(t, model.DB.Create(&model.Model{ModelName: "gpt-retry", Status: 1}).Error)
+	for _, center := range []*model.Tenant{f.center, f.center2} {
+		ch := &model.Channel{
+			Name: "ch-" + center.Code, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled,
+			Models: "gpt-retry", Group: "default", ProviderTenantId: center.Id,
+		}
+		require.NoError(t, ch.Insert())
+		addTenantPolicyRule(t, f.platform.Id, center.Id, "gpt-retry")
+		_, err := model.UpsertTenantModelSource(f.platform.Id, "gpt-retry", center.Id, model.TenantModelSourceInput{Status: model.TenantModelSourceActive, PlatformAutoDispatch: true, AcceptConfirmRef: "test", ConfirmBy: 1})
+		require.NoError(t, err)
+	}
+
+	c, _ := newTenantPolicyContext(f.platform.Id, "")
+	require.Nil(t, EnforceTenantModelPolicy(c, "gpt-retry"))
+	filters := service.GetChannelConstraints(c).Filters
+	require.Len(t, filters, 1)
+	assert.ElementsMatch(t, []int64{f.center.Id, f.center2.Id}, filters[0].AllowedProviderTenantIds)
+
+	// Revoke one provider after the first attempt; the retry must replace the
+	// stale filter instead of keeping the revoked provider selected.
+	_, err := model.UpsertTenantModelSource(f.platform.Id, "gpt-retry", f.center.Id, model.TenantModelSourceInput{Status: model.TenantModelSourceDisabled})
+	require.NoError(t, err)
+	require.Nil(t, EnforceTenantModelPolicy(c, "gpt-retry"))
+	filters = service.GetChannelConstraints(c).Filters
+	require.Len(t, filters, 1)
+	assert.Equal(t, []int64{f.center2.Id}, filters[0].AllowedProviderTenantIds)
+
+	// Delisting the model rejects the retry with 404 and skips retry.
+	_, err = model.UpsertTenantModel(f.platform.Id, "gpt-retry", model.TenantModelInput{Status: model.TenantModelStatusDelisted}, true)
+	require.NoError(t, err)
+	policyErr := EnforceTenantModelPolicy(c, "gpt-retry")
+	require.NotNil(t, policyErr)
+	assert.Equal(t, http.StatusNotFound, policyErr.StatusCode)
+	assert.True(t, policyErr.GetErrorCode() == "model_not_available")
+}

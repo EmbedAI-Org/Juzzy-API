@@ -794,51 +794,64 @@ func extractModelNameFromGeminiPath(path string) string {
 	return path[startIndex : startIndex+colonIndex]
 }
 
-// applyTenantModelPolicy enforces the stage-05 model access fence and provider
-// allowlist for requests carrying a resolved entry tenant. Requests without a
-// tenant resolver context (legacy unit-test harnesses) keep the previous
-// behaviour because no tenant row exists for them.
-func applyTenantModelPolicy(c *gin.Context, modelName string) {
+// EnforceTenantModelPolicy enforces the stage-05 model access fence and
+// provider allowlist for requests carrying a resolved entry tenant. Requests
+// without a tenant resolver context (legacy unit-test harnesses) keep the
+// previous behaviour because no tenant row exists for them. Any provider
+// filter added by an earlier attempt is replaced so retries observe dynamic
+// delisting and revoked provider authorization.
+func EnforceTenantModelPolicy(c *gin.Context, modelName string) *types.NewAPIError {
 	tenantID := EntryTenantID(c)
 	if tenantID <= 0 {
-		return
+		return nil
+	}
+	fail := func(status int, message string, code types.ErrorCode) *types.NewAPIError {
+		return types.NewErrorWithStatusCode(errors.New(message), code, status, types.ErrOptionWithSkipRetry())
 	}
 	decision, err := model.ResolveModelAccess(tenantID, modelName)
 	if err != nil {
-		abortWithOpenAiMessage(c, http.StatusInternalServerError, "failed to resolve model access", types.ErrorCodeGetChannelFailed)
-		return
+		return fail(http.StatusInternalServerError, "failed to resolve model access", types.ErrorCodeGetChannelFailed)
 	}
 	if !decision.Allowed {
-		abortWithOpenAiMessage(c, http.StatusNotFound, i18n.T(c, i18n.MsgDistributorModelNotFound, map[string]any{"Model": modelName}), types.ErrorCodeModelNotAvailable)
-		return
+		return fail(http.StatusNotFound, i18n.T(c, i18n.MsgDistributorModelNotFound, map[string]any{"Model": modelName}), types.ErrorCodeModelNotAvailable)
 	}
 	requestedProvider, headerErr := requestedProviderTenantID(c)
 	if headerErr != nil {
-		abortWithOpenAiMessage(c, http.StatusBadRequest, headerErr.Error(), types.ErrorCodeInvalidRequest)
-		return
+		return fail(http.StatusBadRequest, headerErr.Error(), types.ErrorCodeInvalidRequest)
 	}
 	allowed := decision.ProviderTenantIds
 	if requestedProvider > 0 {
 		ok, reason, accessErr := model.CheckRequestedProviderAccess(tenantID, modelName, requestedProvider)
 		if accessErr != nil {
-			abortWithOpenAiMessage(c, http.StatusInternalServerError, "failed to resolve provider access", types.ErrorCodeGetChannelFailed)
-			return
+			return fail(http.StatusInternalServerError, "failed to resolve provider access", types.ErrorCodeGetChannelFailed)
 		}
 		if !ok {
-			abortWithOpenAiMessage(c, http.StatusForbidden, reason, types.ErrorCodeModelNotAvailable)
-			return
+			return fail(http.StatusForbidden, reason, types.ErrorCodeModelNotAvailable)
 		}
 		allowed = []int64{requestedProvider}
 		c.Set("requested_provider_tenant_id", requestedProvider)
 	}
 	if len(allowed) == 0 {
-		abortWithOpenAiMessage(c, http.StatusNotFound, i18n.T(c, i18n.MsgDistributorModelNotFound, map[string]any{"Model": modelName}), types.ErrorCodeModelNotAvailable)
-		return
+		return fail(http.StatusNotFound, i18n.T(c, i18n.MsgDistributorModelNotFound, map[string]any{"Model": modelName}), types.ErrorCodeModelNotAvailable)
 	}
-	service.GetChannelConstraints(c).AddFilter(taskdto.ChannelFilter{
+	constraints := service.GetChannelConstraints(c)
+	filtered := constraints.Filters[:0]
+	for _, filter := range constraints.Filters {
+		if filter.Kind != taskdto.FilterProvider {
+			filtered = append(filtered, filter)
+		}
+	}
+	constraints.Filters = append(filtered, taskdto.ChannelFilter{
 		Kind:                     taskdto.FilterProvider,
 		AllowedProviderTenantIds: allowed,
 	})
+	return nil
+}
+
+func applyTenantModelPolicy(c *gin.Context, modelName string) {
+	if policyErr := EnforceTenantModelPolicy(c, modelName); policyErr != nil {
+		abortWithOpenAiMessage(c, policyErr.StatusCode, policyErr.Error(), policyErr.GetErrorCode())
+	}
 }
 
 // requestedProviderTenantID parses the optional X-Compute-Center selector

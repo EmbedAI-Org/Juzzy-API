@@ -307,6 +307,9 @@ func querySummaryAllForTenant(customerTenantID int64, hours int, groups []string
 
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
+		if customerTenantID > 0 && k.customerTenantId != customerTenantID {
+			return true
+		}
 		if k.bucketTs > endTs {
 			return true
 		}
@@ -666,5 +669,5 @@ func mergeRedisActiveBuckets(merged map[bucketKey]counters, params QueryParams, 
 }
 
 func redisBucketKey(key bucketKey) string {
-	return fmt.Sprintf("perf:%s:%s:%d", key.model, key.group, key.bucketTs)
+	return fmt.Sprintf("perf:%s:%d:%d:%s:%d", key.model, key.customerTenantId, key.providerTenantId, key.group, key.bucketTs)
 }
