@@ -27,6 +27,7 @@ func setupAccountIsolation(t *testing.T) *accountIsolationFixture {
 		&Tenant{}, &User{}, &UserSession{}, &UserAccessToken{}, &TwoFA{}, &TwoFABackupCode{},
 		&PasskeyCredential{}, &AuthFlow{}, &Token{}, &ExternalIdentityClaim{}, &UserOAuthBinding{},
 		&AccountDeletionRequest{}, &AccountDeletionWriteoff{}, &TopUp{},
+		&MerchantPrepaidOrder{}, &PaymentOrderKey{},
 		&WalletFundingLot{}, &WalletFundingAction{}, &WalletDebtReceivable{},
 		&WalletDebtRepayment{}, &WalletFundingHold{}, &WalletPendingEvent{},
 	))

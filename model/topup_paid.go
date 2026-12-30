@@ -93,11 +93,21 @@ func paidTopUpQuotaSnapshot(topUp *TopUp) (int64, error) {
 	return quota, nil
 }
 
-func paidTopUpCreditRequest(topUp *TopUp, quotaToCredit int64) CreditWalletLotRequest {
-	paidMinor := topUp.PaidMinor
-	if paidMinor <= 0 && topUp.Money > 0 {
-		paidMinor = int64(topUp.Money*100 + 0.5)
+func paidTopUpPaidMinor(topUp *TopUp) int64 {
+	if topUp == nil {
+		return 0
 	}
+	if topUp.PaidMinor > 0 {
+		return topUp.PaidMinor
+	}
+	if topUp.Money > 0 {
+		return int64(topUp.Money*100 + 0.5)
+	}
+	return 0
+}
+
+func paidTopUpCreditRequest(topUp *TopUp, quotaToCredit int64) CreditWalletLotRequest {
+	paidMinor := paidTopUpPaidMinor(topUp)
 	return CreditWalletLotRequest{
 		TenantId:          topUp.TenantId,
 		UserId:            topUp.UserId,
@@ -182,14 +192,16 @@ func CompletePaidTopUp(orderType, tradeNo, expectedProvider, actualPaymentMethod
 		}
 		now := common.GetTimestamp()
 		if err := tx.Model(&TopUp{}).Where("id = ?", topUp.Id).Updates(map[string]any{
-			"status":         common.TopUpStatusSuccess,
-			"complete_time":  now,
-			"payment_method": topUp.PaymentMethod,
+			"status":              common.TopUpStatusSuccess,
+			"complete_time":       now,
+			"payment_method":      topUp.PaymentMethod,
+			"net_collected_minor": req.NetCollectedMinor,
 		}).Error; err != nil {
 			return err
 		}
 		topUp.CompleteTime = now
 		topUp.Status = common.TopUpStatusSuccess
+		topUp.NetCollectedMinor = req.NetCollectedMinor
 		credit = res
 		return nil
 	})

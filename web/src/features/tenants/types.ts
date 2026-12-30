@@ -203,6 +203,8 @@ export interface TenantUserRow {
 
 export interface TenantRedemptionRow {
   id: number
+  key: string
+  source_order_id: number
   name: string
   status: number
   quota: number

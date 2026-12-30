@@ -8091,6 +8091,11 @@
     "Create prepaid order": "建立預付訂單",
     "Prepaid Orders": "預付訂單",
     "Usage Deduction": "用量扣減",
-    "Local playground session: real sending is enabled in a later phase": "目前為本地工作階段，實際傳送將在後續階段啟用"
+    "Local playground session: real sending is enabled in a later phase": "目前為本地工作階段，實際傳送將在後續階段啟用",
+    "View codes": "查看兌換碼",
+    "Hide codes": "收起兌換碼",
+    "I give up any non-refundable unpaid balance (manual compensation or redeemed prepaid quota) so it can be written off before deletion.": "我放棄無法退款的無償餘額（人工補償或已兌換的預付額度），註銷前可將其核銷。",
+    "Refundable paid balance must be refunded through its original order first; deletion stays pending settlement until it is cleared.": "可退款的實付餘額須先透過原訂單退款，清零前註銷將保持待清算狀態。",
+    "Account deletion is pending settlement. Refundable paid balance must be refunded through its original order first.": "帳號註銷待清算：可退款的實付餘額須先透過原訂單退款。"
   }
 }

@@ -12,21 +12,23 @@ import (
 )
 
 type TopUp struct {
-	Id              int     `json:"id"`
-	TenantId        int64   `json:"tenant_id" gorm:"not null;default:0;index"`
-	UserId          int     `json:"user_id" gorm:"index"`
-	Amount          int64   `json:"amount"`
-	Money           float64 `json:"money"`
-	TradeNo         string  `json:"trade_no" gorm:"type:varchar(255);uniqueIndex:ux_topup_order_type_trade,priority:2"`
-	OrderType       string  `json:"order_type" gorm:"type:varchar(32);not null;default:'topup';uniqueIndex:ux_topup_order_type_trade,priority:1"`
-	PaidMinor       int64   `json:"paid_minor" gorm:"type:bigint;not null;default:0"`
-	QuotaPerUnit    int64   `json:"quota_per_unit" gorm:"type:bigint;not null;default:0"`
-	QuotaToCredit   int64   `json:"quota_to_credit" gorm:"type:bigint;not null;default:0"`
-	PaymentMethod   string  `json:"payment_method" gorm:"type:varchar(50)"`
-	PaymentProvider string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
-	CreateTime      int64   `json:"create_time"`
-	CompleteTime    int64   `json:"complete_time"`
-	Status          string  `json:"status"`
+	Id                int     `json:"id"`
+	TenantId          int64   `json:"tenant_id" gorm:"not null;default:0;index"`
+	UserId            int     `json:"user_id" gorm:"index"`
+	Amount            int64   `json:"amount"`
+	Money             float64 `json:"money"`
+	TradeNo           string  `json:"trade_no" gorm:"type:varchar(255);uniqueIndex:ux_topup_order_type_trade,priority:2"`
+	OrderType         string  `json:"order_type" gorm:"type:varchar(32);not null;default:'topup';uniqueIndex:ux_topup_order_type_trade,priority:1"`
+	PaidMinor         int64   `json:"paid_minor" gorm:"type:bigint;not null;default:0"`
+	QuotaPerUnit      int64   `json:"quota_per_unit" gorm:"type:bigint;not null;default:0"`
+	QuotaToCredit     int64   `json:"quota_to_credit" gorm:"type:bigint;not null;default:0"`
+	NetCollectedMinor int64   `json:"net_collected_minor" gorm:"type:bigint;not null;default:0"`
+	RefundedMinor     int64   `json:"refunded_minor" gorm:"type:bigint;not null;default:0"`
+	PaymentMethod     string  `json:"payment_method" gorm:"type:varchar(50)"`
+	PaymentProvider   string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
+	CreateTime        int64   `json:"create_time"`
+	CompleteTime      int64   `json:"complete_time"`
+	Status            string  `json:"status"`
 }
 
 // PaymentAmountSkipVerification marks callers whose payment amount has no

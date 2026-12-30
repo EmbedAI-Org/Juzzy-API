@@ -8091,6 +8091,11 @@
     "Create prepaid order": "Créer une commande prépayée",
     "Prepaid Orders": "Commandes prépayées",
     "Usage Deduction": "Déduction d'utilisation",
-    "Local playground session: real sending is enabled in a later phase": "Session locale : l’envoi réel sera activé dans une phase ultérieure"
+    "Local playground session: real sending is enabled in a later phase": "Session locale : l’envoi réel sera activé dans une phase ultérieure",
+    "View codes": "View codes",
+    "Hide codes": "Hide codes",
+    "I give up any non-refundable unpaid balance (manual compensation or redeemed prepaid quota) so it can be written off before deletion.": "I give up any non-refundable unpaid balance (manual compensation or redeemed prepaid quota) so it can be written off before deletion.",
+    "Refundable paid balance must be refunded through its original order first; deletion stays pending settlement until it is cleared.": "Refundable paid balance must be refunded through its original order first; deletion stays pending settlement until it is cleared.",
+    "Account deletion is pending settlement. Refundable paid balance must be refunded through its original order first.": "Account deletion is pending settlement. Refundable paid balance must be refunded through its original order first."
   }
 }

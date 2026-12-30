@@ -298,6 +298,19 @@ function UsersSection() {
   )
 }
 
+function redemptionStatusLabel(status: number, t: (key: string) => string) {
+  switch (status) {
+    case 1:
+      return t('Enabled')
+    case 2:
+      return t('Disabled')
+    case 3:
+      return t('Used')
+    default:
+      return String(status)
+  }
+}
+
 function prepaidOrderStatusLabel(status: string, t: (key: string) => string) {
   switch (status) {
     case 'pending':
@@ -330,10 +343,15 @@ function PrepaidOrdersCard() {
   const [unitAmount, setUnitAmount] = useState('')
   const [expiresAt, setExpiresAt] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('')
+  const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null)
 
   const ordersQuery = useQuery({
     queryKey: ['tenant', 'prepaid-orders'],
     queryFn: () => getTenantPrepaidOrders(1, 50),
+  })
+  const prepaidRedemptionsQuery = useQuery({
+    queryKey: ['tenant', 'redemptions', 'prepaid'],
+    queryFn: () => getTenantRedemptions(1, 200),
   })
 
   useEffect(() => {
@@ -377,13 +395,24 @@ function PrepaidOrdersCard() {
     mutationFn: (id: number) => refundTenantPrepaidOrder(id),
     onSuccess: async () => {
       toast.success(t('Prepaid order refunded'))
-      await queryClient.invalidateQueries({
-        queryKey: ['tenant', 'prepaid-orders'],
-      })
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ['tenant', 'prepaid-orders'],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ['tenant', 'redemptions'],
+        }),
+      ])
     },
     onError: (error) =>
       handleServerError(error, t('Refund prepaid order failed')),
   })
+
+  const copyCode = (value: string) => {
+    if (!value) return
+    void navigator.clipboard?.writeText(value)
+    toast.success(t('Copied'))
+  }
 
   const unitMinor = Math.round(Number(unitAmount) * 100)
   const canSubmit =
@@ -406,33 +435,91 @@ function PrepaidOrdersCard() {
         </p>
       )
     }
+    const allCodes = prepaidRedemptionsQuery.data?.items ?? []
     return orders.map((order) => {
       const refundable =
         order.status === 'paid' || order.status === 'partial_refunded'
+      const hasCodes =
+        refundable || order.status === 'refunded'
+      const orderCodes = allCodes.filter(
+        (code) => code.source_order_id === order.id
+      )
+      const expanded = expandedOrderId === order.id
       return (
-        <div
-          key={order.id}
-          className='flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'
-        >
-          <span className='font-medium'>{order.name || order.trade_no}</span>
-          <span>
-            {t('Status')}: {prepaidOrderStatusLabel(order.status, t)}
-          </span>
-          <span>
-            {t('Quantity')}: {order.count}
-          </span>
-          <span>
-            {t('Unit price')}: ¥{(order.unit_amount_minor / 100).toFixed(2)}
-          </span>
-          {refundable && (
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={refundMutation.isPending}
-              onClick={() => refundMutation.mutate(order.id)}
-            >
-              {t('Refund')}
-            </Button>
+        <div key={order.id} className='rounded-md border'>
+          <div className='flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm'>
+            <span className='font-medium'>{order.name || order.trade_no}</span>
+            <span>
+              {t('Status')}: {prepaidOrderStatusLabel(order.status, t)}
+            </span>
+            <span>
+              {t('Quantity')}: {order.count}
+            </span>
+            <span>
+              {t('Unit price')}: ¥{(order.unit_amount_minor / 100).toFixed(2)}
+            </span>
+            <div className='flex items-center gap-2'>
+              {hasCodes && (
+                <Button
+                  size='sm'
+                  variant='outline'
+                  onClick={() =>
+                    setExpandedOrderId(expanded ? null : order.id)
+                  }
+                >
+                  {expanded ? t('Hide codes') : t('View codes')}
+                </Button>
+              )}
+              {refundable && (
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={refundMutation.isPending}
+                  onClick={() => refundMutation.mutate(order.id)}
+                >
+                  {t('Refund')}
+                </Button>
+              )}
+            </div>
+          </div>
+          {expanded && (
+            <div className='space-y-1 border-t px-3 py-2 text-xs'>
+              {orderCodes.length === 0 ? (
+                <p className='text-muted-foreground'>
+                  {t('No redemption codes')}
+                </p>
+              ) : (
+                orderCodes.map((code) => {
+                  const enabled =
+                    code.status === 1 &&
+                    code.redeemed_time === 0 &&
+                    code.used_user_id === 0
+                  return (
+                    <div
+                      key={code.id}
+                      className='flex flex-wrap items-center justify-between gap-2'
+                    >
+                      <code className='font-mono break-all'>{code.key}</code>
+                      <span>
+                        {t('Status')}: {redemptionStatusLabel(code.status, t)}
+                      </span>
+                      <span>
+                        {t('Quota')}: {code.quota}
+                      </span>
+                      {enabled && (
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          onClick={() => copyCode(code.key)}
+                        >
+                          {t('Copy')}
+                        </Button>
+                      )}
+                    </div>
+                  )
+                })
+              )}
+            </div>
           )}
         </div>
       )
@@ -550,28 +637,52 @@ function RedemptionsSection() {
       </p>
     )
   } else {
-    body = redemptionsQuery.data?.items.map((item) => (
-      <div
-        key={item.id}
-        className='flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'
-      >
-        <span className='font-medium'>{item.name}</span>
-        <span>
-          {t('Status')}: {item.status}
-        </span>
-        <span>
-          {t('Quota')}: {item.quota}
-        </span>
-        <Button
-          size='sm'
-          variant='destructive'
-          disabled={mutation.isPending}
-          onClick={() => mutation.mutate(item.id)}
+    body = redemptionsQuery.data?.items.map((item) => {
+      const invalidatable =
+        item.status === 1 && item.redeemed_time === 0 && item.used_user_id === 0
+      return (
+        <div
+          key={item.id}
+          className='flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'
         >
-          {t('Invalidate')}
-        </Button>
-      </div>
-    ))
+          <span className='font-medium'>{item.name}</span>
+          {item.key && (
+            <div className='flex items-center gap-2'>
+              <code className='font-mono break-all text-xs'>{item.key}</code>
+              {invalidatable && (
+                <Button
+                  size='sm'
+                  variant='outline'
+                  onClick={() => {
+                    if (!item.key) return
+                    void navigator.clipboard?.writeText(item.key)
+                    toast.success(t('Copied'))
+                  }}
+                >
+                  {t('Copy')}
+                </Button>
+              )}
+            </div>
+          )}
+          <span>
+            {t('Status')}: {redemptionStatusLabel(item.status, t)}
+          </span>
+          <span>
+            {t('Quota')}: {item.quota}
+          </span>
+          {invalidatable && (
+            <Button
+              size='sm'
+              variant='destructive'
+              disabled={mutation.isPending}
+              onClick={() => mutation.mutate(item.id)}
+            >
+              {t('Invalidate')}
+            </Button>
+          )}
+        </div>
+      )
+    })
   }
 
   return (

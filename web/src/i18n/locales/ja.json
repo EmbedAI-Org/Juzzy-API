@@ -8091,6 +8091,11 @@
     "Create prepaid order": "前払い注文を作成",
     "Prepaid Orders": "前払い注文",
     "Usage Deduction": "利用量の差し引き",
-    "Local playground session: real sending is enabled in a later phase": "現在はローカルセッションです。実際の送信は後のフェーズで有効になります"
+    "Local playground session: real sending is enabled in a later phase": "現在はローカルセッションです。実際の送信は後のフェーズで有効になります",
+    "View codes": "View codes",
+    "Hide codes": "Hide codes",
+    "I give up any non-refundable unpaid balance (manual compensation or redeemed prepaid quota) so it can be written off before deletion.": "I give up any non-refundable unpaid balance (manual compensation or redeemed prepaid quota) so it can be written off before deletion.",
+    "Refundable paid balance must be refunded through its original order first; deletion stays pending settlement until it is cleared.": "Refundable paid balance must be refunded through its original order first; deletion stays pending settlement until it is cleared.",
+    "Account deletion is pending settlement. Refundable paid balance must be refunded through its original order first.": "Account deletion is pending settlement. Refundable paid balance must be refunded through its original order first."
   }
 }
