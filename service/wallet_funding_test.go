@@ -367,3 +367,40 @@ func TestConcurrentCreditDebitReconcileNoFalseFreeze(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, frozen)
 }
+
+func TestDebitAllowDebtSyncsQuotaCacheWithActualWalletDeduction(t *testing.T) {
+	_, tenant, user := setupWalletFundingTestDB(t)
+	_, err := CreditWalletWithLot(model.CreditWalletLotRequest{
+		TenantId: tenant.Id, UserId: user.Id, SourceType: model.WalletLotSourceCustomerPaid,
+		SourceKey: "paid:cache-debt", RefType: "topup", RefId: 21, NetCollectedMinor: 100, IssuedQuota: 500000,
+	})
+	require.NoError(t, err)
+	useIndependentAuthSessionRedis(t)
+
+	// Hydrate the cache with the starting balance.
+	startCache, err := model.GetUserQuota(user.Id, false)
+	require.NoError(t, err)
+	require.EqualValues(t, 500000, startCache)
+
+	wallet := &WalletFunding{tenantId: tenant.Id, userId: user.Id, operationId: "cache-debt-op"}
+	require.NoError(t, wallet.ReserveAllowDebt(750000))
+
+	dbQuota, err := model.GetUserQuota(user.Id, true)
+	require.NoError(t, err)
+	cacheQuota, err := model.GetUserQuota(user.Id, false)
+	require.NoError(t, err)
+	require.EqualValues(t, 0, dbQuota)
+	require.Equal(t, dbQuota, cacheQuota, "cache must only deduct the covered part, not the debt part")
+
+	_, err = CreditWalletWithLot(model.CreditWalletLotRequest{
+		TenantId: tenant.Id, UserId: user.Id, SourceType: model.WalletLotSourceCustomerPaid,
+		SourceKey: "paid:cache-debt-repay", RefType: "topup", RefId: 22, NetCollectedMinor: 100, IssuedQuota: 500000, RepayDebt: true,
+	})
+	require.NoError(t, err)
+	dbQuota, err = model.GetUserQuota(user.Id, true)
+	require.NoError(t, err)
+	cacheQuota, err = model.GetUserQuota(user.Id, false)
+	require.NoError(t, err)
+	require.EqualValues(t, 250000, dbQuota)
+	require.Equal(t, dbQuota, cacheQuota, "debt repayment must not double-count in cache")
+}

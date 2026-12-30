@@ -38,8 +38,8 @@ func DebitWalletLots(req model.DebitWalletLotsRequest) (*model.DebitWalletLotsRe
 	if err != nil {
 		return nil, err
 	}
-	if req.Amount > 0 {
-		model.SyncUserQuotaCacheDelta(req.UserId, -req.Amount, "wallet lot debit")
+	if result != nil && result.WalletQuotaDeducted > 0 {
+		model.SyncUserQuotaCacheDelta(req.UserId, -result.WalletQuotaDeducted, "wallet lot debit")
 	}
 	return result, nil
 }

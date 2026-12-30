@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,10 +109,32 @@ type WalletFundingAction struct {
 	ProviderTenantId    int64   `json:"provider_tenant_id" gorm:"not null;default:0"`
 	Note                string  `json:"note" gorm:"type:text"`
 	CreatedAt           int64   `json:"created_at" gorm:"autoCreateTime;column:created_at"`
+
+	// Display-only fields populated by ListWalletFundingActions so the ledger
+	// can show gross credited quota, auto debt offset and net wallet movement.
+	CreditedQuota int64 `json:"credited_quota,omitempty" gorm:"-"`
+	RepaidQuota   int64 `json:"repaid_quota,omitempty" gorm:"-"`
+	WalletQuota   int64 `json:"wallet_quota,omitempty" gorm:"-"`
 }
 
 func (WalletFundingAction) TableName() string {
 	return "wallet_funding_actions"
+}
+
+func splitRepayActionKey(actionKey string) (sourceKey string, receivableID int64, ok bool) {
+	if !strings.HasPrefix(actionKey, "repay:") {
+		return "", 0, false
+	}
+	rest := strings.TrimPrefix(actionKey, "repay:")
+	idx := strings.LastIndex(rest, ":")
+	if idx <= 0 || idx == len(rest)-1 {
+		return "", 0, false
+	}
+	id, err := strconv.ParseInt(rest[idx+1:], 10, 64)
+	if err != nil || id <= 0 {
+		return "", 0, false
+	}
+	return rest[:idx], id, true
 }
 
 type WalletDebtReceivable struct {
@@ -240,9 +263,10 @@ type DebitWalletLotsRequest struct {
 }
 
 type DebitWalletLotsResult struct {
-	Allocations      []WalletLotAllocation
-	DebtQuota        int64
-	DebtReceivableId int64
+	Allocations         []WalletLotAllocation
+	DebtQuota           int64
+	DebtReceivableId    int64
+	WalletQuotaDeducted int64
 }
 
 type RefundWalletLotsRequest struct {
@@ -860,7 +884,12 @@ func DebitWalletLotsTx(tx *gorm.DB, req DebitWalletLotsRequest) (*DebitWalletLot
 	if _, _, err := VerifyWalletProjectionTx(tx, user.TenantId, user.Id); err != nil {
 		return nil, err
 	}
-	return &DebitWalletLotsResult{Allocations: allocations, DebtQuota: debtQuota, DebtReceivableId: debtReceivableID}, nil
+	return &DebitWalletLotsResult{
+		Allocations:         allocations,
+		DebtQuota:           debtQuota,
+		DebtReceivableId:    debtReceivableID,
+		WalletQuotaDeducted: covered,
+	}, nil
 }
 
 // ReverseOpenWalletDebt reduces open debt receivables for a user (oldest
@@ -1459,8 +1488,9 @@ func ReplayPendingWalletEvents(tenantID int64, userID int) (int, error) {
 				}
 				if current.EventType == WalletPendingEventPaymentCredit && current.RefType == "topup" && current.RefId > 0 && tx.Migrator().HasTable(&TopUp{}) {
 					if err := tx.Model(&TopUp{}).Where("id = ?", current.RefId).Updates(map[string]any{
-						"status":        common.TopUpStatusSuccess,
-						"complete_time": time.Now().Unix(),
+						"status":              common.TopUpStatusSuccess,
+						"complete_time":       time.Now().Unix(),
+						"net_collected_minor": current.NetCollectedMinor,
 					}).Error; err != nil {
 						return err
 					}
@@ -1491,7 +1521,7 @@ func ReplayPendingWalletEvents(tenantID int64, userID int) (int, error) {
 				}
 				if current.QuotaAmount > 0 {
 					// Additional debit for in-flight settle.
-					_, err := DebitWalletLotsTx(tx, DebitWalletLotsRequest{
+					res, err := DebitWalletLotsTx(tx, DebitWalletLotsRequest{
 						TenantId:    current.TenantId,
 						UserId:      current.UserId,
 						Amount:      current.QuotaAmount,
@@ -1503,7 +1533,7 @@ func ReplayPendingWalletEvents(tenantID int64, userID int) (int, error) {
 					if err != nil {
 						return err
 					}
-					delta = -current.QuotaAmount
+					delta = -res.WalletQuotaDeducted
 				} else if current.QuotaAmount < 0 && len(payload.Allocations) > 0 {
 					res, err := RefundWalletLotsTx(tx, RefundWalletLotsRequest{
 						TenantId:    current.TenantId,
@@ -1635,7 +1665,103 @@ func ListWalletFundingActions(tenantID int64, userID int, page int, pageSize int
 	if err := q.Order("id desc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&items).Error; err != nil {
 		return nil, 0, err
 	}
+	if err := enrichWalletFundingActions(tenantID, userID, items); err != nil {
+		return nil, 0, err
+	}
 	return items, total, nil
+}
+
+// enrichWalletFundingActions fills display-only credited/repaid/wallet columns
+// by correlating credit actions with their debt repayments. Stored action rows
+// keep their net quota_delta so wallet projections remain unchanged.
+func enrichWalletFundingActions(tenantID int64, userID int, items []WalletFundingAction) error {
+	if len(items) == 0 {
+		return nil
+	}
+	lotIDs := make([]int64, 0, len(items))
+	for i := range items {
+		if items[i].FundingLotId > 0 {
+			lotIDs = append(lotIDs, items[i].FundingLotId)
+		}
+	}
+	lotSourceKeys := map[int64]string{}
+	if len(lotIDs) > 0 {
+		var lots []WalletFundingLot
+		if err := DB.Select("id", "source_key").Where("tenant_id = ? AND user_id = ? AND id IN ?", tenantID, userID, lotIDs).Find(&lots).Error; err != nil {
+			return err
+		}
+		for i := range lots {
+			lotSourceKeys[lots[i].Id] = lots[i].SourceKey
+		}
+	}
+
+	type itemMeta struct {
+		sourceKey    string
+		receivableID int64
+		isRepay      bool
+	}
+	metas := make([]itemMeta, len(items))
+	sourceKeySet := map[string]struct{}{}
+	for i := range items {
+		action := &items[i]
+		if action.ActionType == WalletActionRepayDebt && action.ActionKey != nil {
+			if sourceKey, receivableID, ok := splitRepayActionKey(*action.ActionKey); ok {
+				metas[i] = itemMeta{sourceKey: sourceKey, receivableID: receivableID, isRepay: true}
+				sourceKeySet[sourceKey] = struct{}{}
+				continue
+			}
+		}
+		if sourceKey := lotSourceKeys[action.FundingLotId]; sourceKey != "" {
+			metas[i].sourceKey = sourceKey
+			if action.QuotaDelta > 0 {
+				sourceKeySet[sourceKey] = struct{}{}
+			}
+		}
+	}
+
+	repaidBySource := map[string]int64{}
+	repaidBySourceReceivable := map[string]int64{}
+	if len(sourceKeySet) > 0 {
+		sourceKeys := make([]string, 0, len(sourceKeySet))
+		for key := range sourceKeySet {
+			sourceKeys = append(sourceKeys, key)
+		}
+		var repayments []WalletDebtRepayment
+		if err := DB.Where("tenant_id = ? AND user_id = ? AND reversed = ? AND source_key IN ?", tenantID, userID, false, sourceKeys).
+			Find(&repayments).Error; err != nil {
+			return err
+		}
+		for i := range repayments {
+			rep := &repayments[i]
+			repaidBySource[rep.SourceKey] += rep.RepaidQuota
+			key := fmt.Sprintf("%s:%d", rep.SourceKey, rep.ReceivableId)
+			repaidBySourceReceivable[key] += rep.RepaidQuota
+		}
+	}
+
+	for i := range items {
+		action := &items[i]
+		meta := metas[i]
+		if meta.isRepay {
+			key := fmt.Sprintf("%s:%d", meta.sourceKey, meta.receivableID)
+			repaid := repaidBySourceReceivable[key]
+			if repaid > 0 {
+				action.RepaidQuota = repaid
+			}
+			continue
+		}
+		if action.QuotaDelta <= 0 || meta.sourceKey == "" {
+			continue
+		}
+		var repaid int64
+		if action.SourceType != WalletLotSourceManualCompensation {
+			repaid = repaidBySource[meta.sourceKey]
+		}
+		action.RepaidQuota = repaid
+		action.CreditedQuota = action.QuotaDelta + repaid
+		action.WalletQuota = action.QuotaDelta
+	}
+	return nil
 }
 
 func ListWalletFundingHolds(status string, tenantID int64, userID int, page int, pageSize int) ([]WalletFundingHold, int64, int64, error) {
