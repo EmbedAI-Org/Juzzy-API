@@ -3,7 +3,6 @@ package service
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -73,7 +72,7 @@ func billingOperationPriceSnapshot(info *relaycommon.RelayInfo, createdAt int64)
 	if payload["quota_per_unit"] == int64(0) {
 		payload["quota_per_unit"] = common.QuotaPerUnit
 	}
-	encoded, err := json.Marshal(payload)
+	encoded, err := common.Marshal(payload)
 	if err != nil {
 		return "{}"
 	}
@@ -88,7 +87,7 @@ func billingOperationFundingPolicySnapshot(mode string, estimated int64, maxChar
 		"output_limit":     outputLimit,
 		"funding_source":   model.BillingFundingSourceWallet,
 	}
-	encoded, err := json.Marshal(payload)
+	encoded, err := common.Marshal(payload)
 	if err != nil {
 		return "{}"
 	}
@@ -787,7 +786,7 @@ func FinalizeBillingOperation(operationID string) (*model.BillingOperation, erro
 			}
 		}
 
-		payload, _ := json.Marshal(map[string]any{
+		payload, _ := common.Marshal(map[string]any{
 			"operation_id":          operationID,
 			"settlement_sequence":   seq,
 			"event_type":            model.BillingEventTypeFinal,
@@ -1079,6 +1078,7 @@ func adjustFinalizedBillingOperationTx(operationID string, actualQuota int64, re
 		oldActual := op.ActualQuota
 		oldApplied := op.FundingAppliedQuota
 		oldGap := op.FundingGapQuota
+		seq := settlementSequenceFor(op)
 		charge := actualQuota
 		providerExcess := int64(0)
 		newApplied := oldApplied
@@ -1106,11 +1106,12 @@ func adjustFinalizedBillingOperationTx(operationID string, actualQuota int64, re
 			reduce := oldActual - actualQuota
 			if oldGap > 0 {
 				gapCut := min(reduce, oldGap)
-				if err := reduceOperationGapTx(tx, op, gapCut); err != nil {
+				appliedGapCut, err := model.ReduceBillingReceivableGapTx(tx, op.OperationId, gapCut, seq, reason)
+				if err != nil {
 					return err
 				}
-				newGap -= gapCut
-				reduce -= gapCut
+				newGap -= appliedGapCut
+				reduce -= appliedGapCut
 			}
 			refund := min(reduce, oldApplied)
 			if refund > 0 {
@@ -1170,13 +1171,12 @@ func adjustFinalizedBillingOperationTx(operationID string, actualQuota int64, re
 			commissionable = 0
 		}
 
-		seq := settlementSequenceFor(op)
 		eventType := model.BillingEventTypeAdjustment
 		amountDelta := charge - oldActual
 		if amountDelta < 0 {
 			eventType = model.BillingEventTypeRefund
 		}
-		payload, _ := json.Marshal(map[string]any{
+		payload, _ := common.Marshal(map[string]any{
 			"operation_id":          operationID,
 			"settlement_sequence":   seq,
 			"event_type":            eventType,
@@ -1203,7 +1203,7 @@ func adjustFinalizedBillingOperationTx(operationID string, actualQuota int64, re
 		}
 
 		usageSnapshot := op.UsageSnapshot
-		if updated, err := json.Marshal(map[string]any{"actual_quota": charge, "reported_quota": actualQuota, "reason": reason}); err == nil {
+		if updated, err := common.Marshal(map[string]any{"actual_quota": charge, "reported_quota": actualQuota, "reason": reason}); err == nil {
 			usageSnapshot = string(updated)
 		}
 		if err := tx.Model(&model.BillingOperation{}).Where("id = ?", op.Id).Updates(map[string]any{
@@ -1246,53 +1246,6 @@ func adjustFinalizedBillingOperationTx(operationID string, actualQuota int64, re
 		_ = applyBillingCompensation(operationID, result.ActualQuota)
 	}
 	return result, nil
-}
-
-// reduceOperationGapTx removes a late-adjustment portion of an unpaid gap from
-// the operation's receivable rows.
-func reduceOperationGapTx(tx *gorm.DB, op *model.BillingOperation, gapCut int64) error {
-	if gapCut <= 0 || op == nil {
-		return nil
-	}
-	if tx.Migrator().HasTable(&model.BillingReceivable{}) {
-		var receivable model.BillingReceivable
-		if err := tx.Where("operation_id = ? AND settlement_sequence = ?", op.OperationId, 0).First(&receivable).Error; err == nil {
-			cut := min(gapCut, receivable.OutstandingQuota)
-			if cut > 0 {
-				if err := tx.Model(&model.BillingReceivable{}).Where("id = ?", receivable.Id).Updates(map[string]any{
-					"outstanding_quota": gorm.Expr("outstanding_quota - ?", cut),
-					"reversed_quota":    gorm.Expr("reversed_quota + ?", cut),
-					"version":           gorm.Expr("version + 1"),
-				}).Error; err != nil {
-					return err
-				}
-			}
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-	}
-	if tx.Migrator().HasTable(&model.WalletDebtReceivable{}) {
-		var debt model.WalletDebtReceivable
-		if err := tx.Where("operation_id = ?", op.OperationId).First(&debt).Error; err == nil {
-			cut := min(gapCut, debt.RemainingQuota)
-			if cut > 0 {
-				newRemaining := debt.RemainingQuota - cut
-				status := debt.Status
-				if newRemaining == 0 {
-					status = model.WalletDebtStatusRepaid
-				}
-				if err := tx.Model(&model.WalletDebtReceivable{}).Where("id = ?", debt.Id).Updates(map[string]any{
-					"remaining_quota": newRemaining,
-					"status":          status,
-				}).Error; err != nil {
-					return err
-				}
-			}
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-	}
-	return nil
 }
 
 // RecoverPendingBillingOperations scans open/settling/refunding operations.

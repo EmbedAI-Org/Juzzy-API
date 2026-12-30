@@ -9,6 +9,30 @@ import (
 	"github.com/expr-lang/expr/ast"
 )
 
+// isSensitiveHeaderName reports whether a header carries credentials or
+// session data that must never be persisted into a frozen request snapshot,
+// even when an expression explicitly references it.
+func isSensitiveHeaderName(name string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(name))
+	if normalized == "" {
+		return false
+	}
+	switch normalized {
+	case "authorization", "proxy-authorization", "cookie", "set-cookie",
+		"x-api-key", "api-key", "x-auth-token", "x-access-token",
+		"x-session-token", "x-goog-api-key", "x-openai-api-key", "anthropic-api-key":
+		return true
+	}
+	return strings.Contains(normalized, "authorization") ||
+		strings.Contains(normalized, "cookie") ||
+		strings.Contains(normalized, "api-key") ||
+		strings.Contains(normalized, "api_key") ||
+		strings.Contains(normalized, "secret") ||
+		strings.Contains(normalized, "token") ||
+		strings.Contains(normalized, "password") ||
+		strings.Contains(normalized, "credential")
+}
+
 // RequestReferences returns literal header names and param paths referenced by
 // an expression. Non-literal calls are ignored because they cannot be
 // statically whitelisted.
@@ -38,7 +62,10 @@ func RequestReferences(exprStr string) (headers []string, params []string) {
 		}
 		switch callee.Value {
 		case "header":
-			headerSet[strings.ToLower(value)] = struct{}{}
+			header := strings.ToLower(value)
+			if !isSensitiveHeaderName(header) {
+				headerSet[header] = struct{}{}
+			}
 		case "param":
 			paramSet[value] = struct{}{}
 		}
@@ -76,6 +103,9 @@ func SnapshotRequestInput(input RequestInput, headers, params []string) FrozenRe
 		normalized := normalizeHeaders(input.Headers)
 		for _, key := range headers {
 			key = strings.ToLower(strings.TrimSpace(key))
+			if isSensitiveHeaderName(key) {
+				continue
+			}
 			if value, ok := normalized[key]; ok {
 				snapshot.Headers[key] = value
 			}

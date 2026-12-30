@@ -3,10 +3,10 @@ package service
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"gorm.io/gorm"
 )
@@ -304,7 +304,7 @@ func (w *WalletFunding) inFlightIdempotencyKey(suffix string) string {
 // follows WalletPendingEvent semantics: positive is an additional debit,
 // negative is a refund amount, zero means only reverseDebt is replayed.
 func (w *WalletFunding) deferInFlightSettle(quotaAmount int64, refundAllocs []model.WalletLotAllocation, reverseDebt int64, allowDebt bool, suffix string) error {
-	payloadBytes, _ := json.Marshal(model.WalletPendingReplayPayload{
+	payloadBytes, _ := common.Marshal(model.WalletPendingReplayPayload{
 		OperationId:      w.operationId,
 		Allocations:      refundAllocs,
 		RepayDebt:        true,

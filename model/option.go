@@ -223,6 +223,7 @@ func SyncOptions(frequency int) {
 func isRetiredOptionKey(key string) bool {
 	switch key {
 	case "Chats", "QuotaForNewUser", "QuotaForInviter", "QuotaForInvitee",
+		"USDExchangeRate",
 		"StripeApiSecret", "StripeWebhookSecret", "StripePriceId", "StripeUnitPrice", "StripeMinTopUp", "StripePromotionCodesEnabled",
 		"CreemApiKey", "CreemProducts", "CreemTestMode", "CreemWebhookSecret",
 		"WaffoSubscriptionReturnUrl",

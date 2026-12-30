@@ -1,7 +1,6 @@
 package service
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -34,6 +33,39 @@ func markBillingCompensationFailed(column, operationID, message string) {
 		}).Error
 }
 
+// billingCompensationTokenTarget returns the cumulative token delta (relative
+// to the operation's pre-consumed quota) and whether the operation is in a
+// state that may be compensated. In-flight operations must never be touched.
+func billingCompensationTokenTarget(op *model.BillingOperation) (int64, bool, error) {
+	if op == nil {
+		return 0, false, nil
+	}
+	switch op.Status {
+	case model.BillingOperationStatusFinalized:
+		return op.ActualQuota - op.PreConsumedQuota, true, nil
+	case model.BillingOperationStatusRefunded, model.BillingOperationStatusFailed:
+		return -op.PreConsumedQuota, true, nil
+	default:
+		return 0, false, nil
+	}
+}
+
+// billingCompensationStatsTarget returns the cumulative usage quota target and
+// whether the operation is in a state that may be compensated.
+func billingCompensationStatsTarget(op *model.BillingOperation) (int64, bool, error) {
+	if op == nil {
+		return 0, false, nil
+	}
+	switch op.Status {
+	case model.BillingOperationStatusFinalized:
+		return op.ActualQuota, true, nil
+	case model.BillingOperationStatusRefunded, model.BillingOperationStatusFailed:
+		return 0, true, nil
+	default:
+		return 0, false, nil
+	}
+}
+
 // CompensateBillingToken reconciles the token quota to the operation's final
 // actual quota. Desired cumulative delta is actual - pre_consumed; only the
 // difference from the previously compensated delta is applied.
@@ -52,7 +84,10 @@ func CompensateBillingToken(operationID string) error {
 		if op.TokenCompensationStatus == model.BillingCompensationDone {
 			return nil
 		}
-		desired := op.ActualQuota - op.PreConsumedQuota
+		desired, ok, err := billingCompensationTokenTarget(op)
+		if err != nil || !ok {
+			return err
+		}
 		delta := desired - op.TokenCompensatedQuota
 		if op.TokenId > 0 && delta != 0 {
 			var token model.Token
@@ -101,41 +136,68 @@ func CompensateBillingStats(operationID string, countRequest bool) error {
 		if op.StatsCompensationStatus == model.BillingCompensationDone {
 			return nil
 		}
-		desired := op.ActualQuota
+		desired, ok, err := billingCompensationStatsTarget(op)
+		if err != nil || !ok {
+			return err
+		}
 		delta := desired - op.StatsCompensatedQuota
 		requestDelta := int64(0)
-		if countRequest && !op.StatsRequestCounted {
+		if countRequest && op.Status == model.BillingOperationStatusFinalized && !op.StatsRequestCounted {
 			requestDelta = 1
 		}
 		if delta != 0 || requestDelta != 0 {
-			var user model.User
-			if err := tx.Select("id", "used_quota", "request_count").First(&user, op.UserId).Error; err != nil {
-				return err
-			}
-			newUsed := user.UsedQuota + delta
-			if newUsed < common.MinQuota || newUsed > common.MaxQuota {
-				return model.ErrWalletQuotaLimitExceeded
-			}
-			updates := map[string]any{"used_quota": newUsed}
-			if requestDelta != 0 {
-				updates["request_count"] = gorm.Expr("request_count + ?", requestDelta)
-			}
-			if err := tx.Model(&model.User{}).Where("id = ?", op.UserId).Updates(updates).Error; err != nil {
-				return err
-			}
-			if op.ChannelId > 0 {
-				var channel model.Channel
-				chErr := tx.Select("id", "used_quota").First(&channel, op.ChannelId).Error
-				if chErr == nil {
-					newChannelUsed := channel.UsedQuota + delta
-					if newChannelUsed < 0 {
-						newChannelUsed = 0
-					}
-					if err := tx.Model(&model.Channel{}).Where("id = ?", op.ChannelId).Update("used_quota", newChannelUsed).Error; err != nil {
+			if delta != 0 {
+				userQuery := tx.Model(&model.User{}).Where("id = ?", op.UserId)
+				if delta > 0 {
+					userQuery = userQuery.Where("used_quota <= ?", common.MaxQuota-delta)
+				} else {
+					userQuery = userQuery.Where("used_quota >= ?", common.MinQuota-delta)
+				}
+				updates := map[string]any{"used_quota": gorm.Expr("used_quota + ?", delta)}
+				if requestDelta != 0 {
+					updates["request_count"] = gorm.Expr("request_count + ?", requestDelta)
+				}
+				res := userQuery.Updates(updates)
+				if res.Error != nil {
+					return res.Error
+				}
+				if res.RowsAffected != 1 {
+					var count int64
+					if err := tx.Model(&model.User{}).Where("id = ?", op.UserId).Count(&count).Error; err != nil {
 						return err
 					}
-				} else if !errors.Is(chErr, gorm.ErrRecordNotFound) {
-					return chErr
+					if count == 0 {
+						return gorm.ErrRecordNotFound
+					}
+					return model.ErrWalletQuotaLimitExceeded
+				}
+			} else {
+				res := tx.Model(&model.User{}).Where("id = ?", op.UserId).
+					Update("request_count", gorm.Expr("request_count + ?", requestDelta))
+				if res.Error != nil {
+					return res.Error
+				}
+				if res.RowsAffected != 1 {
+					return gorm.ErrRecordNotFound
+				}
+			}
+			if op.ChannelId > 0 && delta != 0 {
+				channelQuery := tx.Model(&model.Channel{}).Where("id = ?", op.ChannelId)
+				if delta > 0 {
+					channelQuery = channelQuery.Where("used_quota <= ?", common.MaxQuota-delta)
+				}
+				channelResult := channelQuery.Update("used_quota", gorm.Expr("CASE WHEN used_quota + ? < 0 THEN 0 ELSE used_quota + ? END", delta, delta))
+				if channelResult.Error != nil {
+					return channelResult.Error
+				}
+				if channelResult.RowsAffected != 1 && delta > 0 {
+					var count int64
+					if err := tx.Model(&model.Channel{}).Where("id = ?", op.ChannelId).Count(&count).Error; err != nil {
+						return err
+					}
+					if count > 0 {
+						return model.ErrWalletQuotaLimitExceeded
+					}
 				}
 			}
 		}
@@ -179,6 +241,18 @@ func CompensateBillingConsumeLog(operationID string) error {
 	}
 	if op.ConsumeLogCompensationStatus == model.BillingCompensationDone {
 		return nil
+	}
+	if !model.BillingOperationStatusCompleted(op.Status) {
+		return nil
+	}
+	if op.Status != model.BillingOperationStatusFinalized {
+		return model.DB.Model(&model.BillingOperation{}).
+			Where("id = ? AND status <> ?", op.Id, model.BillingOperationStatusFinalized).
+			Updates(map[string]any{
+				"consume_log_compensation_status": model.BillingCompensationDone,
+				"compensation_error":              "",
+				"compensation_updated_at":         time.Now().Unix(),
+			}).Error
 	}
 	if err := model.RecordBillingCompensationConsumeLog(op); err != nil {
 		markBillingCompensationFailed("consume_log_compensation_status", operationID, err.Error())
@@ -224,7 +298,12 @@ func RecoverPendingBillingCompensations(limit int) (int, error) {
 	}
 	var ops []model.BillingOperation
 	if err := model.DB.Where(
-		"token_compensation_status <> ? OR stats_compensation_status <> ? OR consume_log_compensation_status <> ?",
+		"status IN ? AND (token_compensation_status <> ? OR stats_compensation_status <> ? OR consume_log_compensation_status <> ?)",
+		[]string{
+			model.BillingOperationStatusFinalized,
+			model.BillingOperationStatusRefunded,
+			model.BillingOperationStatusFailed,
+		},
 		model.BillingCompensationDone, model.BillingCompensationDone, model.BillingCompensationDone,
 	).Order("id asc").Limit(limit).Find(&ops).Error; err != nil {
 		return 0, err
@@ -261,7 +340,7 @@ func BillingCompensationSummary(op *model.BillingOperation) string {
 	if op == nil {
 		return "<nil>"
 	}
-	payload, _ := json.Marshal(map[string]any{
+	payload, _ := common.Marshal(map[string]any{
 		"operation_id":    op.OperationId,
 		"token":           op.TokenCompensationStatus,
 		"stats":           op.StatsCompensationStatus,

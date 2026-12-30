@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -297,10 +296,11 @@ func decodeTenantSettingString(raw string) (string, bool) {
 		return "", false
 	}
 	var value string
-	if err := json.Unmarshal([]byte(trimmed), &value); err == nil {
+	if err := common.Unmarshal([]byte(trimmed), &value); err == nil {
 		return value, true
 	}
-	if json.Valid([]byte(trimmed)) {
+	var probe any
+	if common.Unmarshal([]byte(trimmed), &probe) == nil {
 		return trimmed, true
 	}
 	return "", false
@@ -311,7 +311,7 @@ func tenantSettingBool(c *gin.Context, key string, fallback bool) bool {
 	if tenantID > 0 {
 		if raw, ok, err := model.GetTenantSetting(tenantID, key); err == nil && ok {
 			var value bool
-			if err := json.Unmarshal([]byte(raw), &value); err == nil {
+			if err := common.Unmarshal([]byte(raw), &value); err == nil {
 				return value
 			}
 		}
@@ -342,7 +342,7 @@ func decodeTenantSettingJSONList(raw string) ([]map[string]any, bool) {
 			return []map[string]any{}, true
 		}
 		var list []map[string]any
-		if err := json.Unmarshal([]byte(value), &list); err != nil {
+		if err := common.Unmarshal([]byte(value), &list); err != nil {
 			return nil, false
 		}
 		if list == nil {
@@ -354,7 +354,7 @@ func decodeTenantSettingJSONList(raw string) ([]map[string]any, bool) {
 		return list, true
 	}
 	var encoded string
-	if err := json.Unmarshal([]byte(trimmed), &encoded); err == nil {
+	if err := common.Unmarshal([]byte(trimmed), &encoded); err == nil {
 		return parseList(encoded)
 	}
 	return nil, false

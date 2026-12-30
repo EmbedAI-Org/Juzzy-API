@@ -361,7 +361,10 @@ func TryReserveTokenQuota(id int, key string, quota int64, unlimited bool) (bool
 		return true, nil
 	}
 	if unlimited {
-		return true, DecreaseTokenQuota(id, key, quota)
+		if err := DecreaseTokenQuota(id, key, quota); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	return reserveTokenQuotaDB(id, quota)
 }
@@ -374,7 +377,8 @@ func reserveTokenQuotaTx(tx *gorm.DB, id int, tenantID int64, quota int64, unlim
 		return true, nil
 	}
 	if unlimited {
-		query := tx.Model(&Token{}).Where("id = ?", id)
+		query := tx.Model(&Token{}).
+			Where("id = ? AND remain_quota >= ? AND used_quota <= ?", id, common.MinQuota+quota, common.MaxQuota-quota)
 		if tenantID > 0 {
 			query = query.Where("tenant_id = ?", tenantID)
 		}
@@ -386,10 +390,21 @@ func reserveTokenQuotaTx(tx *gorm.DB, id int, tenantID int64, quota int64, unlim
 		if res.Error != nil {
 			return false, res.Error
 		}
-		if res.RowsAffected != 1 {
+		if res.RowsAffected == 1 {
+			return true, nil
+		}
+		var count int64
+		countQuery := tx.Model(&Token{}).Where("id = ?", id)
+		if tenantID > 0 {
+			countQuery = countQuery.Where("tenant_id = ?", tenantID)
+		}
+		if err := countQuery.Count(&count).Error; err != nil {
+			return false, err
+		}
+		if count == 0 {
 			return false, gorm.ErrRecordNotFound
 		}
-		return true, nil
+		return false, ErrWalletQuotaLimitExceeded
 	}
 	query := tx.Model(&Token{}).Where("id = ? AND remain_quota >= ? AND used_quota <= ?", id, quota, common.MaxQuota-quota)
 	if tenantID > 0 {

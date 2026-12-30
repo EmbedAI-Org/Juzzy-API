@@ -61,7 +61,7 @@ func tenantEntryID(c *gin.Context) int64 {
 }
 
 func jsonStringValue(value string) string {
-	encoded, err := json.Marshal(value)
+	encoded, err := common.Marshal(value)
 	if err != nil {
 		return `""`
 	}
@@ -77,8 +77,11 @@ func jsonBoolValue(value bool) string {
 
 func jsonValueOrFallback(value, fallback string) string {
 	trimmed := strings.TrimSpace(value)
-	if trimmed != "" && json.Valid([]byte(trimmed)) {
-		return trimmed
+	if trimmed != "" {
+		var probe any
+		if common.Unmarshal([]byte(trimmed), &probe) == nil {
+			return trimmed
+		}
 	}
 	return fallback
 }
@@ -287,7 +290,7 @@ func UpdatePlatformTenantBrand(c *gin.Context) {
 	}
 	if raw, ok := payload["values"]; ok && len(payload) == 1 {
 		var nested map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &nested); err != nil {
+		if err := common.Unmarshal(raw, &nested); err != nil {
 			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantSettingsPayloadInvalid.Error()))
 			return
 		}
@@ -366,13 +369,13 @@ func syncTenantBrandColumns(c *gin.Context, tenantID int64, payload map[string]j
 	updates := map[string]any{}
 	if raw, ok := payload["brand.platform_name"]; ok {
 		var name string
-		if err := json.Unmarshal(raw, &name); err == nil {
+		if err := common.Unmarshal(raw, &name); err == nil {
 			updates["platform_name"] = strings.TrimSpace(name)
 		}
 	}
 	if raw, ok := payload["brand.logo_url"]; ok {
 		var logo string
-		if err := json.Unmarshal(raw, &logo); err == nil {
+		if err := common.Unmarshal(raw, &logo); err == nil {
 			updates["logo_url"] = strings.TrimSpace(logo)
 		}
 	}
@@ -534,16 +537,16 @@ func tenantPricingRawConfig(raw json.RawMessage) (string, error) {
 	}
 	if strings.HasPrefix(trimmed, "\"") {
 		var encoded string
-		if err := json.Unmarshal(raw, &encoded); err != nil {
+		if err := common.Unmarshal(raw, &encoded); err != nil {
 			return "", err
 		}
 		return encoded, nil
 	}
 	var object map[string]any
-	if err := json.Unmarshal(raw, &object); err != nil {
+	if err := common.Unmarshal(raw, &object); err != nil {
 		return "", err
 	}
-	encoded, err := json.Marshal(object)
+	encoded, err := common.Marshal(object)
 	if err != nil {
 		return "", err
 	}

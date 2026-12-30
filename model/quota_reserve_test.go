@@ -399,3 +399,58 @@ func TestTokenCacheInitPreservesLiveQuotaAndFenceBlocksStaleSnapshot(t *testing.
 	require.NoError(t, err)
 	assert.EqualValues(t, 100, cached.RemainQuota)
 }
+
+func TestReserveTokenQuotaUnlimitedBoundsAndOverflow(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+
+	reserve := func(tokenID int, tenantID int64, quota int64) (bool, error) {
+		var ok bool
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			var reserveErr error
+			ok, reserveErr = TryReserveTokenQuotaTx(tx, tokenID, tenantID, quota, true)
+			return reserveErr
+		})
+		return ok, err
+	}
+
+	// used_quota + quota would exceed MaxQuota.
+	token := createReserveTestToken(t, 100)
+	require.NoError(t, DB.Model(&Token{}).Where("id = ?", token.Id).Update("used_quota", common.MaxQuota-5).Error)
+	ok, err := reserve(token.Id, token.TenantId, 10)
+	assert.False(t, ok)
+	assert.ErrorIs(t, err, ErrWalletQuotaLimitExceeded)
+	ok, err = TryReserveTokenQuota(token.Id, token.Key, 10, true)
+	assert.False(t, ok)
+	assert.ErrorIs(t, err, ErrWalletQuotaLimitExceeded, "the direct unlimited reservation path must enforce the same bounds")
+	stored := getTokenFromDB(t, token.Id)
+	assert.EqualValues(t, 100, stored.RemainQuota)
+	assert.EqualValues(t, common.MaxQuota-5, stored.UsedQuota)
+
+	// remain_quota would go below MinQuota (unlimited tokens may use the full
+	// signed quota range, but cannot overflow past it).
+	negative := createReserveTestToken(t, common.MinQuota+5)
+	ok, err = reserve(negative.Id, negative.TenantId, 10)
+	assert.False(t, ok)
+	assert.ErrorIs(t, err, ErrWalletQuotaLimitExceeded)
+	ok, err = TryReserveTokenQuota(negative.Id, negative.Key, 10, true)
+	assert.False(t, ok)
+	assert.ErrorIs(t, err, ErrWalletQuotaLimitExceeded)
+	stored = getTokenFromDB(t, negative.Id)
+	assert.EqualValues(t, common.MinQuota+5, stored.RemainQuota)
+
+	// Reaching the exact MaxQuota boundary is allowed.
+	boundary := createReserveTestToken(t, 100)
+	require.NoError(t, DB.Model(&Token{}).Where("id = ?", boundary.Id).Update("used_quota", common.MaxQuota-10).Error)
+	ok, err = reserve(boundary.Id, boundary.TenantId, 10)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	stored = getTokenFromDB(t, boundary.Id)
+	assert.EqualValues(t, 90, stored.RemainQuota)
+	assert.EqualValues(t, common.MaxQuota, stored.UsedQuota)
+
+	// A missing token is still reported as not found rather than overflow.
+	ok, err = reserve(987654321, 0, 10)
+	assert.False(t, ok)
+	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+}

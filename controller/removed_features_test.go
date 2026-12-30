@@ -47,6 +47,7 @@ func TestRetiredOptionsCannotBeConfigured(t *testing.T) {
 		"QuotaForNewUser",
 		"QuotaForInviter",
 		"QuotaForInvitee",
+		"USDExchangeRate",
 		"console_setting.api_info",
 		"console_setting.api_info_enabled",
 		"console_setting.uptime_kuma_groups",

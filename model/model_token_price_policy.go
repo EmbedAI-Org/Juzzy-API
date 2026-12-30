@@ -2,12 +2,12 @@ package model
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
@@ -155,6 +155,9 @@ func UpsertModelTokenPricePolicy(modelName, priceItem, minPrice, maxPrice, statu
 	var result ModelTokenPricePolicy
 	WarmTaskAliasView()
 	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockModelPricingMutationRowsTx(tx, modelName); err != nil {
+			return err
+		}
 		var existing ModelTokenPricePolicy
 		findErr := lockForUpdate(tx).Where("model_name = ? AND price_item = ?", modelName, priceItem).First(&existing).Error
 		if errors.Is(findErr, gorm.ErrRecordNotFound) {
@@ -202,13 +205,21 @@ func UpsertModelTokenPricePolicy(modelName, priceItem, minPrice, maxPrice, statu
 }
 
 func DeleteModelTokenPricePolicy(modelName, priceItem string) error {
+	modelName = strings.TrimSpace(modelName)
+	priceItem = strings.TrimSpace(priceItem)
 	return DB.Transaction(func(tx *gorm.DB) error {
-		result := tx.Where("model_name = ? AND price_item = ?", strings.TrimSpace(modelName), strings.TrimSpace(priceItem)).Delete(&ModelTokenPricePolicy{})
+		if err := lockModelPricingMutationRowsTx(tx, modelName); err != nil {
+			return err
+		}
+		result := tx.Where("model_name = ? AND price_item = ?", modelName, priceItem).Delete(&ModelTokenPricePolicy{})
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
 			return ErrModelPricePolicyNotFound
+		}
+		if err := validateModelTokenPricePoliciesAgainstSavedPrices(tx, modelName, true); err != nil {
+			return err
 		}
 		return bumpSyncTopic(tx, SyncTopicTenantPricing)
 	})
@@ -278,7 +289,7 @@ func ModelTokenPricePolicyVersionFromRows(modelName string, rows []ModelTokenPri
 			RowVersion: row.RowVersion,
 		})
 	}
-	encoded, err := json.Marshal(canonical)
+	encoded, err := common.Marshal(canonical)
 	if err != nil {
 		encoded = []byte("[]")
 	}

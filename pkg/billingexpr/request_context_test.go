@@ -66,3 +66,36 @@ func TestFrozenExpressionEvaluationContext(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 500000, dayResult.ActualQuotaAfterGroup)
 }
+
+func TestSnapshotRequestInputFiltersSensitiveHeaders(t *testing.T) {
+	expr := `header("X-Tier") == "gold" && header("Authorization") == "x" && header("X-API-Key") == "k" && header("Cookie") == "c" ? p * 1 : p * 2`
+	headers, _ := billingexpr.RequestReferences(expr)
+	assert.Equal(t, []string{"x-tier"}, headers)
+
+	input := billingexpr.RequestInput{
+		Headers: map[string]string{
+			"X-Tier":              "gold",
+			"AUTHORIZATION":       "Bearer secret-token",
+			"Proxy-Authorization": "Basic proxy-secret",
+			"Cookie":              "session=secret",
+			"Set-Cookie":          "session=secret",
+			"X-API-Key":           "api-key-secret",
+			"X-Auth-Token":        "auth-token-secret",
+		},
+	}
+
+	frozen := billingexpr.SnapshotRequestInput(input, headers, nil)
+	assert.Equal(t, map[string]string{"x-tier": "gold"}, frozen.Headers)
+
+	// Direct callers cannot bypass the sensitive-header denylist either.
+	direct := billingexpr.SnapshotRequestInput(input, []string{
+		"x-tier", "Authorization", "PROXY-AUTHORIZATION", "cookie", "set-cookie",
+		"X-API-Key", "x-auth-token",
+	}, nil)
+	assert.Equal(t, map[string]string{"x-tier": "gold"}, direct.Headers)
+	for _, key := range []string{
+		"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token",
+	} {
+		assert.NotContains(t, direct.Headers, key)
+	}
+}

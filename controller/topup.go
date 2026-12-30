@@ -133,7 +133,7 @@ func ParseCNYPaidMinor(raw json.RawMessage, paidMinor *int64) (int64, error) {
 	}
 	if strings.HasPrefix(text, `"`) {
 		var quoted string
-		if err := json.Unmarshal(raw, &quoted); err != nil {
+		if err := common.Unmarshal(raw, &quoted); err != nil {
 			return 0, common.NewMessage("Invalid top-up amount")
 		}
 		text = strings.TrimSpace(quoted)

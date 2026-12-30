@@ -135,7 +135,10 @@ func UpsertTenantModelPricing(tenantID int64, modelName, priceConfig, priceSnaps
 	var result TenantModelPricing
 	WarmTaskAliasView()
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		pricingMaps, _, _, err := readModelPricingMaps(tx)
+		if err := lockModelPricingMutationRowsTx(tx, modelName); err != nil {
+			return err
+		}
+		pricingMaps, _, _, err := readModelPricingMaps(lockForUpdate(tx))
 		if err != nil {
 			return err
 		}
@@ -233,7 +236,7 @@ func ReadPlatformModelPricingTx(tx *gorm.DB, modelName string) (PricingValues, b
 	if tx == nil {
 		return ReadPlatformModelPricing(modelName)
 	}
-	return readPlatformModelPricingWithDB(tx, modelName)
+	return readPlatformModelPricingWithDB(lockForUpdate(tx), modelName)
 }
 
 func readPlatformModelPricingWithDB(db *gorm.DB, modelName string) (PricingValues, bool, error) {

@@ -282,10 +282,19 @@ func validatePricingValuesAgainstTokenPoliciesWithDB(db *gorm.DB, modelName stri
 
 // ValidateModelTokenPricePoliciesAgainstSavedPrices checks every saved price
 // configuration of modelName (and its tenants) against the current policies.
-// It is called after a policy row changes so an out-of-bounds saved price is
-// rejected in the same transaction. Only items that have an active policy are
-// constrained here, so policies can be configured incrementally.
+// It is called after a policy row is added or tightened so an out-of-bounds
+// saved price is rejected in the same transaction. Only items that have an
+// active policy are constrained here, so policies can be configured
+// incrementally while no existing saved price is out of bounds.
 func ValidateModelTokenPricePoliciesAgainstSavedPrices(tx *gorm.DB, modelName string) error {
+	return validateModelTokenPricePoliciesAgainstSavedPrices(tx, modelName, false)
+}
+
+// validateModelTokenPricePoliciesAgainstSavedPrices checks saved prices against
+// the current policies. When requireComplete is true (used after deleting a
+// boundary row), every reachable price item of a configured model must still
+// have an active policy.
+func validateModelTokenPricePoliciesAgainstSavedPrices(tx *gorm.DB, modelName string, requireComplete bool) error {
 	valuesByTenant := make(map[int64]PricingValues)
 	base, _, err := ReadPlatformModelPricingTx(tx, modelName)
 	if err != nil {
@@ -296,7 +305,7 @@ func ValidateModelTokenPricePoliciesAgainstSavedPrices(tx *gorm.DB, modelName st
 	}
 	valuesByTenant[0] = base
 	var rows []TenantModelPricing
-	if err := tx.Where("model_name = ?", modelName).Find(&rows).Error; err != nil {
+	if err := lockForUpdate(tx).Where("model_name = ?", modelName).Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {
@@ -312,11 +321,26 @@ func ValidateModelTokenPricePoliciesAgainstSavedPrices(tx *gorm.DB, modelName st
 	}
 	sort.Slice(tenants, func(i, j int) bool { return tenants[i] < tenants[j] })
 	for _, tenantID := range tenants {
-		if _, err := validatePricingValuesAgainstTokenPoliciesTx(tx, modelName, valuesByTenant[tenantID], modelUsageSchemaForPricing(modelName), false); err != nil {
+		values := valuesByTenant[tenantID]
+		if requireComplete && !pricingValuesHaveSavedPrice(values) {
+			continue
+		}
+		if _, err := validatePricingValuesAgainstTokenPoliciesTx(tx, modelName, values, modelUsageSchemaForPricing(modelName), requireComplete); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func pricingValuesHaveSavedPrice(values PricingValues) bool {
+	if _, ok := values["ModelPrice"]; ok {
+		return true
+	}
+	if _, ok := values["ModelRatio"]; ok {
+		return true
+	}
+	mode, _ := values["billing_setting.billing_mode"].(string)
+	return mode == billing_setting.BillingModeTieredExpr
 }
 
 func applyPricingOverrideForBounds(base PricingValues, override PricingValues) PricingValues {
@@ -368,7 +392,7 @@ func ValidatePricingValuesAgainstTokenPoliciesTx(tx *gorm.DB, modelName string, 
 
 func listModelTokenPricePoliciesTx(tx *gorm.DB, modelName string) ([]ModelTokenPricePolicy, error) {
 	var rows []ModelTokenPricePolicy
-	query := tx.Model(&ModelTokenPricePolicy{})
+	query := lockForUpdate(tx).Model(&ModelTokenPricePolicy{})
 	if strings.TrimSpace(modelName) != "" {
 		query = query.Where("model_name = ?", strings.TrimSpace(modelName))
 	}

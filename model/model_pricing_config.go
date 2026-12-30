@@ -111,7 +111,8 @@ func defaultPricingMaps() map[string]map[string]any {
 
 func readModelPricingMaps(db *gorm.DB) (map[string]map[string]any, map[string]bool, []string, error) {
 	var rows []Option
-	if err := db.Where(optionKeyColWithDB(db)+" IN ?", modelPricingOptionKeys).Find(&rows).Error; err != nil {
+	keyCol := optionKeyColWithDB(db)
+	if err := db.Where(keyCol+" IN ?", modelPricingOptionKeys).Order(keyCol + " ASC").Find(&rows).Error; err != nil {
 		return nil, nil, nil, err
 	}
 	values := defaultPricingMaps()
@@ -670,6 +671,13 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 			}
 			replaceModelPricing(values, change.ModelName, pricing)
 		}
+		names := make([]string, 0, len(changes))
+		for _, change := range changes {
+			names = append(names, change.ModelName)
+		}
+		if err := lockModelPricingMutationRowsTx(tx, names...); err != nil {
+			return err
+		}
 		for _, change := range changes {
 			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, change.ModelName, effectiveModelPricing(values, change.ModelName), nil); err != nil {
 				return err
@@ -714,6 +722,13 @@ func UpdateModelPricingOptions(updates map[string]string) error {
 			if err := validateModelPricing(name, modelPricingValues(values, name), modelPricingValues(previous, name)); err != nil {
 				return err
 			}
+		}
+		lockedNames := make([]string, 0, len(names))
+		for name := range names {
+			lockedNames = append(lockedNames, name)
+		}
+		if err := lockModelPricingMutationRowsTx(tx, lockedNames...); err != nil {
+			return err
 		}
 		for name := range names {
 			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, name, effectiveModelPricing(values, name), nil); err != nil {
