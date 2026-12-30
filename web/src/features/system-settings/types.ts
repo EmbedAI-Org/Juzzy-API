@@ -245,7 +245,6 @@ export type ModelSettings = {
   'billing_setting.billing_expr': string
   'billing_setting.plugin_billing_expr': string
   'tool_price_setting.prices': string
-  TopupGroupRatio: string
   GroupRatio: string
   UserUsableGroups: string
   GroupGroupRatio: string
@@ -282,7 +281,6 @@ export type BillingSettings = {
   'billing_setting.billing_expr': string
   'billing_setting.plugin_billing_expr': string
   'tool_price_setting.prices': string
-  TopupGroupRatio: string
   GroupRatio: string
   UserUsableGroups: string
   GroupGroupRatio: string
@@ -298,7 +296,6 @@ export type BillingSettings = {
   CustomCallbackAddress: string
   PayMethods: string
   'payment_setting.amount_options': string
-  'payment_setting.amount_discount': string
   'payment_setting.epay_sign_type': string
   'payment_setting.epay_merchant_private_key': string
   'payment_setting.epay_platform_public_key': string
@@ -307,16 +304,6 @@ export type BillingSettings = {
   'payment_setting.compliance_confirmed_at': number
   'payment_setting.compliance_confirmed_by': number
   'payment_setting.compliance_confirmed_ip': string
-  StripeApiSecret: string
-  StripeWebhookSecret: string
-  StripePriceId: string
-  StripeUnitPrice: number
-  StripeMinTopUp: number
-  StripePromotionCodesEnabled: boolean
-  CreemApiKey: string
-  CreemWebhookSecret: string
-  CreemTestMode: boolean
-  CreemProducts: string
   WaffoEnabled: boolean
   WaffoApiKey: string
   WaffoPrivateKey: string

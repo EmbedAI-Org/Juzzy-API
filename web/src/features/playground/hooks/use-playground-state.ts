@@ -20,9 +20,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { DEFAULT_CONFIG, DEFAULT_PARAMETER_ENABLED } from '../constants'
 import {
+  createLocalConversationId,
+  ensureSession,
   saveConfig,
   saveParameterEnabled,
   saveMessages,
+  saveSession,
   applyMessageStateUpdate,
   getInitialParameterEnabled,
   getInitialPlaygroundConfig,
@@ -32,6 +35,7 @@ import {
 import type {
   Message,
   PlaygroundConfig,
+  PlaygroundSession,
   ParameterEnabled,
   ModelOption,
   GroupOption,
@@ -60,6 +64,9 @@ export function usePlaygroundState() {
 
   const [models, setModels] = useState<ModelOption[]>([])
   const [groups, setGroups] = useState<GroupOption[]>([])
+  const [session, setSession] = useState<PlaygroundSession>(() =>
+    ensureSession()
+  )
 
   const persistMessages = useCallback((messagesToSave: Message[]) => {
     latestMessagesRef.current = messagesToSave
@@ -108,6 +115,38 @@ export function usePlaygroundState() {
     []
   )
 
+  useEffect(() => {
+    if (!config.model) return
+    const displayName =
+      models.find((option) => option.value === config.model)?.label ??
+      config.model
+    const center = config.center || undefined
+    setSession((prev) => {
+      const current = prev.model_snapshot
+      if (
+        current &&
+        current.model === config.model &&
+        current.display_name === displayName &&
+        current.center === center
+      ) {
+        return prev
+      }
+      const next: PlaygroundSession = {
+        ...prev,
+        model_snapshot: {
+          model: config.model,
+          display_name: displayName,
+          status: 'listed',
+          center,
+          snapshot_at: Date.now(),
+        },
+        updated_at: Date.now(),
+      }
+      saveSession(next)
+      return next
+    })
+  }, [config.model, config.center, models])
+
   // Update config with automatic save
   const updateConfig = useCallback(
     <K extends keyof PlaygroundConfig>(key: K, value: PlaygroundConfig[K]) => {
@@ -144,8 +183,17 @@ export function usePlaygroundState() {
     [persistMessages]
   )
 
-  // Clear all messages
+  // Clear all messages and start a new local conversation
   const clearMessages = useCallback(() => {
+    setSession((prev) => {
+      const next: PlaygroundSession = {
+        ...prev,
+        conversation_id: createLocalConversationId(),
+        updated_at: Date.now(),
+      }
+      saveSession(next)
+      return next
+    })
     updateMessages([])
   }, [updateMessages])
 
@@ -163,6 +211,7 @@ export function usePlaygroundState() {
     parameterEnabled,
     messages,
     isLoadingMessages,
+    conversationId: session.conversation_id,
     models,
     groups,
 

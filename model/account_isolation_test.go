@@ -27,6 +27,9 @@ func setupAccountIsolation(t *testing.T) *accountIsolationFixture {
 		&Tenant{}, &User{}, &UserSession{}, &UserAccessToken{}, &TwoFA{}, &TwoFABackupCode{},
 		&PasskeyCredential{}, &AuthFlow{}, &Token{}, &ExternalIdentityClaim{}, &UserOAuthBinding{},
 		&AccountDeletionRequest{}, &AccountDeletionWriteoff{}, &TopUp{},
+		&PaymentOrderKey{},
+		&WalletFundingLot{}, &WalletFundingAction{}, &WalletDebtReceivable{},
+		&WalletDebtRepayment{}, &WalletFundingHold{}, &WalletPendingEvent{},
 	))
 	oldDB, oldLog := DB, LOG_DB
 	oldRedis := common.RedisEnabled

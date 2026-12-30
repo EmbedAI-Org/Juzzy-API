@@ -183,6 +183,27 @@ func TestInitDBHelperProcess(t *testing.T) {
 	os.Exit(0)
 }
 
+func TestInitDBFreshDatabaseOmitsRetiredRedemptionTables(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "fresh.db") + "?_pragma=busy_timeout(10000)&_txlock=immediate"
+	command := exec.Command(os.Args[0], "-test.run=^TestInitDBHelperProcess$")
+	command.Env = append(os.Environ(),
+		"PHASE01_INITDB_HELPER=1", "PHASE01_SQLITE_DSN="+dsn,
+		"SQL_DSN=local", "LOG_SQL_DSN=", "DATABASE_COMPATIBILITY_MODE=true",
+	)
+	output, err := command.CombinedOutput()
+	require.NoError(t, err, "InitDB helper output:\n%s", string(output))
+
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	assert.True(t, db.Migrator().HasTable("users"))
+	assert.True(t, db.Migrator().HasTable("top_ups"))
+	assert.False(t, db.Migrator().HasTable("redemptions"))
+	assert.False(t, db.Migrator().HasTable("merchant_prepaid_orders"))
+}
+
 func TestConcurrentEmptyDatabaseInitDBAcrossProcesses(t *testing.T) {
 	cases := []struct{ name, dsn, sqliteDSN string }{{name: "sqlite", dsn: "local", sqliteDSN: filepath.Join(t.TempDir(), "empty.db") + "?_pragma=busy_timeout(30000)&_pragma=journal_mode(WAL)&_txlock=immediate"}}
 	if dsn := os.Getenv("PHASE01_TEST_POSTGRES_DSN"); dsn != "" {

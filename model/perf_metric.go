@@ -9,17 +9,19 @@ import (
 
 // PerfMetric stores aggregated relay performance metrics for the model square.
 type PerfMetric struct {
-	Id             int    `json:"id" gorm:"primaryKey"`
-	ModelName      string `json:"model_name" gorm:"size:128;uniqueIndex:idx_perf_model_group_bucket,priority:1"`
-	Group          string `json:"group" gorm:"column:group;size:64;uniqueIndex:idx_perf_model_group_bucket,priority:2"`
-	BucketTs       int64  `json:"bucket_ts" gorm:"uniqueIndex:idx_perf_model_group_bucket,priority:3;index:idx_perf_bucket_ts"`
-	RequestCount   int64  `json:"-" gorm:"default:0"`
-	SuccessCount   int64  `json:"-" gorm:"default:0"`
-	TotalLatencyMs int64  `json:"-" gorm:"default:0"`
-	TtftSumMs      int64  `json:"-" gorm:"default:0"`
-	TtftCount      int64  `json:"-" gorm:"default:0"`
-	OutputTokens   int64  `json:"-" gorm:"default:0"`
-	GenerationMs   int64  `json:"-" gorm:"default:0"`
+	Id               int    `json:"id" gorm:"primaryKey"`
+	CustomerTenantId int64  `json:"customer_tenant_id" gorm:"not null;default:0;uniqueIndex:ux_perf_tenant_bucket,priority:1"`
+	ProviderTenantId int64  `json:"provider_tenant_id" gorm:"not null;default:0;uniqueIndex:ux_perf_tenant_bucket,priority:2"`
+	ModelName        string `json:"model_name" gorm:"size:128;uniqueIndex:ux_perf_tenant_bucket,priority:3"`
+	Group            string `json:"group" gorm:"column:group;size:64;uniqueIndex:ux_perf_tenant_bucket,priority:4"`
+	BucketTs         int64  `json:"bucket_ts" gorm:"uniqueIndex:ux_perf_tenant_bucket,priority:5;index:idx_perf_bucket_ts"`
+	RequestCount     int64  `json:"-" gorm:"default:0"`
+	SuccessCount     int64  `json:"-" gorm:"default:0"`
+	TotalLatencyMs   int64  `json:"-" gorm:"default:0"`
+	TtftSumMs        int64  `json:"-" gorm:"default:0"`
+	TtftCount        int64  `json:"-" gorm:"default:0"`
+	OutputTokens     int64  `json:"-" gorm:"default:0"`
+	GenerationMs     int64  `json:"-" gorm:"default:0"`
 }
 
 func (PerfMetric) TableName() string {
@@ -30,8 +32,13 @@ func UpsertPerfMetric(metric *PerfMetric) error {
 	if metric == nil || metric.RequestCount == 0 {
 		return nil
 	}
+	if metric.BucketTs > 0 {
+		metric.BucketTs = metric.BucketTs - metric.BucketTs%3600
+	}
 	return DB.Clauses(clause.OnConflict{
 		Columns: []clause.Column{
+			{Name: "customer_tenant_id"},
+			{Name: "provider_tenant_id"},
 			{Name: "model_name"},
 			{Name: "group"},
 			{Name: "bucket_ts"},
@@ -52,6 +59,23 @@ func GetPerfMetrics(modelName string, group string, startTs int64, endTs int64) 
 	var metrics []PerfMetric
 	query := DB.Model(&PerfMetric{}).
 		Where("model_name = ? AND bucket_ts >= ? AND bucket_ts <= ?", modelName, startTs, endTs)
+	if group != "" {
+		query = query.Where(commonGroupCol+" = ?", group)
+	}
+	err := query.Order("bucket_ts ASC").Find(&metrics).Error
+	return metrics, err
+}
+
+func GetPerfMetricsForTenant(customerTenantID int64, providerTenantID int64, modelName string, group string, startTs int64, endTs int64) ([]PerfMetric, error) {
+	var metrics []PerfMetric
+	query := DB.Model(&PerfMetric{}).
+		Where("customer_tenant_id = ? AND bucket_ts >= ? AND bucket_ts <= ?", customerTenantID, startTs, endTs)
+	if providerTenantID > 0 {
+		query = query.Where("provider_tenant_id = ?", providerTenantID)
+	}
+	if modelName != "" {
+		query = query.Where("model_name = ?", modelName)
+	}
 	if group != "" {
 		query = query.Where(commonGroupCol+" = ?", group)
 	}
@@ -97,10 +121,17 @@ func GetPerfMetricsSummaryAll(startTs int64, endTs int64, groups []string) ([]Pe
 }
 
 func GetPerfMetricsSummaryBucketsAll(startTs int64, endTs int64, groups []string) ([]PerfMetricSummaryBucket, error) {
+	return GetPerfMetricsSummaryBucketsAllForTenant(0, startTs, endTs, groups)
+}
+
+func GetPerfMetricsSummaryBucketsAllForTenant(customerTenantID int64, startTs int64, endTs int64, groups []string) ([]PerfMetricSummaryBucket, error) {
 	var summaries []PerfMetricSummaryBucket
 	query := DB.Model(&PerfMetric{}).
 		Select("model_name, bucket_ts, SUM(request_count) as request_count, SUM(success_count) as success_count, SUM(total_latency_ms) as total_latency_ms, SUM(output_tokens) as output_tokens, SUM(generation_ms) as generation_ms").
 		Where("bucket_ts >= ? AND bucket_ts <= ?", startTs, endTs)
+	if customerTenantID > 0 {
+		query = query.Where("customer_tenant_id = ?", customerTenantID)
+	}
 	if groups != nil {
 		if len(groups) == 0 {
 			return summaries, nil
@@ -118,6 +149,10 @@ func GetPerfMetricsSummaryBucketsAll(startTs int64, endTs int64, groups []string
 // GetRecentPerfMetricSuccessBuckets reads the latest nonempty hours within
 // the supplied history window, independently of the summary's reporting window.
 func GetRecentPerfMetricSuccessBuckets(modelName string, startTs int64, endTs int64, groups []string, limit int) ([]PerfMetricSummaryBucket, error) {
+	return GetRecentPerfMetricSuccessBucketsForTenant(0, modelName, startTs, endTs, groups, limit)
+}
+
+func GetRecentPerfMetricSuccessBucketsForTenant(customerTenantID int64, modelName string, startTs int64, endTs int64, groups []string, limit int) ([]PerfMetricSummaryBucket, error) {
 	if modelName == "" || limit <= 0 || (groups != nil && len(groups) == 0) {
 		return nil, nil
 	}
@@ -125,6 +160,9 @@ func GetRecentPerfMetricSuccessBuckets(modelName string, startTs int64, endTs in
 	query := DB.Model(&PerfMetric{}).
 		Select("model_name, "+hourBucket+" AS bucket_ts, SUM(request_count) AS request_count, SUM(success_count) AS success_count").
 		Where("model_name = ? AND bucket_ts >= ? AND bucket_ts <= ? AND request_count > 0", modelName, startTs, endTs)
+	if customerTenantID > 0 {
+		query = query.Where("customer_tenant_id = ?", customerTenantID)
+	}
 	if groups != nil {
 		query = query.Where(commonGroupCol+" IN ?", groups)
 	}

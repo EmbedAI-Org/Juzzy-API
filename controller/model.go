@@ -264,6 +264,15 @@ func ListModels(c *gin.Context, modelType int) {
 		}
 	}
 	models := service.GetGroupsEnabledModels(ownerGroups)
+	if set, ok, setErr := tenantDiscoverableModelSet(c, ownerGroups); setErr != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"message": "failed to resolve tenant model catalog",
+		})
+		return
+	} else if ok {
+		models = filterStringsBySet(models, set)
+	}
 	for _, modelName := range models {
 		if modelLimitEnable {
 			matchingName := ratio_setting.RoutingMatchModelName(modelName)

@@ -204,7 +204,7 @@ func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters
 
 	var channels []*Channel
 	if err := DB.Where("id IN ?", channelIds).Find(&channels).Error; err != nil {
-		if identityFilterRequiresKey(filters) {
+		if identityFilterRequiresKey(filters) || ProviderConstraintEnforced(filters) {
 			return nil
 		}
 		return abilities

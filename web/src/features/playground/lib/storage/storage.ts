@@ -20,7 +20,12 @@ import { tenantScopedKey } from '@/lib/tenant-path'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { MESSAGE_STATUS, STORAGE_KEYS } from '../../constants'
-import type { PlaygroundConfig, ParameterEnabled, Message } from '../../types'
+import type {
+  PlaygroundConfig,
+  PlaygroundSession,
+  ParameterEnabled,
+  Message,
+} from '../../types'
 import {
   finalizeMessage,
   isAssistantMessagePending,
@@ -37,6 +42,7 @@ import {
   messagesSchema,
   parameterEnabledSchema,
   playgroundConfigSchema,
+  playgroundSessionSchema,
 } from './storage-schema'
 
 type StoredEnvelope<T> = {
@@ -55,7 +61,9 @@ function getUserStorageKey(key: string): string | null {
     localStorage.removeItem(legacyKey)
   }
   const userId = useAuthStore.getState().auth.user?.id
-  return userId == null ? null : `${tenantScopedKey(key)}:${userId}`
+  return userId == null
+    ? null
+    : `${tenantScopedKey(key)}:${userId}:v${STORAGE_VERSION}`
 }
 
 function readStoredValue(baseKey: string): unknown | null {
@@ -399,6 +407,56 @@ export function saveMessages(messages: Message[]): void {
     // eslint-disable-next-line no-console
     console.error('Failed to save messages:', error)
   }
+}
+
+export function createLocalConversationId(): string {
+  const cryptoObj = globalThis.crypto
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+    return cryptoObj.randomUUID()
+  }
+  return `local-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+/**
+ * Load the local playground session (conversation id and model snapshot).
+ */
+export function loadSession(): PlaygroundSession | null {
+  try {
+    const saved = readStoredValue(STORAGE_KEYS.SESSION)
+    if (!saved) return null
+    return playgroundSessionSchema.parse(unwrapStoredValue(saved))
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.error('Failed to load playground session:', error)
+  }
+  return null
+}
+
+/**
+ * Save the local playground session.
+ */
+export function saveSession(session: PlaygroundSession): void {
+  try {
+    const parsed = playgroundSessionSchema.parse(session)
+    writeStoredValue(STORAGE_KEYS.SESSION, parsed)
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.error('Failed to save playground session:', error)
+  }
+}
+
+/**
+ * Return the current local session or create one with a new conversation id.
+ */
+export function ensureSession(): PlaygroundSession {
+  const existing = loadSession()
+  if (existing) return existing
+  const session: PlaygroundSession = {
+    conversation_id: createLocalConversationId(),
+    updated_at: Date.now(),
+  }
+  saveSession(session)
+  return session
 }
 
 /**

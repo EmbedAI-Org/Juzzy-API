@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
+	"github.com/samber/lo"
 )
 
 func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string]string) []model.Pricing {
@@ -43,6 +44,18 @@ func GetPricing(c *gin.Context) {
 	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	usableGroup := service.GetUserUsableGroups(userGroup)
 	pricing := filterPricingByUsableGroups(model.GetPricing(), usableGroup)
+	if set, ok, setErr := tenantDiscoverableModelSet(c, lo.Keys(usableGroup)); setErr != nil {
+		common.ApiError(c, setErr)
+		return
+	} else if ok {
+		filtered := make([]model.Pricing, 0, len(pricing))
+		for _, item := range pricing {
+			if _, allowed := set[item.ModelName]; allowed {
+				filtered = append(filtered, item)
+			}
+		}
+		pricing = filtered
+	}
 	groupRatio := ratio_setting.GetGroupRatioCopy()
 	for group := range groupRatio {
 		if _, ok := usableGroup[group]; !ok {

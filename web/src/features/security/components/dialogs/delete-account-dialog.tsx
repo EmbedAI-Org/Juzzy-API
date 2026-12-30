@@ -24,6 +24,7 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
@@ -42,12 +43,15 @@ export function DeleteAccountDialog(props: DeleteAccountDialogProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const confirmationId = useId()
+  const forfeitId = useId()
   const [confirmation, setConfirmation] = useState('')
+  const [forfeitUnpaidBalance, setForfeitUnpaidBalance] = useState(false)
   const security = useAccountSecurity()
   const cancel = security.cancel
 
   useEffect(() => {
     setConfirmation('')
+    setForfeitUnpaidBalance(false)
     if (!props.open) cancel()
   }, [props.open, props.username, security.sessionKey, cancel])
 
@@ -55,6 +59,7 @@ export function DeleteAccountDialog(props: DeleteAccountDialogProps) {
     if (!open) {
       security.cancel()
       setConfirmation('')
+      setForfeitUnpaidBalance(false)
     }
     props.onOpenChange(open)
   }
@@ -66,7 +71,7 @@ export function DeleteAccountDialog(props: DeleteAccountDialogProps) {
         { scope: 'account.delete', title: t('Delete Account') },
         signal
       )
-      return deleteUserAccount(proof, signal)
+      return deleteUserAccount(proof, signal, forfeitUnpaidBalance)
     })
     if (!result) return
     toast.success(t('Account deleted successfully'))
@@ -114,6 +119,29 @@ export function DeleteAccountDialog(props: DeleteAccountDialogProps) {
             autoComplete='off'
           />
         </div>
+        <div className='flex items-start gap-2'>
+          <Checkbox
+            id={forfeitId}
+            checked={forfeitUnpaidBalance}
+            disabled={security.pending}
+            onCheckedChange={(checked) =>
+              setForfeitUnpaidBalance(checked === true)
+            }
+          />
+          <Label
+            htmlFor={forfeitId}
+            className='text-sm leading-tight font-normal'
+          >
+            {t(
+              'I give up any non-refundable unpaid balance (such as manual compensation) so it can be written off before deletion.'
+            )}
+          </Label>
+        </div>
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            'Refundable paid balance must be refunded through its original order first; deletion stays pending settlement until it is cleared.'
+          )}
+        </p>
       </ConfirmDialog>
       <SecureVerificationDialog {...security.verificationDialogProps} />
     </>

@@ -19,12 +19,15 @@ For commercial licensing, please contact support@quantumnous.com
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { UsersDeleteDialog } from './components/users-delete-dialog'
 import { UsersMutateDrawer } from './components/users-mutate-drawer'
 import { UsersPrimaryButtons } from './components/users-primary-buttons'
 import { UsersProvider, useUsers } from './components/users-provider'
 import { UsersTable } from './components/users-table'
+import { RootUsers } from './root-users'
 
 function UsersContent() {
   const { t } = useTranslation()
@@ -53,6 +56,20 @@ function UsersContent() {
 }
 
 export function Users() {
+  const { t } = useTranslation()
+  const isRoot = useAuthStore(
+    (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
+  )
+  if (isRoot) {
+    return (
+      <SectionPageLayout>
+        <SectionPageLayout.Title>{t('Users')}</SectionPageLayout.Title>
+        <SectionPageLayout.Content>
+          <RootUsers />
+        </SectionPageLayout.Content>
+      </SectionPageLayout>
+    )
+  }
   return (
     <UsersProvider>
       <UsersContent />

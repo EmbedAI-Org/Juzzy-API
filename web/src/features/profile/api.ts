@@ -101,12 +101,16 @@ export async function updateUserLanguage(
  */
 export function deleteUserAccount(
   proof: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  confirmForfeitUnpaidBalance = false
 ): Promise<AccountSecurityResult> {
   return authResult(
     api.delete('/api/user/self', {
       ...authRequestOptions,
       headers: { 'X-Security-Proof': proof },
+      data: confirmForfeitUnpaidBalance
+        ? { confirm_forfeit_unpaid_balance: true }
+        : undefined,
       singleUseAuthorization: true,
       signal,
     }),

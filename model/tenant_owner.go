@@ -12,57 +12,10 @@ var (
 	ErrTenantChannelTypeNotAllowed      = errors.New("tenant type is not allowed to manage channels")
 	ErrTenantChannelNotImplemented      = errors.New("tenant channel management is not available yet")
 	ErrTenantPricingReadOnly            = errors.New("tenant pricing overrides are not available yet")
-	ErrTenantPrepaidOrderNotAvailable   = errors.New("prepaid redemption orders are not available yet")
-	ErrTenantRedemptionNotFound         = errors.New("redemption not found")
-	ErrTenantRedemptionNotInvalidatable = errors.New("redeemed or already disabled redemption cannot be invalidated")
 	ErrTenantSettingsPayloadInvalid     = errors.New("tenant settings payload is invalid")
 	ErrTenantBrandPlatformOnly          = errors.New("platform brand settings are only available for the platform tenant")
 	ErrTenantBrandRootOnly              = errors.New("only root can modify the platform brand")
 )
-
-// ListTenantRedemptions returns redemption codes owned by tenantID.
-func ListTenantRedemptions(tenantID int64, startIdx, num int) ([]*Redemption, int64, error) {
-	if tenantID <= 0 {
-		return nil, 0, ErrTenantSettingInvalid
-	}
-	if startIdx < 0 {
-		startIdx = 0
-	}
-	if num <= 0 || num > 200 {
-		num = 20
-	}
-	var total int64
-	query := DB.Model(&Redemption{}).Where("tenant_id = ?", tenantID)
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-	var rows []*Redemption
-	if err := query.Order("id desc").Limit(num).Offset(startIdx).Find(&rows).Error; err != nil {
-		return nil, 0, err
-	}
-	return rows, total, nil
-}
-
-// InvalidateTenantRedemption disables an unredeemed code owned by tenantID.
-func InvalidateTenantRedemption(tenantID int64, id int) error {
-	if tenantID <= 0 || id <= 0 {
-		return ErrTenantRedemptionNotFound
-	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var redemption Redemption
-		if err := tx.Where("id = ? AND tenant_id = ?", id, tenantID).First(&redemption).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrTenantRedemptionNotFound
-			}
-			return err
-		}
-		if redemption.Status != common.RedemptionCodeStatusEnabled || redemption.RedeemedTime != 0 || redemption.UsedUserId != 0 {
-			return ErrTenantRedemptionNotInvalidatable
-		}
-		return tx.Model(&Redemption{}).Where("id = ? AND tenant_id = ?", id, tenantID).
-			Updates(map[string]any{"status": common.RedemptionCodeStatusDisabled}).Error
-	})
-}
 
 // TenantUsageSummary aggregates basic user counters for tenant reports.
 func TenantUsageSummary(tenantID int64) (userCount int64, quotaSum int64, usedQuotaSum int64, err error) {

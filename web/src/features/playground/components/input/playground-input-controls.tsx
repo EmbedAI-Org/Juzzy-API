@@ -24,7 +24,11 @@ import { PromptInputButton } from '@/components/ai-elements/prompt-input'
 import { ModelGroupSelector } from '@/components/model-group-selector'
 
 import { getInputControlState } from '../../lib'
-import type { GroupOption, ModelOption } from '../../types'
+import type {
+  ComputeCenterOption,
+  GroupOption,
+  ModelOption,
+} from '../../types'
 
 type PlaygroundInputControlsProps = {
   disabled?: boolean
@@ -34,8 +38,12 @@ type PlaygroundInputControlsProps = {
   isModelLoading?: boolean
   models: ModelOption[]
   modelValue: string
+  centers?: ComputeCenterOption[]
+  showCenterSelector?: boolean
+  centerValue?: string
   onGroupChange: (value: string) => void
   onModelChange: (value: string) => void
+  onCenterChange?: (value: string) => void
   onStop?: () => void
   text: string
   tools: ReactNode
@@ -49,8 +57,12 @@ export function PlaygroundInputControls({
   isModelLoading = false,
   models,
   modelValue,
+  centers = [],
+  showCenterSelector = false,
+  centerValue = '',
   onGroupChange,
   onModelChange,
+  onCenterChange,
   onStop,
   text,
   tools,
@@ -68,15 +80,33 @@ export function PlaygroundInputControls({
     })
 
   const renderSelector = () => (
-    <ModelGroupSelector
-      selectedModel={modelValue}
-      models={models}
-      onModelChange={onModelChange}
-      selectedGroup={groupValue}
-      groups={groups}
-      onGroupChange={onGroupChange}
-      disabled={isSelectorDisabled}
-    />
+    <div className='flex min-w-0 items-center gap-2'>
+      <ModelGroupSelector
+        selectedModel={modelValue}
+        models={models}
+        onModelChange={onModelChange}
+        selectedGroup={groupValue}
+        groups={groups}
+        onGroupChange={onGroupChange}
+        disabled={isSelectorDisabled}
+      />
+      {showCenterSelector ? (
+        <select
+          aria-label={t('Compute Center')}
+          className='border-input bg-background h-8 max-w-44 rounded-md border px-2 text-xs'
+          disabled={isSelectorDisabled}
+          value={centerValue}
+          onChange={(event) => onCenterChange?.(event.target.value)}
+        >
+          <option value=''>{t('Auto dispatch')}</option>
+          {centers.map((center) => (
+            <option key={center.code} value={center.code}>
+              {center.name || center.code}
+            </option>
+          ))}
+        </select>
+      ) : null}
+    </div>
   )
 
   const renderSubmitButton = () =>

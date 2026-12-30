@@ -37,17 +37,19 @@ import { tenantSettingLabel } from './labels'
 
 import {
   getTenantBrand,
-  getTenantChannels,
-  getTenantModels,
-  getTenantRedemptions,
   getTenantReports,
   getTenantSettings,
   getTenantUsers,
-  invalidateTenantRedemption,
   updateTenantBrand,
   updateTenantSettings,
 } from './api'
-import type { TenantSettingDefinition, TenantSettingValues } from './types'
+import type {
+  TenantSettingDefinition,
+  TenantSettingValues,
+} from './types'
+
+import { TenantChannelConsole } from './channel-console'
+import { TenantModelCatalog } from './model-catalog'
 
 function formatValue(value: unknown): string {
   if (value === undefined || value === null) return ''
@@ -288,69 +290,6 @@ function UsersSection() {
   )
 }
 
-function RedemptionsSection() {
-  const { t } = useTranslation()
-  const queryClient = useQueryClient()
-  const redemptionsQuery = useQuery({
-    queryKey: ['tenant', 'redemptions'],
-    queryFn: () => getTenantRedemptions(1, 50),
-  })
-  const mutation = useMutation({
-    mutationFn: (id: number) => invalidateTenantRedemption(id),
-    onSuccess: async () => {
-      toast.success(t('Redemption invalidated'))
-      await queryClient.invalidateQueries({
-        queryKey: ['tenant', 'redemptions'],
-      })
-    },
-    onError: (error) =>
-      handleServerError(error, t('Invalidate redemption failed')),
-  })
-
-  let body
-  if (redemptionsQuery.isLoading) {
-    body = <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
-  } else if ((redemptionsQuery.data?.items.length ?? 0) === 0) {
-    body = (
-      <p className='text-muted-foreground text-sm'>
-        {t('No redemption codes')}
-      </p>
-    )
-  } else {
-    body = redemptionsQuery.data?.items.map((item) => (
-      <div
-        key={item.id}
-        className='flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'
-      >
-        <span className='font-medium'>{item.name}</span>
-        <span>
-          {t('Status')}: {item.status}
-        </span>
-        <span>
-          {t('Quota')}: {item.quota}
-        </span>
-        <Button
-          size='sm'
-          variant='destructive'
-          disabled={mutation.isPending}
-          onClick={() => mutation.mutate(item.id)}
-        >
-          {t('Invalidate')}
-        </Button>
-      </div>
-    ))
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('Tenant Redemptions')}</CardTitle>
-      </CardHeader>
-      <CardContent className='space-y-2'>{body}</CardContent>
-    </Card>
-  )
-}
-
 function ReportsSection() {
   const { t } = useTranslation()
   const reportsQuery = useQuery({
@@ -397,86 +336,17 @@ function ReportsSection() {
 }
 
 function ModelsSection() {
-  const { t } = useTranslation()
-  const modelsQuery = useQuery({
-    queryKey: ['tenant', 'models'],
-    queryFn: getTenantModels,
-  })
-  let body
-  if (modelsQuery.isLoading) {
-    body = <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
-  } else if ((modelsQuery.data?.length ?? 0) === 0) {
-    body = <p className='text-muted-foreground text-sm'>{t('No models')}</p>
-  } else {
-    body = (
-      <div className='flex flex-wrap gap-2'>
-        {modelsQuery.data?.map((model) => {
-          const name = String(model.model_name ?? model.model ?? '')
-          return (
-            <Badge key={name} variant='outline'>
-              {name}
-            </Badge>
-          )
-        })}
-      </div>
-    )
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('Tenant Models')}</CardTitle>
-      </CardHeader>
-      <CardContent className='space-y-2'>{body}</CardContent>
-    </Card>
-  )
+  return <TenantModelCatalog />
 }
 
 function ChannelsSection() {
-  const { t } = useTranslation()
-  const channelsQuery = useQuery({
-    queryKey: ['tenant', 'channels'],
-    queryFn: getTenantChannels,
-    retry: false,
-  })
-  let body
-  if (channelsQuery.isLoading) {
-    body = <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
-  } else if (channelsQuery.isError) {
-    body = (
-      <p className='text-destructive text-sm'>
-        {t('Tenant channels are only available for compute centers.')}
-      </p>
-    )
-  } else if ((channelsQuery.data?.length ?? 0) === 0) {
-    body = <p className='text-muted-foreground text-sm'>{t('No channels')}</p>
-  } else {
-    body = (
-      <div className='flex flex-wrap gap-2'>
-        {channelsQuery.data?.map((channel) => (
-          <Badge key={JSON.stringify(channel)} variant='outline'>
-            {String(channel.name ?? channel.id ?? '')}
-          </Badge>
-        ))}
-      </div>
-    )
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('Tenant Channels')}</CardTitle>
-      </CardHeader>
-      <CardContent className='space-y-2'>{body}</CardContent>
-    </Card>
-  )
+  return <TenantChannelConsole />
 }
 
 const SECTION_TITLES: Record<TenantConsoleSection, string> = {
   brand: 'Brand',
   settings: 'Tenant Settings',
   users: 'Tenant Users',
-  redemptions: 'Tenant Redemptions',
   reports: 'Tenant Reports',
   models: 'Tenant Models',
   channels: 'Tenant Channels',
@@ -494,9 +364,6 @@ export function TenantConsole(props: { section: TenantConsoleSection }) {
       break
     case 'users':
       content = <UsersSection />
-      break
-    case 'redemptions':
-      content = <RedemptionsSection />
       break
     case 'reports':
       content = <ReportsSection />

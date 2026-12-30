@@ -42,17 +42,6 @@ const defaults: PaymentValues = {
   CustomCallbackAddress: '',
   PayMethods: '[]',
   AmountOptions: '[]',
-  AmountDiscount: '{}',
-  StripeApiSecret: '',
-  StripeWebhookSecret: '',
-  StripePriceId: '',
-  StripeUnitPrice: 8,
-  StripeMinTopUp: 1,
-  StripePromotionCodesEnabled: false,
-  CreemApiKey: '',
-  CreemWebhookSecret: '',
-  CreemTestMode: false,
-  CreemProducts: '[]',
 }
 
 function PaymentFixture(props: { values: PaymentValues }) {

@@ -52,7 +52,7 @@ it('translates billing history statuses and updates them when the language chang
           amount: 10,
           money: 10,
           trade_no: `order-${id}`,
-          payment_method: 'stripe',
+          payment_method: 'alipay',
           create_time: 1,
         })),
       },
@@ -74,53 +74,46 @@ it('translates billing history statuses and updates them when the language chang
 })
 
 it.each([
-  { priceRatio: 7.3, paid: '584', saved: '146', full: '146' },
-  { priceRatio: 0.000123, paid: '0.0098', saved: '0.0025', full: '0.0025' },
+  { priceRatio: 7.3, paid100: '730', paid20: '146' },
+  { priceRatio: 0.000123, paid100: '0.0123', paid20: '0.0025' },
 ])(
-  'translates recharge presets and minimum amount without changing precision at price ratio $priceRatio',
-  async ({ priceRatio, paid, saved, full }) => {
+  'translates recharge presets and minimum amount without discounts at price ratio $priceRatio',
+  async ({ priceRatio, paid100, paid20 }) => {
     render(
       <I18nextProvider i18n={i18n}>
         <RechargeFormCard
           topupInfo={{
             enable_online_topup: true,
-            enable_stripe_topup: false,
             pay_methods: [],
             min_topup: 1,
-            stripe_min_topup: 1,
             amount_options: [100, 20],
-            discount: {},
           }}
-          presetAmounts={[{ value: 100, discount: 0.8 }, { value: 20 }]}
+          presetAmounts={[{ value: 100 }, { value: 20 }]}
           selectedPreset={null}
           topupAmount={1}
           paymentAmount={priceRatio}
           priceRatio={priceRatio}
           calculating={false}
           paymentLoading={null}
-          redemptionCode=''
-          redeeming={false}
           onSelectPreset={vi.fn()}
           onTopupAmountChange={vi.fn()}
           onPaymentMethodSelect={vi.fn()}
-          onRedemptionCodeChange={vi.fn()}
-          onRedeem={vi.fn()}
         />
       </I18nextProvider>
     )
     expect(screen.getByRole('button', { name: /^100 / })).toHaveTextContent(
-      `优惠 20%支付 ${paid} • 节省 ${saved}`
+      `支付 ${paid100}`
     )
     expect(screen.getByRole('button', { name: /^20 / })).toHaveTextContent(
-      `支付 ${full}`
+      `支付 ${paid20}`
     )
     expect(screen.getByPlaceholderText('最低 1')).toBeVisible()
     await act(() => i18n.changeLanguage('en'))
     expect(screen.getByRole('button', { name: /^100 / })).toHaveTextContent(
-      `20% OFFPay ${paid} • Save ${saved}`
+      `Pay ${paid100}`
     )
     expect(screen.getByRole('button', { name: /^20 / })).toHaveTextContent(
-      `Pay ${full}`
+      `Pay ${paid20}`
     )
     expect(screen.getByPlaceholderText('Minimum 1')).toBeVisible()
   }

@@ -57,7 +57,6 @@ var tenantSettingDefinitions = []TenantSettingDefinition{
 	{Key: "oauth.github_client_id", Category: "global_unique", Scope: TenantSettingGlobalUnique, ValueType: "string", RootOption: "GitHubClientId"},
 	{Key: "oauth.github_client_secret", Category: "global_unique", Scope: TenantSettingGlobalUnique, ValueType: "string", RootOption: "GitHubClientSecret"},
 	{Key: "payment.epay_key", Category: "global_unique", Scope: TenantSettingGlobalUnique, ValueType: "string", RootOption: "EpayKey"},
-	{Key: "payment.stripe_secret", Category: "global_unique", Scope: TenantSettingGlobalUnique, ValueType: "string", RootOption: "StripeApiSecret"},
 	{Key: "email.smtp_token", Category: "global_unique", Scope: TenantSettingGlobalUnique, ValueType: "string", RootOption: "SMTPToken"},
 	{Key: "worker.valid_key", Category: "global_unique", Scope: TenantSettingGlobalUnique, ValueType: "string", RootOption: "WorkerValidKey"},
 	{Key: "plugin.secret", Category: "global_unique", Scope: TenantSettingGlobalUnique, ValueType: "string"},

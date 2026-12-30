@@ -29,10 +29,6 @@ describe('payment amount routing', () => {
         calls.push('regular')
         return { success: true, data: '1' }
       },
-      stripe: async () => {
-        calls.push('stripe')
-        return { success: true, data: '2' }
-      },
       waffo: async (request) => {
         calls.push(`waffo:${request.amount}`)
         return { success: true, data: '18.75' }

@@ -58,14 +58,16 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 		generationMs = latencyMs
 	}
 	Record(Sample{
-		Model:        info.OriginModelName,
-		Group:        info.UsingGroup,
-		LatencyMs:    latencyMs,
-		TtftMs:       ttftMs,
-		HasTtft:      hasTtft,
-		Success:      outcome == OutcomeSuccess,
-		OutputTokens: info.PerformanceOutputTokens,
-		GenerationMs: generationMs,
+		CustomerTenantId: info.CustomerTenantId,
+		ProviderTenantId: info.ProviderTenantId,
+		Model:            info.OriginModelName,
+		Group:            info.UsingGroup,
+		LatencyMs:        latencyMs,
+		TtftMs:           ttftMs,
+		HasTtft:          hasTtft,
+		Success:          outcome == OutcomeSuccess,
+		OutputTokens:     info.PerformanceOutputTokens,
+		GenerationMs:     generationMs,
 	})
 }
 
@@ -86,9 +88,11 @@ func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
 		endTs = time.Now().Unix()
 	}
 	sample := Sample{
-		Model:   modelName,
-		Group:   task.Group,
-		Success: task.Status == model.TaskStatusSuccess,
+		CustomerTenantId: task.CustomerTenantId,
+		ProviderTenantId: task.ProviderTenantId,
+		Model:            modelName,
+		Group:            task.Group,
+		Success:          task.Status == model.TaskStatusSuccess,
 	}
 	if task.SubmitTime > 0 && endTs > task.SubmitTime {
 		sample.LatencyMs = (endTs - task.SubmitTime) * 1000
@@ -110,10 +114,12 @@ func RecordImmediateTaskResult(info *relaycommon.RelayInfo, result *relaycommon.
 		return
 	}
 	sample := Sample{
-		Model:     info.OriginModelName,
-		Group:     info.UsingGroup,
-		LatencyMs: time.Since(info.StartTime).Milliseconds(),
-		Success:   true,
+		CustomerTenantId: info.CustomerTenantId,
+		ProviderTenantId: info.ProviderTenantId,
+		Model:            info.OriginModelName,
+		Group:            info.UsingGroup,
+		LatencyMs:        time.Since(info.StartTime).Milliseconds(),
+		Success:          true,
 	}
 	if tokens := int64(cmp.Or(result.TotalTokens, result.CompletionTokens)); tokens > 0 {
 		sample.OutputTokens = tokens
@@ -135,9 +141,11 @@ func Record(sample Sample) {
 	}
 
 	key := bucketKey{
-		model:    sample.Model,
-		group:    sample.Group,
-		bucketTs: bucketStart(time.Now().Unix()),
+		customerTenantId: sample.CustomerTenantId,
+		providerTenantId: sample.ProviderTenantId,
+		model:            sample.Model,
+		group:            sample.Group,
+		bucketTs:         bucketStart(time.Now().Unix()),
 	}
 	actual, _ := hotBuckets.LoadOrStore(key, &atomicBucket{})
 	actual.(*atomicBucket).add(sample)
@@ -162,7 +170,7 @@ func Query(params QueryParams) (QueryResult, error) {
 	allowedGroups := allowedGroupSet(params.AllowedGroups)
 
 	merged := map[bucketKey]counters{}
-	rows, err := model.GetPerfMetrics(params.Model, params.Group, startTs, endTs)
+	rows, err := model.GetPerfMetricsForTenant(params.CustomerTenantID, params.ProviderTenantID, params.Model, params.Group, startTs, endTs)
 	if err != nil {
 		return QueryResult{}, err
 	}
@@ -173,9 +181,11 @@ func Query(params QueryParams) (QueryResult, error) {
 			}
 		}
 		mergeCounters(merged, bucketKey{
-			model:    row.ModelName,
-			group:    row.Group,
-			bucketTs: row.BucketTs,
+			customerTenantId: row.CustomerTenantId,
+			providerTenantId: row.ProviderTenantId,
+			model:            row.ModelName,
+			group:            row.Group,
+			bucketTs:         row.BucketTs,
 		}, counters{
 			requestCount:   row.RequestCount,
 			successCount:   row.SuccessCount,
@@ -190,6 +200,12 @@ func Query(params QueryParams) (QueryResult, error) {
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
 		if k.model != params.Model || k.bucketTs < startTs || k.bucketTs > endTs {
+			return true
+		}
+		if params.CustomerTenantID != 0 && k.customerTenantId != params.CustomerTenantID {
+			return true
+		}
+		if params.ProviderTenantID != 0 && k.providerTenantId != params.ProviderTenantID {
 			return true
 		}
 		if params.Group != "" && k.group != params.Group {
@@ -210,8 +226,34 @@ func Query(params QueryParams) (QueryResult, error) {
 }
 
 func QuerySummaryAll(hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
+	return querySummaryAllForTenant(0, hours, groups, nil, recentModels...)
+}
+
+// QuerySummaryAllForTenant aggregates performance summaries scoped to one
+// customer tenant so public dashboards never read another tenant's buckets.
+func QuerySummaryAllForTenant(customerTenantID int64, hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
+	return querySummaryAllForTenant(customerTenantID, hours, groups, nil, recentModels...)
+}
+
+// QuerySummaryAllForTenantModels restricts the aggregate to the supplied model
+// catalog in addition to the customer tenant scope. A nil allowedModels map
+// keeps every model of the tenant.
+func QuerySummaryAllForTenantModels(customerTenantID int64, hours int, groups []string, allowedModels map[string]struct{}, recentModels ...string) (SummaryAllResult, error) {
+	return querySummaryAllForTenant(customerTenantID, hours, groups, allowedModels, recentModels...)
+}
+
+func querySummaryAllForTenant(customerTenantID int64, hours int, groups []string, allowedModels map[string]struct{}, recentModels ...string) (SummaryAllResult, error) {
 	if len(recentModels) > MaxRecentModels {
 		return SummaryAllResult{}, common.NewMessage("Invalid parameters")
+	}
+	if allowedModels != nil {
+		filtered := make([]string, 0, len(recentModels))
+		for _, name := range recentModels {
+			if _, ok := allowedModels[name]; ok {
+				filtered = append(filtered, name)
+			}
+		}
+		recentModels = filtered
 	}
 	now := time.Now()
 	startTs, endTs := queryWindow(now, hours)
@@ -228,7 +270,7 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 			continue
 		}
 		recentBuckets[name] = map[int64]counters{}
-		buckets, err := model.GetRecentPerfMetricSuccessBuckets(name, recentStartTs, endTs, groups, recentSuccessSampleLimit)
+		buckets, err := model.GetRecentPerfMetricSuccessBucketsForTenant(customerTenantID, name, recentStartTs, endTs, groups, recentSuccessSampleLimit)
 		if err != nil {
 			return SummaryAllResult{}, err
 		}
@@ -241,13 +283,18 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 		}
 	}
 
-	rows, err := model.GetPerfMetricsSummaryBucketsAll(queryStartTs, endTs, groups)
+	rows, err := model.GetPerfMetricsSummaryBucketsAllForTenant(customerTenantID, queryStartTs, endTs, groups)
 	if err != nil {
 		return SummaryAllResult{}, err
 	}
 
 	modelBuckets := map[string]map[int64]counters{}
 	for _, row := range rows {
+		if allowedModels != nil {
+			if _, ok := allowedModels[row.ModelName]; !ok {
+				continue
+			}
+		}
 		value := counters{
 			requestCount:   row.RequestCount,
 			successCount:   row.SuccessCount,
@@ -260,8 +307,16 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
+		if customerTenantID > 0 && k.customerTenantId != customerTenantID {
+			return true
+		}
 		if k.bucketTs > endTs {
 			return true
+		}
+		if allowedModels != nil {
+			if _, ok := allowedModels[k.model]; !ok {
+				return true
+			}
 		}
 		if allowedGroups != nil {
 			if _, ok := allowedGroups[k.group]; !ok {
@@ -603,7 +658,7 @@ func mergeRedisActiveBuckets(merged map[bucketKey]counters, params QueryParams, 
 	if active < startTs || active > endTs {
 		return
 	}
-	key := bucketKey{model: params.Model, group: params.Group, bucketTs: active}
+	key := bucketKey{customerTenantId: params.CustomerTenantID, providerTenantId: params.ProviderTenantID, model: params.Model, group: params.Group, bucketTs: active}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	values, err := common.RDB.HGetAll(ctx, redisBucketKey(key)).Result()
@@ -614,5 +669,5 @@ func mergeRedisActiveBuckets(merged map[bucketKey]counters, params QueryParams, 
 }
 
 func redisBucketKey(key bucketKey) string {
-	return fmt.Sprintf("perf:%s:%s:%d", key.model, key.group, key.bucketTs)
+	return fmt.Sprintf("perf:%s:%d:%d:%s:%d", key.model, key.customerTenantId, key.providerTenantId, key.group, key.bucketTs)
 }

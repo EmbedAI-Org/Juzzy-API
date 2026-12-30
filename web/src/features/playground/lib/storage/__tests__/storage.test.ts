@@ -107,3 +107,27 @@ test('storage calls without a signed-in user do not persist shared data', () => 
   expect(loadParameterEnabled()).toEqual({})
   expect(localStorage.length).toBe(0)
 })
+
+test('tenant path code isolates playground storage keys from the platform and other tenants', () => {
+  useAuthStore.getState().auth.setUser({ id: 5, username: 'A', role: 1 })
+  saveConfig({ model: 'platform-model' })
+  saveMessages(messages)
+
+  window.__TENANT_CODE__ = 'acme'
+  expect(loadConfig()).toEqual({})
+  expect(loadMessages()).toBeNull()
+  saveConfig({ model: 'acme-model' })
+  expect(loadConfig()).toEqual({ model: 'acme-model' })
+  expect(loadMessages()).toBeNull()
+
+  window.__TENANT_CODE__ = 'beta'
+  expect(loadConfig()).toEqual({})
+  expect(loadMessages()).toBeNull()
+  saveConfig({ model: 'beta-model' })
+
+  window.__TENANT_CODE__ = 'acme'
+  expect(loadConfig()).toEqual({ model: 'acme-model' })
+  delete window.__TENANT_CODE__
+  expect(loadConfig()).toEqual({ model: 'platform-model' })
+  expect(loadMessages()).toEqual(messages)
+})

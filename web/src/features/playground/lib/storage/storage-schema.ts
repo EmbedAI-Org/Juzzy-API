@@ -27,6 +27,7 @@ export const MAX_LOADED_MESSAGE_CHARS = 40_000
 export const playgroundConfigSchema = z.object({
   model: z.string().optional(),
   group: z.string().optional(),
+  center: z.string().optional(),
   temperature: z.number().optional(),
   top_p: z.number().optional(),
   max_tokens: z.number().optional(),
@@ -89,3 +90,17 @@ const messageSchema = z.object({
 })
 
 export const messagesSchema = z.array(messageSchema)
+
+export const modelSnapshotSchema = z.object({
+  model: z.string(),
+  display_name: z.string().optional(),
+  status: z.string().optional(),
+  center: z.string().optional(),
+  snapshot_at: z.number().optional(),
+})
+
+export const playgroundSessionSchema = z.object({
+  conversation_id: z.string().min(1),
+  model_snapshot: modelSnapshotSchema.optional(),
+  updated_at: z.number().optional(),
+})

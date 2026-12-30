@@ -74,9 +74,6 @@ var tenantTranslatedErrors = []error{
 	model.ErrTenantChannelTypeNotAllowed,
 	model.ErrTenantChannelNotImplemented,
 	model.ErrTenantPricingReadOnly,
-	model.ErrTenantPrepaidOrderNotAvailable,
-	model.ErrTenantRedemptionNotFound,
-	model.ErrTenantRedemptionNotInvalidatable,
 }
 
 // tenantErrorMessage keeps the English text in message for API callers and

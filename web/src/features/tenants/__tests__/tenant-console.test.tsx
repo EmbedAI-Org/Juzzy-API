@@ -28,16 +28,44 @@ import { TenantConsole } from '../tenant-console'
 
 const getTenantSettings = vi.fn()
 const updateTenantSettings = vi.fn()
+const getTenantPrepaidOrders = vi.fn()
+const createTenantPrepaidOrder = vi.fn()
+const getTenantRedemptions = vi.fn()
+const refundTenantPrepaidOrder = vi.fn()
+const invalidateTenantRedemption = vi.fn()
+
+vi.mock('@/features/wallet/hooks', () => ({
+  useTopupInfo: () => ({
+    topupInfo: {
+      pay_methods: [{ name: 'Alipay', type: 'alipay' }],
+    },
+  }),
+}))
 
 vi.mock('../api', () => ({
+  createTenantChannel: vi.fn(),
+  deleteAdminTenantModelSource: vi.fn(),
+  getAdminTenantModels: vi.fn(),
   getTenantBrand: vi.fn(),
   getTenantChannels: vi.fn(),
   getTenantModels: vi.fn(),
-  getTenantRedemptions: vi.fn(),
+  updateAdminTenantModel: vi.fn(),
+  updateTenantChannel: vi.fn(),
+  updateTenantChannelStatus: vi.fn(),
+  updateTenantModel: vi.fn(),
+  upsertAdminTenantModelSource: vi.fn(),
+  createTenantPrepaidOrder: (...args: unknown[]) =>
+    createTenantPrepaidOrder(...args),
+  getTenantPrepaidOrders: (...args: unknown[]) =>
+    getTenantPrepaidOrders(...args),
+  getTenantRedemptions: (...args: unknown[]) => getTenantRedemptions(...args),
   getTenantReports: vi.fn(),
+  refundTenantPrepaidOrder: (...args: unknown[]) =>
+    refundTenantPrepaidOrder(...args),
   getTenantSettings: (...args: unknown[]) => getTenantSettings(...args),
   getTenantUsers: vi.fn(),
-  invalidateTenantRedemption: vi.fn(),
+  invalidateTenantRedemption: (...args: unknown[]) =>
+    invalidateTenantRedemption(...args),
   updateTenantBrand: vi.fn(),
   updateTenantSettings: (...args: unknown[]) => updateTenantSettings(...args),
 }))

@@ -98,6 +98,7 @@ func TestAddChannelReturnsCreatedIDs(t *testing.T) {
 			t.Cleanup(func() {
 				var ids []int
 				require.NoError(t, model.DB.Model(&model.Channel{}).Where("name = ?", name).Pluck("id", &ids).Error)
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id IN ?", ids).Update("status", common.ChannelStatusManuallyDisabled).Error)
 				_, err := model.BatchDeleteChannels(ids)
 				require.NoError(t, err)
 			})

@@ -20,7 +20,6 @@ export const TENANT_CONSOLE_ROUTES = [
   'brand',
   'settings',
   'users',
-  'redemptions',
   'reports',
   'models',
   'channels',
@@ -52,11 +51,6 @@ const ROUTE_ACCESS_RULES: RouteAccessRule[] = [
     capability: { resource: 'tenant_user', action: 'read' },
   },
   {
-    prefix: '/tenant/redemptions',
-    tenantOwnerOnly: true,
-    capability: { resource: 'tenant_redemption', action: 'read' },
-  },
-  {
     prefix: '/tenant/reports',
     tenantOwnerOnly: true,
     capability: { resource: 'tenant_report', action: 'read' },
@@ -75,8 +69,6 @@ const ROUTE_ACCESS_RULES: RouteAccessRule[] = [
   { prefix: '/channels', platformAdminOnly: true },
   { prefix: '/models', rootOnly: true },
   { prefix: '/users', platformAdminOnly: true },
-  { prefix: '/redemption-codes', platformAdminOnly: true },
-  { prefix: '/subscriptions', platformAdminOnly: true },
   { prefix: '/system-info', rootOnly: true },
   { prefix: '/task-plugins', rootOnly: true },
   { prefix: '/request-processing', rootOnly: true },

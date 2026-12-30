@@ -22,7 +22,6 @@ import {
   Box,
   Building2,
   ClipboardList,
-  CreditCard,
   FileText,
   FlaskConical,
   Key,
@@ -35,7 +34,6 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
-  Ticket,
   User,
   Users,
   Wallet,
@@ -148,11 +146,6 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
         icon: Users,
       },
       {
-        title: t('Tenant Redemptions'),
-        url: '/tenant/redemptions',
-        icon: Ticket,
-      },
-      {
         title: t('Tenant Reports'),
         url: '/tenant/reports',
         icon: BarChart3,
@@ -204,16 +197,6 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Users'),
             url: '/users',
             icon: Users,
-          },
-          {
-            title: t('Redemption Codes'),
-            url: '/redemption-codes',
-            icon: Ticket,
-          },
-          {
-            title: t('Subscriptions'),
-            url: '/subscriptions',
-            icon: CreditCard,
           },
           {
             title: t('Tenants'),

@@ -135,15 +135,16 @@ func newRelayHarness(t *testing.T) *relayHarness {
 	require.NoError(t, i18n.Init())
 	ratio_setting.InitRatioSettings()
 	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.Log{}, &model.Option{}, &model.Task{}, &model.QuotaData{},
-		&model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}, &model.UserAccessToken{}))
+		&model.UserAccessToken{}))
 	previousMemory, previousLog, previousBatch, previousTimeout := common.MemoryCacheEnabled, common.LogConsumeEnabled, common.BatchUpdateEnabled, constant.StreamingTimeout
 	common.MemoryCacheEnabled, common.LogConsumeEnabled, common.BatchUpdateEnabled, constant.StreamingTimeout = true, true, false, 30
 	t.Cleanup(func() {
 		common.MemoryCacheEnabled, common.LogConsumeEnabled, common.BatchUpdateEnabled, constant.StreamingTimeout = previousMemory, previousLog, previousBatch, previousTimeout
 	})
 	service.InitHttpClient()
-	user := model.User{Username: "provider-relay", Status: common.UserStatusEnabled, Group: "default", Quota: 100_000_000}
+	user := model.User{Username: "provider-relay", Status: common.UserStatusEnabled, Group: "default", Quota: 0}
 	require.NoError(t, model.DB.Create(&user).Error)
+	seedRelayWalletQuota(t, user.Id, 100_000_000)
 	token := model.Token{UserId: user.Id, Key: relayTestToken, Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 100_000_000, Group: "default"}
 	require.NoError(t, model.DB.Create(&token).Error)
 	engine := gin.New()
@@ -2302,4 +2303,22 @@ export function ingress(ctx, req) {
 	var task model.Midjourney
 	require.NoError(t, model.DB.Order("id DESC").First(&task).Error)
 	assert.Equal(t, "mail [email] a cat", task.Prompt)
+}
+
+func seedRelayWalletQuota(t *testing.T, userID int, quota int64) {
+	t.Helper()
+	tenantID := model.ResolvePlatformTenantId()
+	require.Positive(t, tenantID)
+	minor := quota / 5000
+	_, err := service.CreditWalletWithLot(model.CreditWalletLotRequest{
+		TenantId:          tenantID,
+		UserId:            userID,
+		SourceType:        model.WalletLotSourceCustomerPaid,
+		SourceKey:         fmt.Sprintf("test:relay:%d:%d", userID, quota),
+		RefType:           "test",
+		NetCollectedMinor: minor,
+		IssuedQuota:       quota,
+		RepayDebt:         true,
+	})
+	require.NoError(t, err)
 }

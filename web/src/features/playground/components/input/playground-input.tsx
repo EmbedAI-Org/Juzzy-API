@@ -28,6 +28,7 @@ import {
 
 import { getSubmittableInputText } from '../../lib'
 import type {
+  ComputeCenterOption,
   ModelOption,
   GroupOption,
   ParameterEnabled,
@@ -45,6 +46,10 @@ interface PlaygroundInputProps {
   models: ModelOption[]
   modelValue: string
   onModelChange: (value: string) => void
+  centers?: ComputeCenterOption[]
+  showCenterSelector?: boolean
+  centerValue?: string
+  onCenterChange?: (value: string) => void
   isModelLoading?: boolean
   groups: GroupOption[]
   groupValue: string
@@ -71,6 +76,10 @@ export function PlaygroundInput({
   models,
   modelValue,
   onModelChange,
+  centers = [],
+  showCenterSelector = false,
+  centerValue = '',
+  onCenterChange,
   isModelLoading = false,
   groups,
   groupValue,
@@ -122,6 +131,10 @@ export function PlaygroundInput({
             modelValue={modelValue}
             onGroupChange={onGroupChange}
             onModelChange={onModelChange}
+            centers={centers}
+            showCenterSelector={showCenterSelector}
+            centerValue={centerValue}
+            onCenterChange={onCenterChange}
             onStop={onStop}
             text={text}
             tools={

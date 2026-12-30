@@ -7,18 +7,15 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
-	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/QuantumNous/new-api/constant"
 
@@ -284,7 +281,7 @@ func Register(c *gin.Context) {
 		return
 	}
 	affCode := user.AffCode // this code is the inviter's code, not the user's own code
-	inviterId, _ := model.GetUserIdByAffCode(affCode)
+	inviterId, _ := model.GetValidInviterInTenant(entryTenant, affCode, 0)
 	cleanUser := model.User{
 		TenantId:    entryTenant,
 		Username:    user.Username,
@@ -513,8 +510,6 @@ func buildSelfUserData(user *model.User) map[string]any {
 		"request_count":         user.RequestCount,
 		"aff_code":              user.AffCode,
 		"aff_count":             user.AffCount,
-		"aff_quota":             user.AffQuota,
-		"aff_history_quota":     user.AffHistoryQuota,
 		"inviter_id":            user.InviterId,
 		"linux_do_id":           user.LinuxDOId,
 		"setting":               user.Setting,
@@ -580,7 +575,6 @@ func generateDefaultSidebarConfig(userRole int) string {
 			"enabled":    true,
 			"channel":    true,
 			"models":     true,
-			"redemption": true,
 			"user":       true,
 			"setting":    false, // 管理员不能访问系统设置
 		}
@@ -590,7 +584,6 @@ func generateDefaultSidebarConfig(userRole int) string {
 			"enabled":    true,
 			"channel":    true,
 			"models":     true,
-			"redemption": true,
 			"user":       true,
 			"setting":    true,
 		}
@@ -634,10 +627,27 @@ func GetUserModels(c *gin.Context) {
 			groupsToQuery = []string{group}
 		}
 	}
+	enabledModels := service.GetGroupsEnabledModels(groupsToQuery)
+	if entryTenant := middleware.EntryTenantID(c); entryTenant > 0 {
+		filterTenant := entryTenant
+		if user.TenantId > 0 && user.TenantId != entryTenant {
+			filterTenant = user.TenantId
+		}
+		names, listErr := model.ListDiscoverableModelsForTenant(filterTenant, groupsToQuery)
+		if listErr != nil {
+			common.ApiError(c, listErr)
+			return
+		}
+		set := make(map[string]struct{}, len(names))
+		for _, name := range names {
+			set[name] = struct{}{}
+		}
+		enabledModels = filterStringsBySet(enabledModels, set)
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
-		"data":    service.GetGroupsEnabledModels(groupsToQuery),
+		"data":    enabledModels,
 	})
 }
 
@@ -973,6 +983,15 @@ func DeleteSelf(c *gin.Context) {
 	if entryTenant <= 0 {
 		entryTenant = model.ResolvePlatformTenantId()
 	}
+	var confirmReq struct {
+		ConfirmForfeitUnpaidBalance bool `json:"confirm_forfeit_unpaid_balance"`
+	}
+	if c.Request.Body != nil && c.Request.ContentLength > 0 {
+		_ = c.ShouldBindJSON(&confirmReq)
+	}
+	forfeitUnpaid := confirmReq.ConfirmForfeitUnpaidBalance ||
+		c.Query("confirm_forfeit_unpaid_balance") == "true" ||
+		c.Query("confirm_forfeit_unpaid_balance") == "1"
 	caller := model.AccountDeletionCaller{
 		TenantID:                entryTenant,
 		UserID:                  identity.UserID,
@@ -981,6 +1000,7 @@ func DeleteSelf(c *gin.Context) {
 		AuthProofRef:            fmt.Sprintf("security_proof:%d", authorization.ProofID),
 		AuthProofExpiresAt:      common.GetTimestamp() + int64(service.SecurityProofTTL.Seconds()),
 		RecentlyReauthenticated: true,
+		ForfeitUnpaidBalance:    forfeitUnpaid,
 	}
 	request, err := model.RequestAccountDeletion(caller)
 	if err != nil {
@@ -992,13 +1012,24 @@ func DeleteSelf(c *gin.Context) {
 		return
 	}
 	var finalized *model.AccountDeletionRequest
+	var finalizeErr error
+	txErr := model.DB.Transaction(func(tx *gorm.DB) error {
+		finalized, finalizeErr = model.FinalizeAccountDeletionTx(tx, request.Id, caller)
+		if errors.Is(finalizeErr, model.ErrAccountDeletionHasFunds) {
+			// The request was moved to clearing; commit that state so pending
+			// refunds/write-offs remain visible for follow-up handling.
+			return nil
+		}
+		return finalizeErr
+	})
 	var deleteErr error
-	if err := model.DB.Transaction(func(tx *gorm.DB) error {
-		var txErr error
-		finalized, txErr = model.FinalizeAccountDeletionTx(tx, request.Id, caller)
-		return txErr
-	}); err != nil {
-		deleteErr = err
+	switch {
+	case txErr != nil:
+		deleteErr = txErr
+	case finalizeErr != nil:
+		deleteErr = finalizeErr
+	case finalized != nil && finalized.Status == model.AccountDeletionStatusClearing:
+		deleteErr = model.ErrAccountDeletionHasFunds
 	}
 	if errors.Is(deleteErr, model.ErrAccountDeletionHasFunds) {
 		c.JSON(http.StatusConflict, gin.H{
@@ -1276,84 +1307,6 @@ func ManageUser(c *gin.Context) {
 		"data":    clearUser,
 	})
 	return
-}
-
-type topUpRequest struct {
-	Key string `json:"key"`
-}
-
-var topUpLocks sync.Map
-var topUpCreateLock sync.Mutex
-
-type topUpTryLock struct {
-	ch chan struct{}
-}
-
-func newTopUpTryLock() *topUpTryLock {
-	return &topUpTryLock{ch: make(chan struct{}, 1)}
-}
-
-func (l *topUpTryLock) TryLock() bool {
-	select {
-	case l.ch <- struct{}{}:
-		return true
-	default:
-		return false
-	}
-}
-
-func (l *topUpTryLock) Unlock() {
-	select {
-	case <-l.ch:
-	default:
-	}
-}
-
-func getTopUpLock(userID int) *topUpTryLock {
-	if v, ok := topUpLocks.Load(userID); ok {
-		return v.(*topUpTryLock)
-	}
-	topUpCreateLock.Lock()
-	defer topUpCreateLock.Unlock()
-	if v, ok := topUpLocks.Load(userID); ok {
-		return v.(*topUpTryLock)
-	}
-	l := newTopUpTryLock()
-	topUpLocks.Store(userID, l)
-	return l
-}
-
-func TopUp(c *gin.Context) {
-	if !operation_setting.IsPaymentComplianceConfirmed() {
-		common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")
-		return
-	}
-
-	id := c.GetInt("id")
-	lock := getTopUpLock(id)
-	if !lock.TryLock() {
-		common.ApiErrorT(c, "Top-up is processing, please try again later")
-		return
-	}
-	defer lock.Unlock()
-	req := topUpRequest{}
-	err := c.ShouldBindJSON(&req)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	quota, err := model.Redeem(req.Key, id)
-	if err != nil {
-		// 不向用户暴露兑换失败的细分原因，避免攻击者根据错误类型判断兑换码状态。
-		common.ApiErrorT(c, "Redemption failed, please try again later")
-		logger.LogError(c, common.LogText("failed to redeem key %s for user %d: %s", req.Key, id, err.Error()))
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    quota,
-	})
 }
 
 type UpdateUserSettingRequest struct {

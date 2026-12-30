@@ -64,13 +64,19 @@ func TestRetiredOptionsCannotBeConfigured(t *testing.T) {
 	}
 }
 
-func TestLegacyFreeRedemptionGenerationIsRejected(t *testing.T) {
+func TestGetTopUpInfoReportsRedemptionDisabled(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
-	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/redemption/", nil)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/user/topup/info", nil)
 
-	AddRedemption(ctx)
+	GetTopUpInfo(ctx)
 
-	assert.Equal(t, http.StatusForbidden, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), "paid prepaid order")
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var payload struct {
+		Success bool           `json:"success"`
+		Data    map[string]any `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+	require.True(t, payload.Success)
+	assert.Equal(t, false, payload.Data["enable_redemption"])
 }

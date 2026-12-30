@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +58,10 @@ type Channel struct {
 	ChannelInfo ChannelInfo `json:"channel_info" gorm:"type:json"`
 
 	OtherSettings string `json:"settings" gorm:"column:settings"` // 其他设置，存储azure版本等不需要检索的信息，详见dto.ChannelOtherSettings
+	// ProviderTenantId identifies the tenant that supplies this channel.
+	// Every creation path writes the real supplying tenant; access decisions
+	// reject rows whose provider is 0 or unknown.
+	ProviderTenantId int64 `json:"provider_tenant_id" gorm:"not null;default:0;index"`
 
 	// cache info
 	Keys []string `json:"-" gorm:"-"`
@@ -379,6 +382,10 @@ const channelOtherInfoAttempts = 5
 // one node, the channel's key lock also keeps the locked updates of this
 // process out.
 func UpdateChannelOtherInfo(channelID int, update func(channel *Channel) (map[string]any, error)) (written bool, err error) {
+	return updateChannelOtherInfoWithDB(DB, channelID, update)
+}
+
+func updateChannelOtherInfoWithDB(db *gorm.DB, channelID int, update func(channel *Channel) (map[string]any, error)) (written bool, err error) {
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
 		lock := sqliteChannelKeyLock(channelID)
 		lock.Lock()
@@ -386,7 +393,7 @@ func UpdateChannelOtherInfo(channelID int, update func(channel *Channel) (map[st
 	}
 	for range channelOtherInfoAttempts {
 		var channel Channel
-		if err := DB.First(&channel, "id = ?", channelID).Error; err != nil {
+		if err := db.First(&channel, "id = ?", channelID).Error; err != nil {
 			return false, err
 		}
 		read := channel.OtherInfo
@@ -395,7 +402,7 @@ func UpdateChannelOtherInfo(channelID int, update func(channel *Channel) (map[st
 			return false, err
 		}
 		updates["other_info"] = channel.OtherInfo
-		query := DB.Model(&Channel{}).Where("id = ?", channelID)
+		query := db.Model(&Channel{}).Where("id = ?", channelID)
 		if read == "" {
 			query = query.Where("(other_info IS NULL OR other_info = ?)", "")
 		} else {
@@ -412,7 +419,7 @@ func UpdateChannelOtherInfo(channelID int, update func(channel *Channel) (map[st
 		// read, the row matched and already held every value written.
 		if common.UsingMainDatabase(common.DatabaseTypeMySQL) && channel.OtherInfo == read {
 			var stored Channel
-			if err := DB.Select("other_info").First(&stored, "id = ?", channelID).Error; err != nil {
+			if err := db.Select("other_info").First(&stored, "id = ?", channelID).Error; err != nil {
 				return false, err
 			}
 			if stored.OtherInfo == read {
@@ -506,31 +513,22 @@ func BatchInsertChannels(channels []Channel) error {
 	if len(channels) == 0 {
 		return nil
 	}
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return tx.Error
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
-			panic(r)
-		}
-	}()
-
-	// Keep each chunk backed by channels so generated IDs reach the caller.
-	for chunk := range slices.Chunk(channels, 50) {
-		if err := tx.Create(&chunk).Error; err != nil {
-			tx.Rollback()
-			return err
-		}
-		for _, channel_ := range chunk {
-			if err := channel_.AddAbilities(tx); err != nil {
-				tx.Rollback()
+	err := withChannelWriteTx(func(tx *gorm.DB) error {
+		for i := range channels {
+			channel := &channels[i]
+			if err := prepareChannelForWrite(tx, channel); err != nil {
+				return err
+			}
+			if err := tx.Create(channel).Error; err != nil {
+				return err
+			}
+			if err := channel.AddAbilities(tx); err != nil {
 				return err
 			}
 		}
-	}
-	if err := tx.Commit().Error; err != nil {
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	BumpSyncTopic(SyncTopicChannels)
@@ -541,29 +539,60 @@ func BatchDeleteChannels(ids []int) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	// 使用事务 分批删除channel表和abilities表
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return 0, tx.Error
-	}
 	var deletedCount int64
-	for _, chunk := range lo.Chunk(ids, 200) {
-		result := tx.Where("id in (?)", chunk).Delete(&Channel{})
-		if result.Error != nil {
-			tx.Rollback()
-			return 0, result.Error
+	err := withChannelWriteTx(func(tx *gorm.DB) error {
+		deletedCount = 0
+		for _, chunk := range lo.Chunk(ids, 200) {
+			var channels []Channel
+			if err := tx.Where("id in (?)", chunk).Find(&channels).Error; err != nil {
+				return err
+			}
+			for i := range channels {
+				if err := guardChannelHardDeleteTx(tx, &channels[i]); err != nil {
+					return err
+				}
+			}
+			result := tx.Where("id in (?)", chunk).Delete(&Channel{})
+			if result.Error != nil {
+				return result.Error
+			}
+			deletedCount += result.RowsAffected
+			if err := tx.Where("channel_id in (?)", chunk).Delete(&Ability{}).Error; err != nil {
+				return err
+			}
 		}
-		deletedCount += result.RowsAffected
-		if err := tx.Where("channel_id in (?)", chunk).Delete(&Ability{}).Error; err != nil {
-			tx.Rollback()
-			return 0, err
-		}
-	}
-	if err := tx.Commit().Error; err != nil {
+		return nil
+	})
+	if err != nil {
 		return 0, err
 	}
 	BumpSyncTopic(SyncTopicChannels)
 	return deletedCount, nil
+}
+
+// BeforeSave fills the provider tenant for new platform channels and enforces
+// the compute-center single-enabled-channel rule on every write.
+func (channel *Channel) BeforeSave(tx *gorm.DB) error {
+	if channel.ProviderTenantId == 0 {
+		if channel.Id > 0 {
+			var existing Channel
+			if err := tx.Unscoped().Select("provider_tenant_id").First(&existing, channel.Id).Error; err == nil {
+				channel.ProviderTenantId = existing.ProviderTenantId
+			}
+		} else {
+			// Read the platform tenant from this transaction instead of the
+			// process cache: test databases without tenant tables must not pick
+			// up an unrelated cached id from another fixture.
+			var platform Tenant
+			if err := tx.Select("id").Where("type = ?", TenantTypePlatform).First(&platform).Error; err == nil {
+				channel.ProviderTenantId = platform.Id
+			}
+		}
+	}
+	if channel.ProviderTenantId > 0 && channel.Status == common.ChannelStatusEnabled {
+		return ValidateChannelProviderAndSingleEnabled(tx, channel)
+	}
+	return nil
 }
 
 func (channel *Channel) GetPriority() int64 {
@@ -606,14 +635,20 @@ func (channel *Channel) GetStatusCodeMapping() string {
 }
 
 func (channel *Channel) Insert() error {
-	var err error
-	err = DB.Create(channel).Error
+	err := withChannelWriteTx(func(tx *gorm.DB) error {
+		if err := prepareChannelForWrite(tx, channel); err != nil {
+			return err
+		}
+		if err := tx.Create(channel).Error; err != nil {
+			return err
+		}
+		return channel.AddAbilities(tx)
+	})
 	if err != nil {
 		return err
 	}
-	defer BumpSyncTopic(SyncTopicChannels)
-	err = channel.AddAbilities(nil)
-	return err
+	BumpSyncTopic(SyncTopicChannels)
+	return nil
 }
 
 // Update writes an edited channel, all but its key: a key changes only through
@@ -653,15 +688,29 @@ func (channel *Channel) Update() error {
 			}
 		}
 	}
-	var err error
-	err = DB.Model(channel).Omit("key").Updates(channel).Error
+	if channel.ProviderTenantId == 0 {
+		var existing Channel
+		if err := DB.Unscoped().Select("provider_tenant_id").First(&existing, channel.Id).Error; err == nil {
+			channel.ProviderTenantId = existing.ProviderTenantId
+		}
+	}
+	err := withChannelWriteTx(func(tx *gorm.DB) error {
+		if err := prepareChannelForWrite(tx, channel); err != nil {
+			return err
+		}
+		if err := tx.Model(channel).Omit("key").Updates(channel).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(channel).First(channel, "id = ?", channel.Id).Error; err != nil {
+			return err
+		}
+		return channel.UpdateAbilities(tx)
+	})
 	if err != nil {
 		return err
 	}
-	defer BumpSyncTopic(SyncTopicChannels)
-	DB.Model(channel).First(channel, "id = ?", channel.Id)
-	err = channel.UpdateAbilities(nil)
-	return err
+	BumpSyncTopic(SyncTopicChannels)
+	return nil
 }
 
 func (channel *Channel) UpdateResponseTime(responseTime int64) {
@@ -685,6 +734,16 @@ func (channel *Channel) UpdateBalance(balance float64) {
 }
 
 func (channel *Channel) Delete() error {
+	var stored Channel
+	if err := DB.First(&stored, channel.Id).Error; err != nil {
+		return err
+	}
+	if stored.Status == common.ChannelStatusEnabled {
+		return ErrChannelHardDeleteDisabled
+	}
+	if err := guardChannelHardDeleteTx(DB, &stored); err != nil {
+		return err
+	}
 	var err error
 	err = DB.Delete(channel).Error
 	if err != nil {
@@ -859,11 +918,14 @@ func hasEnabledMultiKey(keys []string, statusList map[int]int) bool {
 }
 
 func UpdateChannelStatus(channelId int, usingKey string, status int, reason string) (changed bool) {
-	// A status set by hand names no key and is never an automatic disable; it
-	// reaches every node within seconds. An automatic change, a disable after a
-	// failure or the re-enable after a test of the key it used, is left to the
-	// periodic channel sync: the keys of busy channels change status often, and
-	// each bump reloads the whole channel cache on every node.
+	changed, _ = UpdateChannelStatusWithError(channelId, usingKey, status, reason)
+	return changed
+}
+
+// UpdateChannelStatusWithError is UpdateChannelStatus with the guard error
+// (for example ErrChannelSingleEnabled) exposed to callers.
+func UpdateChannelStatusWithError(channelId int, usingKey string, status int, reason string) (bool, error) {
+	changed := false
 	bump := usingKey == "" && status != common.ChannelStatusAutoDisabled
 	// Runs after the ability update deferred below.
 	defer func() {
@@ -871,6 +933,19 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 			BumpSyncTopic(SyncTopicChannels)
 		}
 	}()
+
+	// Serialize compute-center enables on the supplying tenant row so two
+	// nodes cannot end up with two enabled channels for the same center.
+	singleCenterID := int64(0)
+	if status == common.ChannelStatusEnabled {
+		var probe Channel
+		if err := DB.Select("id", "provider_tenant_id").First(&probe, channelId).Error; err == nil && probe.ProviderTenantId > 0 {
+			if tenant, terr := GetTenantById(probe.ProviderTenantId); terr == nil && tenant.Type == TenantTypeComputeCenter {
+				singleCenterID = probe.ProviderTenantId
+			}
+		}
+	}
+
 	if common.MemoryCacheEnabled {
 		channelStatusLock.Lock()
 		defer channelStatusLock.Unlock()
@@ -883,46 +958,20 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 	pollingLock.Lock()
 	defer pollingLock.Unlock()
 
+	var cachedChannel *Channel
 	if common.MemoryCacheEnabled {
 		channelCache, _ := CacheGetChannel(channelId)
 		if channelCache == nil {
-			return false
+			return false, nil
 		}
-		// A request failure must not replace an admin's manual disable;
-		// otherwise automatic recovery could re-enable the channel later.
 		if status == common.ChannelStatusAutoDisabled && channelCache.Status == common.ChannelStatusManuallyDisabled {
-			return false
+			return false, nil
 		}
-		if channelCache.ChannelInfo.IsMultiKey {
-			beforeStatus := channelCache.Status
-			// 如果是多Key模式，更新缓存中的状态
-			handlerMultiKeyUpdate(channelCache, usingKey, status, reason)
-			if beforeStatus != channelCache.Status {
-				CacheUpdateChannelStatus(channelId, channelCache.Status)
-			}
-			//CacheUpdateChannel(channelCache)
-			//return true
-		} else {
-			// 如果缓存渠道存在，且状态已是目标状态，直接返回
-			if channelCache.Status == status {
-				return false
-			}
-			CacheUpdateChannelStatus(channelId, status)
-		}
+		cachedChannel = channelCache
 	}
 
 	shouldUpdateAbilities := false
-	defer func() {
-		if shouldUpdateAbilities {
-			err := UpdateAbilityStatus(channelId, status == common.ChannelStatusEnabled)
-			if err != nil {
-				common.SysLog(common.LogText("failed to update ability status: channel_id=%d, error=%v", channelId, err))
-			}
-		}
-	}()
-	// The status, the key statuses and the status reason are written from the
-	// stored row, keeping what another writer stores in other_info meanwhile.
-	written, err := UpdateChannelOtherInfo(channelId, func(channel *Channel) (map[string]any, error) {
+	updateFn := func(channel *Channel) (map[string]any, error) {
 		shouldUpdateAbilities = false
 		// Check the stored row too, since this node's cache may be stale.
 		if status == common.ChannelStatusAutoDisabled && channel.Status == common.ChannelStatusManuallyDisabled {
@@ -959,12 +1008,60 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 			updates["channel_info"] = channel.ChannelInfo
 		}
 		return updates, nil
-	})
+	}
+
+	var written bool
+	var err error
+	if singleCenterID > 0 {
+		err = withChannelWriteTx(func(tx *gorm.DB) error {
+			written = false
+			if _, terr := lockChannelProviderTx(tx, singleCenterID); terr != nil {
+				return terr
+			}
+			if cerr := ensureNoOtherEnabledChannelTx(tx, singleCenterID, channelId); cerr != nil {
+				return cerr
+			}
+			w, werr := updateChannelOtherInfoWithDB(tx, channelId, updateFn)
+			if werr != nil {
+				return werr
+			}
+			written = w
+			return nil
+		})
+		if errors.Is(err, ErrChannelSingleEnabled) {
+			common.SysLog(common.LogText("refused to enable channel %d: compute center %d already has an enabled channel", channelId, singleCenterID))
+			return false, err
+		}
+	} else {
+		// The status, the key statuses and the status reason are written from the
+		// stored row, keeping what another writer stores in other_info meanwhile.
+		written, err = UpdateChannelOtherInfo(channelId, updateFn)
+	}
+
+	if written && common.MemoryCacheEnabled && cachedChannel != nil {
+		if cachedChannel.ChannelInfo.IsMultiKey {
+			beforeStatus := cachedChannel.Status
+			handlerMultiKeyUpdate(cachedChannel, usingKey, status, reason)
+			if beforeStatus != cachedChannel.Status {
+				CacheUpdateChannelStatus(channelId, cachedChannel.Status)
+			}
+		} else if cachedChannel.Status != status {
+			CacheUpdateChannelStatus(channelId, status)
+		}
+	}
+
 	shouldUpdateAbilities = shouldUpdateAbilities && written
+	if shouldUpdateAbilities {
+		err2 := UpdateAbilityStatus(channelId, status == common.ChannelStatusEnabled)
+		if err2 != nil {
+			common.SysLog(common.LogText("failed to update ability status: channel_id=%d, error=%v", channelId, err2))
+		}
+	}
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		common.SysLog(common.LogText("failed to update channel status: channel_id=%d, status=%d, error=%v", channelId, status, err))
 	}
-	return written
+	changed = written
+	return written, err
 }
 
 // channelPluginHasHook reports a task plugin channel whose plugin exports
@@ -1094,16 +1191,65 @@ func updateChannelUsedQuota(id int, quota int64) {
 }
 
 func DeleteChannelByStatus(status int64) (int64, error) {
-	result := DB.Where("status = ?", status).Delete(&Channel{})
-	return result.RowsAffected, result.Error
+	var deleted int64
+	err := withChannelWriteTx(func(tx *gorm.DB) error {
+		var channels []Channel
+		if err := tx.Where("status = ?", status).Find(&channels).Error; err != nil {
+			return err
+		}
+		for i := range channels {
+			if channels[i].Status == common.ChannelStatusEnabled {
+				return ErrChannelHardDeleteDisabled
+			}
+			if err := guardChannelHardDeleteTx(tx, &channels[i]); err != nil {
+				return err
+			}
+		}
+		ids := make([]int, 0, len(channels))
+		for i := range channels {
+			ids = append(ids, channels[i].Id)
+		}
+		result := tx.Where("status = ?", status).Delete(&Channel{})
+		if result.Error != nil {
+			return result.Error
+		}
+		deleted = result.RowsAffected
+		if len(ids) > 0 {
+			return tx.Where("channel_id IN (?)", ids).Delete(&Ability{}).Error
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	BumpSyncTopic(SyncTopicChannels)
+	return deleted, nil
 }
 
 func DeleteDisabledChannel() (int64, error) {
-	result := DB.Where("status = ? or status = ?", common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled).Delete(&Channel{})
-	if result.Error == nil {
-		BumpSyncTopic(SyncTopicChannels)
+	var deleted int64
+	err := withChannelWriteTx(func(tx *gorm.DB) error {
+		var channels []Channel
+		if err := tx.Where("status = ? or status = ?", common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled).Find(&channels).Error; err != nil {
+			return err
+		}
+		for i := range channels {
+			if err := guardChannelHardDeleteTx(tx, &channels[i]); err != nil {
+				return err
+			}
+		}
+		result := tx.Where("status = ? or status = ?", common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled).Delete(&Channel{})
+		if result.Error != nil {
+			return result.Error
+		}
+		deleted = result.RowsAffected
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
-	return result.RowsAffected, result.Error
+	BumpSyncTopic(SyncTopicChannels)
+	return deleted, nil
 }
 
 func GetPaginatedTags(offset int, limit int) ([]*string, error) {

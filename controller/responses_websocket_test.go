@@ -93,8 +93,9 @@ func setupResponsesWSRequestTest(t *testing.T) (*model.User, *model.Token) {
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}))
 	// The shared in-memory limiter outlives each database fixture. Give every
 	// user a separate quota bucket, including when the tests run with -count.
-	user := &model.User{Id: 5062000 + int(responsesWSTestUserSequence.Add(1)), Username: "responses-ws-user", Status: common.UserStatusEnabled, Group: "default", Quota: 1000, AuthVersion: 1}
+	user := &model.User{Id: 5062000 + int(responsesWSTestUserSequence.Add(1)), Username: "responses-ws-user", Status: common.UserStatusEnabled, Group: "default", Quota: 0, AuthVersion: 1}
 	require.NoError(t, db.Create(user).Error)
+	seedResponsesWSWalletQuota(t, user.Id, 1000)
 	token := &model.Token{UserId: user.Id, Key: "responseswstoken", Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 100}
 	require.NoError(t, db.Create(token).Error)
 	t.Cleanup(func() {
@@ -359,7 +360,8 @@ func newResponsesWSBillingTest(t *testing.T, expression string, handle func(*web
 	}))
 	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.Ability{}))
 	require.NoError(t, model.LOG_DB.AutoMigrate(&model.Log{}))
-	require.NoError(t, model.DB.Model(user).Updates(map[string]any{"quota": 100000, "setting": `{"billing_preference":"wallet_only"}`}).Error)
+	require.NoError(t, model.DB.Model(user).Updates(map[string]any{"setting": `{"billing_preference":"wallet_only"}`}).Error)
+	seedResponsesWSWalletQuota(t, user.Id, 100000)
 	require.NoError(t, model.DB.Model(token).Update("remain_quota", 3000).Error)
 
 	fixture := &responsesWSBillingTest{user: user, token: token, done: make(chan struct{}), upstreamDone: make(chan struct{}), httpDone: make(chan struct{}, 1)}
@@ -1429,4 +1431,32 @@ func TestResponsesWebSocketPreRoutingRejectionsFollowHealthClassification(t *tes
 			assert.Zero(t, successes)
 		})
 	}
+}
+
+// seedResponsesWSWalletQuota tops the wallet up to targetQuota through a
+// funding lot so the P0 wallet projection stays consistent with users.quota.
+func seedResponsesWSWalletQuota(t *testing.T, userID int, targetQuota int64) {
+	t.Helper()
+	var current model.User
+	require.NoError(t, model.DB.Select("id", "tenant_id", "quota").First(&current, userID).Error)
+	delta := targetQuota - current.Quota
+	if delta <= 0 {
+		return
+	}
+	tenantID := current.TenantId
+	if tenantID == 0 {
+		tenantID = model.ResolvePlatformTenantId()
+	}
+	require.Positive(t, tenantID)
+	_, err := service.CreditWalletWithLot(model.CreditWalletLotRequest{
+		TenantId:          tenantID,
+		UserId:            userID,
+		SourceType:        model.WalletLotSourceCustomerPaid,
+		SourceKey:         fmt.Sprintf("test:responses-ws:%d:%d", userID, targetQuota),
+		RefType:           "test",
+		NetCollectedMinor: delta / 5000,
+		IssuedQuota:       delta,
+		RepayDebt:         true,
+	})
+	require.NoError(t, err)
 }

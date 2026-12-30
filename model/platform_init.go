@@ -154,13 +154,33 @@ func InitPlatformData() error {
 		if err := initPlatformBeneficiaryAndRule(tx, tenant.Id); err != nil {
 			return err
 		}
-		return initPlatformCurrency(tx)
+		if err := initPlatformCurrency(tx); err != nil {
+			return err
+		}
+		return backfillLegacyChannelProviderTenants(tx, tenant.Id)
 	})
 	if err != nil {
 		return err
 	}
 	_, err = loadPlatformTenant()
 	return err
+}
+
+// backfillLegacyChannelProviderTenants assigns channels created before
+// provider ownership existed (provider_tenant_id = 0) to the platform tenant
+// so existing platform channels keep routing after the schema upgrade. New
+// channels always receive an explicit provider and are never reset here.
+func backfillLegacyChannelProviderTenants(tx *gorm.DB, platformTenantID int64) error {
+	if tx == nil || platformTenantID <= 0 || tx.Migrator() == nil {
+		return nil
+	}
+	if !tx.Migrator().HasTable(&Channel{}) || !tx.Migrator().HasColumn(&Channel{}, "provider_tenant_id") {
+		return nil
+	}
+	return tx.Session(&gorm.Session{SkipHooks: true}).
+		Model(&Channel{}).
+		Where("provider_tenant_id = ?", 0).
+		Update("provider_tenant_id", platformTenantID).Error
 }
 
 func initPlatformTenant(tx *gorm.DB) (*Tenant, error) {

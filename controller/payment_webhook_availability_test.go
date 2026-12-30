@@ -36,52 +36,6 @@ func confirmPaymentComplianceForTest(t *testing.T) {
 	paymentSetting.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
 }
 
-func TestStripeWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
-	confirmPaymentComplianceForTest(t)
-	originalAPISecret := setting.StripeApiSecret
-	originalWebhookSecret := setting.StripeWebhookSecret
-	originalPriceID := setting.StripePriceId
-	t.Cleanup(func() {
-		setting.StripeApiSecret = originalAPISecret
-		setting.StripeWebhookSecret = originalWebhookSecret
-		setting.StripePriceId = originalPriceID
-	})
-
-	setting.StripeWebhookSecret = ""
-	setting.StripeApiSecret = "sk_test_123"
-	setting.StripePriceId = "price_123"
-	require.False(t, isStripeWebhookEnabled())
-
-	setting.StripeWebhookSecret = "whsec_test"
-	require.True(t, isStripeWebhookEnabled())
-
-	setting.StripePriceId = ""
-	require.False(t, isStripeWebhookEnabled())
-}
-
-func TestCreemWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
-	confirmPaymentComplianceForTest(t)
-	originalAPIKey := setting.CreemApiKey
-	originalProducts := setting.CreemProducts
-	originalWebhookSecret := setting.CreemWebhookSecret
-	t.Cleanup(func() {
-		setting.CreemApiKey = originalAPIKey
-		setting.CreemProducts = originalProducts
-		setting.CreemWebhookSecret = originalWebhookSecret
-	})
-
-	setting.CreemWebhookSecret = ""
-	setting.CreemApiKey = "creem_api_key"
-	setting.CreemProducts = `[{"productId":"prod_123"}]`
-	require.False(t, isCreemWebhookEnabled())
-
-	setting.CreemWebhookSecret = "creem_secret"
-	require.True(t, isCreemWebhookEnabled())
-
-	setting.CreemProducts = "[]"
-	require.False(t, isCreemWebhookEnabled())
-}
-
 func TestWaffoWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
 	confirmPaymentComplianceForTest(t)
 	originalEnabled := setting.WaffoEnabled
@@ -244,7 +198,7 @@ func setupEpayCallbackTest(t *testing.T) {
 }
 
 // assertEpayCallbacksVerifyBeforeSettlement sends each callback to the top-up
-// and subscription endpoints by GET and POST. Only a valid pending callback is
+// endpoints by GET and POST. Only a valid pending callback is
 // accepted; every other callback is rejected.
 func assertEpayCallbacksVerifyBeforeSettlement(t *testing.T, cases []epayCallbackCase) {
 	t.Helper()
@@ -261,16 +215,6 @@ func assertEpayCallbacksVerifyBeforeSettlement(t *testing.T, cases []epayCallbac
 		{
 			name: "topup notify", path: "/api/user/epay/notify", handler: EpayNotify,
 			status: http.StatusOK, rejectedBody: "fail", pendingBody: "success",
-		},
-		{
-			name: "subscription notify", path: "/api/subscription/epay/notify", handler: SubscriptionEpayNotify,
-			status: http.StatusOK, rejectedBody: "fail", pendingBody: "fail",
-		},
-		{
-			name: "subscription return", path: "/api/subscription/epay/return", handler: SubscriptionEpayReturn,
-			status:           http.StatusFound,
-			rejectedLocation: "https://dashboard.example.com/wallet?pay=fail",
-			pendingLocation:  "https://dashboard.example.com/wallet?pay=pending",
 		},
 	}
 	router := gin.New()

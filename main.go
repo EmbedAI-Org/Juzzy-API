@@ -132,10 +132,6 @@ func main() {
 		model.RefreshPricing()
 		return nil
 	})
-	if !common.RedisEnabled {
-		// With Redis every node shares the plan cache.
-		service.RegisterSyncTopic(model.SyncTopicSubscriptionPlans, func(context.Context) error { return model.PurgeSubscriptionPlanCache() })
-	}
 	service.StartNodeSync()
 
 	// 热更新配置
@@ -161,9 +157,6 @@ func main() {
 
 	// Plugin credential refresh before expiry, on the master node every minute
 	service.StartPluginCredentialRefreshTask()
-
-	// Subscription quota reset task (daily/weekly/monthly/custom)
-	service.StartSubscriptionQuotaResetTask()
 
 	// Report this process as a system instance so the System Info page can show
 	// all currently alive nodes in multi-instance deployments.

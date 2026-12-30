@@ -289,6 +289,7 @@ func TestRemovingCredentialsRevokesThem(t *testing.T) {
 
 	t.Run("delete", func(t *testing.T) {
 		channel := insertPluginChannel(t, "ctl-revoke", server.URL, pluginCredentialLine(t, "ctl-revoke", "deleted"), false)
+		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).Update("status", common.ChannelStatusManuallyDisabled).Error)
 		response, raw := callChannelAPI(t, DeleteChannel, http.MethodDelete, "/api/channel", "", idParam(channel.Id))
 		require.True(t, response.Success, raw)
 		waitForRevokes("/revoke deleted")
@@ -297,6 +298,7 @@ func TestRemovingCredentialsRevokesThem(t *testing.T) {
 	t.Run("batch delete", func(t *testing.T) {
 		first := insertPluginChannel(t, "ctl-revoke", server.URL, pluginCredentialLine(t, "ctl-revoke", "batch-1"), false)
 		second := insertPluginChannel(t, "ctl-revoke", server.URL, "sk-static\n"+pluginCredentialLine(t, "ctl-revoke", "batch-2"), true)
+		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id IN ?", []int{first.Id, second.Id}).Update("status", common.ChannelStatusManuallyDisabled).Error)
 		response, raw := callChannelAPI(t, DeleteChannelBatch, http.MethodPost, "/api/channel/batch", fmt.Sprintf(`{"ids":[%d,%d]}`, first.Id, second.Id))
 		require.True(t, response.Success, raw)
 		waitForRevokes("/revoke batch-1", "/revoke batch-2")
@@ -627,6 +629,7 @@ func TestProviderChannelManagementDatabaseMatrix(t *testing.T) {
 			assert.NotEqual(t, "Task pricing must be converted manually using the task usage schema.", conversion.UnsupportedReason)
 
 			deleted := insertPluginChannel(t, pluginKey, server.URL, pluginCredentialLine(t, pluginKey, "batch-deleted"), false)
+			require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", deleted.Id).Update("status", common.ChannelStatusManuallyDisabled).Error)
 			disabled := insertPluginChannel(t, pluginKey, server.URL, pluginCredentialLine(t, pluginKey, "disabled-deleted"), false)
 			require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", disabled.Id).Update("status", common.ChannelStatusManuallyDisabled).Error)
 

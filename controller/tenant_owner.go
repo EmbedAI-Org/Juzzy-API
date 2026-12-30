@@ -26,12 +26,20 @@ func writeTenantOwnerError(c *gin.Context, err error) {
 	case errors.Is(err, model.ErrTenantSettingReadOnly), errors.Is(err, model.ErrTenantSettingGlobalOnly),
 		errors.Is(err, model.ErrTenantChannelTypeNotAllowed), errors.Is(err, model.ErrTenantPricingReadOnly):
 		common.ApiErrorStatus(c, http.StatusForbidden, tenantErrorMessage(err))
-	case errors.Is(err, model.ErrTenantChannelNotImplemented), errors.Is(err, model.ErrTenantPrepaidOrderNotAvailable):
+	case errors.Is(err, model.ErrTenantChannelNotImplemented):
 		common.ApiErrorStatus(c, http.StatusNotImplemented, tenantErrorMessage(err))
-	case errors.Is(err, model.ErrTenantRedemptionNotFound):
-		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
-	case errors.Is(err, model.ErrTenantRedemptionNotInvalidatable):
+	case errors.Is(err, model.ErrChannelSingleEnabled), errors.Is(err, model.ErrChannelInFlight),
+		errors.Is(err, model.ErrChannelHardDeleteDisabled):
 		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrChannelProviderInvalid), errors.Is(err, model.ErrTenantModelInvalid),
+		errors.Is(err, model.ErrTenantModelSourceInvalid):
+		common.ApiErrorStatus(c, http.StatusBadRequest, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrTenantModelRootLocked), errors.Is(err, model.ErrTenantModelRuleNotCovered):
+		common.ApiErrorStatus(c, http.StatusForbidden, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrTenantModelVersionConflict):
+		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrTenantModelNotFound):
+		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
 	default:
 		writeTenantAdminError(c, err)
 	}
@@ -416,12 +424,7 @@ func UpdateTenantSettings(c *gin.Context) {
 }
 
 func GetTenantModels(c *gin.Context) {
-	models, err := model.GetAllModels(0, 10000)
-	if err != nil {
-		writeTenantOwnerError(c, err)
-		return
-	}
-	common.ApiSuccess(c, gin.H{"items": models})
+	GetTenantModelCatalog(c)
 }
 
 func GetTenantPricing(c *gin.Context) {
@@ -466,42 +469,6 @@ func GetTenantUsers(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"items": items, "total": total, "page": page.Page, "page_size": page.PageSize})
 }
 
-func GetTenantRedemptions(c *gin.Context) {
-	tenantID := tenantEntryID(c)
-	page, _ := strconv.Atoi(c.DefaultQuery("p", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 20
-	}
-	items, total, err := model.ListTenantRedemptions(tenantID, (page-1)*pageSize, pageSize)
-	if err != nil {
-		writeTenantOwnerError(c, err)
-		return
-	}
-	common.ApiSuccess(c, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
-}
-
-func CreateTenantPrepaidOrder(c *gin.Context) {
-	writeTenantOwnerError(c, model.ErrTenantPrepaidOrderNotAvailable)
-}
-
-func InvalidateTenantRedemption(c *gin.Context) {
-	tenantID := tenantEntryID(c)
-	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil || id <= 0 {
-		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantRedemptionNotFound.Error()))
-		return
-	}
-	if err := model.InvalidateTenantRedemption(tenantID, id); err != nil {
-		writeTenantOwnerError(c, err)
-		return
-	}
-	common.ApiSuccess(c, gin.H{"id": id})
-}
-
 func GetTenantReports(c *gin.Context) {
 	tenantID := tenantEntryID(c)
 	userCount, quotaSum, usedQuotaSum, err := model.TenantUsageSummary(tenantID)
@@ -529,18 +496,4 @@ func requireComputeCenterTenant(c *gin.Context) (int64, bool) {
 		return 0, false
 	}
 	return tenantID, true
-}
-
-func GetTenantChannels(c *gin.Context) {
-	if _, ok := requireComputeCenterTenant(c); !ok {
-		return
-	}
-	common.ApiSuccess(c, gin.H{"items": []gin.H{}})
-}
-
-func CreateTenantChannel(c *gin.Context) {
-	if _, ok := requireComputeCenterTenant(c); !ok {
-		return
-	}
-	writeTenantOwnerError(c, model.ErrTenantChannelNotImplemented)
 }

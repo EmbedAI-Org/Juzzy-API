@@ -23,6 +23,7 @@ import { API_ENDPOINTS } from './constants'
 import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
+  ComputeCenterOption,
   ModelOption,
   GroupOption,
 } from './types'
@@ -85,4 +86,24 @@ export async function getUserGroups(): Promise<GroupOption[]> {
     ratio: info.ratio,
     desc: info.desc,
   }))
+}
+
+
+/**
+ * Get compute centers that can be explicitly pinned for a model. Only the
+ * platform main site exposes any; distributor and compute-center paths return
+ * an empty list.
+ */
+export async function getUserModelCenters(
+  model: string
+): Promise<ComputeCenterOption[]> {
+  const res = await api.get(API_ENDPOINTS.USER_MODEL_CENTERS, {
+    params: { model },
+  })
+  const { data } = res
+  requireServerSuccess(data)
+  if (!data.success || !Array.isArray(data.data?.items)) {
+    return []
+  }
+  return data.data.items as ComputeCenterOption[]
 }

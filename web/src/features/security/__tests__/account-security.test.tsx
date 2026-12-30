@@ -852,3 +852,108 @@ it('shows complete translated 2FA step descriptions and updates every step on la
     if (next) await user.click(next)
   }
 })
+
+it('sends confirm_forfeit_unpaid_balance only after the user explicitly gives up unpaid balance', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'user', role: 1 })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        scope: 'account.delete',
+        methods: [{ method: 'password', available: true }],
+        oauth_providers: [],
+        password_encryption_enabled: false,
+      },
+    },
+  })
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        scope: 'account.delete',
+        method: 'password',
+        proof_token: 'delete-proof',
+        expires_at: Math.floor(Date.now() / 1000) + 60,
+      },
+    },
+  })
+  const remove = vi
+    .spyOn(api, 'delete')
+    .mockResolvedValue({ data: { success: true, data: {} } })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={client}>
+      <DeleteAccountDialog open username='user' onOpenChange={vi.fn()} />
+    </QueryClientProvider>
+  )
+
+  await user.type(screen.getByRole('textbox'), 'user')
+  const forfeit = screen.getByRole('checkbox')
+  expect(forfeit).not.toBeChecked()
+  await user.click(forfeit)
+  expect(forfeit).toBeChecked()
+
+  await user.click(screen.getByRole('button', { name: 'Delete Account' }))
+  await user.type(
+    await screen.findByLabelText('Password', { selector: 'input' }),
+    'secret'
+  )
+  await user.click(screen.getByRole('button', { name: 'Verify' }))
+
+  await waitFor(() => expect(remove).toHaveBeenCalledTimes(1))
+  expect(remove).toHaveBeenCalledWith(
+    '/api/user/self',
+    expect.objectContaining({
+      data: { confirm_forfeit_unpaid_balance: true },
+    })
+  )
+})
+
+it('does not send confirm_forfeit_unpaid_balance when the option stays unchecked', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'user', role: 1 })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        scope: 'account.delete',
+        methods: [{ method: 'password', available: true }],
+        oauth_providers: [],
+        password_encryption_enabled: false,
+      },
+    },
+  })
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        scope: 'account.delete',
+        method: 'password',
+        proof_token: 'delete-proof',
+        expires_at: Math.floor(Date.now() / 1000) + 60,
+      },
+    },
+  })
+  const remove = vi
+    .spyOn(api, 'delete')
+    .mockResolvedValue({ data: { success: true, data: {} } })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={client}>
+      <DeleteAccountDialog open username='user' onOpenChange={vi.fn()} />
+    </QueryClientProvider>
+  )
+
+  await user.type(screen.getByRole('textbox'), 'user')
+  await user.click(screen.getByRole('button', { name: 'Delete Account' }))
+  await user.type(
+    await screen.findByLabelText('Password', { selector: 'input' }),
+    'secret'
+  )
+  await user.click(screen.getByRole('button', { name: 'Verify' }))
+
+  await waitFor(() => expect(remove).toHaveBeenCalledTimes(1))
+  expect(remove).toHaveBeenCalledWith(
+    '/api/user/self',
+    expect.objectContaining({ data: undefined })
+  )
+})

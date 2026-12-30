@@ -28,5 +28,9 @@ func registerTenantAdminRoutes(apiRouter *gin.RouterGroup) {
 		admin.POST("/:id/owners", controller.CreateTenantOwner)
 		admin.POST("/:id/settlement-rule", controller.UpsertTenantDefaultSettlementRule)
 		admin.DELETE("/:id/members/:userId", controller.RemoveTenantOwner)
+		admin.GET("/:id/models", controller.AdminGetTenantModels)
+		admin.PUT("/:id/models/:modelName", controller.AdminUpdateTenantModel)
+		admin.POST("/:id/models/:modelName/sources/:providerTenantId", controller.AdminUpsertTenantModelSource)
+		admin.DELETE("/:id/models/:modelName/sources/:providerTenantId", controller.AdminDeleteTenantModelSource)
 	}
 }

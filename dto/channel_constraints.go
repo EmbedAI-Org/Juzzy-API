@@ -40,6 +40,7 @@ const (
 	FilterTaskPluginEndpoint ChannelFilterKind = "task_plugin_endpoint"
 	FilterTaskPluginIdentity ChannelFilterKind = "task_plugin_identity"
 	FilterResponsesWebSocket ChannelFilterKind = "responses_websocket"
+	FilterProvider           ChannelFilterKind = "provider"
 )
 
 type ChannelFilter struct {
@@ -51,6 +52,10 @@ type ChannelFilter struct {
 	// TaskPluginRelayOnly excludes endpoint candidates after an ordinary relay
 	// channel wins selection, so retries keep using the same protocol handler.
 	TaskPluginRelayOnly bool
+	// AllowedProviderTenantIds is a mandatory pre-filter when non-nil. Any
+	// channel whose provider_tenant_id is 0, unknown or outside this set is
+	// rejected before ordinary channel filters run. Empty slice rejects all.
+	AllowedProviderTenantIds []int64
 }
 
 type ChannelConstraints struct {

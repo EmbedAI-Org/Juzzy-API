@@ -511,10 +511,16 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	user.Role = common.RoleCommonUser
 	user.Status = common.UserStatusEnabled
 
-	// Handle affiliate code
+	entryTenant := middleware.EntryTenantID(c)
+	if entryTenant <= 0 {
+		entryTenant = model.ResolvePlatformTenantId()
+	}
+	user.TenantId = entryTenant
+
+	// Handle affiliate code (same tenant only, never rewards)
 	inviterId := 0
 	if affiliateCode != "" {
-		inviterId, _ = model.GetUserIdByAffCode(affiliateCode)
+		inviterId, _ = model.GetValidInviterInTenant(entryTenant, affiliateCode, 0)
 	}
 	user.InviterId = inviterId
 

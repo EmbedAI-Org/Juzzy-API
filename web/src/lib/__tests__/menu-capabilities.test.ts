@@ -24,7 +24,6 @@ const tenantOwner = user({
       tenant_brand: { read: true, write: true },
       tenant_settings: { read: true, write: true },
       tenant_user: { read: true },
-      tenant_redemption: { read: true },
       tenant_report: { read: true },
       tenant_model: { read: true },
       channel: { read: true, write: true },

@@ -6,7 +6,6 @@ const (
 	ResourceTenantModel      = "tenant_model"
 	ResourceTenantPricing    = "tenant_pricing"
 	ResourceTenantUser       = "tenant_user"
-	ResourceTenantRedemption = "tenant_redemption"
 	ResourceTenantReport     = "tenant_report"
 )
 
@@ -16,11 +15,10 @@ var (
 	TenantSettingsRead    = Permission{Resource: ResourceTenantSettings, Action: ActionRead}
 	TenantSettingsWrite   = Permission{Resource: ResourceTenantSettings, Action: ActionWrite}
 	TenantModelRead       = Permission{Resource: ResourceTenantModel, Action: ActionRead}
+	TenantModelWrite      = Permission{Resource: ResourceTenantModel, Action: ActionWrite}
 	TenantPricingRead     = Permission{Resource: ResourceTenantPricing, Action: ActionRead}
 	TenantPricingWrite    = Permission{Resource: ResourceTenantPricing, Action: ActionWrite}
 	TenantUserRead        = Permission{Resource: ResourceTenantUser, Action: ActionRead}
-	TenantRedemptionRead  = Permission{Resource: ResourceTenantRedemption, Action: ActionRead}
-	TenantRedemptionWrite = Permission{Resource: ResourceTenantRedemption, Action: ActionWrite}
 	TenantReportRead      = Permission{Resource: ResourceTenantReport, Action: ActionRead}
 )
 
@@ -46,6 +44,7 @@ func init() {
 		LabelKey: "Tenant models",
 		Actions: []ActionDefinition{
 			{Action: ActionRead, LabelKey: "View tenant models", DescriptionKey: "View models available to the tenant.", DefaultRoles: []string{BuiltInRoleAdmin}},
+			{Action: ActionWrite, LabelKey: "Manage tenant models", DescriptionKey: "List, hide or delist models and authorize supplying compute centers.", DefaultRoles: []string{BuiltInRoleAdmin}},
 		},
 	})
 	RegisterResource(ResourceDefinition{
@@ -61,14 +60,6 @@ func init() {
 		LabelKey: "Tenant users",
 		Actions: []ActionDefinition{
 			{Action: ActionRead, LabelKey: "View tenant users", DescriptionKey: "View users, balances and records in the tenant.", DefaultRoles: []string{BuiltInRoleAdmin}},
-		},
-	})
-	RegisterResource(ResourceDefinition{
-		Resource: ResourceTenantRedemption,
-		LabelKey: "Tenant redemptions",
-		Actions: []ActionDefinition{
-			{Action: ActionRead, LabelKey: "View tenant redemptions", DescriptionKey: "View redemption codes and redemption records in the tenant.", DefaultRoles: []string{BuiltInRoleAdmin}},
-			{Action: ActionWrite, LabelKey: "Manage tenant redemptions", DescriptionKey: "Create prepaid redemption orders and invalidate unused codes in the tenant.", DefaultRoles: []string{BuiltInRoleAdmin}},
 		},
 	})
 	RegisterResource(ResourceDefinition{

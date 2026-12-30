@@ -117,10 +117,17 @@ export interface ChatCompletionResponse {
   }
 }
 
+export interface ComputeCenterOption {
+  id: number
+  code: string
+  name: string
+}
+
 // Configuration types
 export interface PlaygroundConfig {
   model: string
   group: string
+  center: string
   temperature: number
   top_p: number
   max_tokens: number
@@ -143,6 +150,20 @@ export interface ParameterEnabled {
 export interface ModelOption {
   label: string
   value: string
+}
+
+export interface PlaygroundModelSnapshot {
+  model: string
+  display_name?: string
+  status?: string
+  center?: string
+  snapshot_at?: number
+}
+
+export interface PlaygroundSession {
+  conversation_id: string
+  model_snapshot?: PlaygroundModelSnapshot
+  updated_at?: number
 }
 
 export interface GroupOption {

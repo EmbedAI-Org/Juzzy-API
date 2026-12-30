@@ -37,7 +37,7 @@ func setupTenantAdminTest(t *testing.T) *tenantAdminFixture {
 		&model.TenantSettlementBeneficiary{}, &model.TenantSettlementRuleItem{}, &model.User{},
 		&model.UserSession{}, &model.UserAccessToken{}, &model.Token{}, &model.AuthFlow{},
 		&model.Setup{}, &model.Option{}, &model.DomainTransfer{},
-		&model.TopUp{}, &model.SubscriptionOrder{}, &model.AuditLog{},
+		&model.TopUp{}, &model.AuditLog{},
 	))
 	oldDB, oldLog := model.DB, model.LOG_DB
 	oldMain, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()

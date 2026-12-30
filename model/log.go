@@ -77,6 +77,14 @@ type Log struct {
 	RequestId         string `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
 	UpstreamRequestId string `json:"upstream_request_id,omitempty" gorm:"type:varchar(128);index:idx_logs_upstream_request_id;default:''"`
 	Other             string `json:"other"`
+
+	// Tenant isolation and channel snapshots. These columns are written for
+	// every log path and never contain upstream credentials.
+	CustomerTenantId          int64  `json:"customer_tenant_id" gorm:"type:bigint;not null;default:0;index"`
+	ProviderTenantId          int64  `json:"provider_tenant_id" gorm:"type:bigint;not null;default:0;index"`
+	RequestedProviderTenantId int64  `json:"requested_provider_tenant_id" gorm:"type:bigint;not null;default:0;index"`
+	ChannelNameSnapshot       string `json:"channel_name_snapshot" gorm:"type:varchar(128);default:''"`
+	ChannelTypeSnapshot       int    `json:"channel_type_snapshot" gorm:"default:0"`
 }
 
 // don't use iota, avoid change log type value
@@ -97,8 +105,35 @@ func ensureLogRequestId(log *Log) {
 	}
 }
 
+func populateLogSnapshots(log *Log) {
+	if log == nil {
+		return
+	}
+	if log.CustomerTenantId == 0 && log.UserId > 0 && DB != nil {
+		var user User
+		if err := DB.Unscoped().Select("tenant_id").First(&user, log.UserId).Error; err == nil {
+			log.CustomerTenantId = int64(user.TenantId)
+		}
+	}
+	if log.ChannelId > 0 && (log.ProviderTenantId == 0 || log.ChannelNameSnapshot == "" || log.ChannelTypeSnapshot == 0) && DB != nil {
+		var channel Channel
+		if err := DB.Unscoped().Select("provider_tenant_id", "name", "type").First(&channel, log.ChannelId).Error; err == nil {
+			if log.ProviderTenantId == 0 {
+				log.ProviderTenantId = channel.ProviderTenantId
+			}
+			if log.ChannelNameSnapshot == "" {
+				log.ChannelNameSnapshot = channel.Name
+			}
+			if log.ChannelTypeSnapshot == 0 {
+				log.ChannelTypeSnapshot = channel.Type
+			}
+		}
+	}
+}
+
 func createLog(log *Log) error {
 	ensureLogRequestId(log)
+	populateLogSnapshots(log)
 	return LOG_DB.Create(log).Error
 }
 
@@ -316,6 +351,15 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 		UpstreamRequestId: upstreamRequestId,
 		Other:             otherStr,
 	}
+	if log.CustomerTenantId == 0 && c != nil {
+		log.CustomerTenantId = int64(common.GetContextKeyInt(c, constant.ContextKeyTenantId))
+	}
+	if log.RequestedProviderTenantId == 0 && c != nil {
+		log.RequestedProviderTenantId = c.GetInt64("requested_provider_tenant_id")
+	}
+	if log.ProviderTenantId == 0 && c != nil {
+		log.ProviderTenantId = c.GetInt64("channel_provider_tenant_id")
+	}
 	err := createLog(log)
 	if err != nil {
 		logger.LogError(c, common.LogText("failed to record log: %s", err.Error()))
@@ -323,18 +367,22 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 }
 
 type RecordConsumeLogParams struct {
-	ChannelId        int               `json:"channel_id"`
-	PromptTokens     int               `json:"prompt_tokens"`
-	CompletionTokens int               `json:"completion_tokens"`
-	ModelName        string            `json:"model_name"`
-	TokenName        string            `json:"token_name"`
-	Quota            int64             `json:"quota"`
-	Content          []*common.Message `json:"content"`
-	TokenId          int               `json:"token_id"`
-	UseTimeSeconds   int               `json:"use_time_seconds"`
-	IsStream         bool              `json:"is_stream"`
-	Group            string            `json:"group"`
-	Other            *LogOther         `json:"other"`
+	ChannelId                 int               `json:"channel_id"`
+	PromptTokens              int               `json:"prompt_tokens"`
+	CompletionTokens          int               `json:"completion_tokens"`
+	ModelName                 string            `json:"model_name"`
+	TokenName                 string            `json:"token_name"`
+	Quota                     int64             `json:"quota"`
+	Content                   []*common.Message `json:"content"`
+	TokenId                   int               `json:"token_id"`
+	UseTimeSeconds            int               `json:"use_time_seconds"`
+	IsStream                  bool              `json:"is_stream"`
+	Group                     string            `json:"group"`
+	Other                     *LogOther         `json:"other"`
+	CustomerTenantId          int64             `json:"customer_tenant_id,omitempty"`
+	ProviderTenantId          int64             `json:"provider_tenant_id,omitempty"`
+	RequestedProviderTenantId int64             `json:"requested_provider_tenant_id,omitempty"`
+	ChannelNameSnapshot       string            `json:"channel_name_snapshot,omitempty"`
 }
 
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
@@ -381,9 +429,22 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			}
 			return ""
 		}(),
-		RequestId:         requestId,
-		UpstreamRequestId: upstreamRequestId,
-		Other:             otherStr,
+		RequestId:                 requestId,
+		UpstreamRequestId:         upstreamRequestId,
+		Other:                     otherStr,
+		CustomerTenantId:          params.CustomerTenantId,
+		ProviderTenantId:          params.ProviderTenantId,
+		RequestedProviderTenantId: params.RequestedProviderTenantId,
+		ChannelNameSnapshot:       params.ChannelNameSnapshot,
+	}
+	if log.CustomerTenantId == 0 {
+		log.CustomerTenantId = int64(common.GetContextKeyInt(c, constant.ContextKeyTenantId))
+	}
+	if log.RequestedProviderTenantId == 0 {
+		log.RequestedProviderTenantId = c.GetInt64("requested_provider_tenant_id")
+	}
+	if log.ProviderTenantId == 0 {
+		log.ProviderTenantId = c.GetInt64("channel_provider_tenant_id")
 	}
 	err := createLog(log)
 	if err != nil {
@@ -398,6 +459,8 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			cacheCreationTokens, _ = other.public["cache_write_tokens"].(int)
 		}
 		LogQuotaData(QuotaDataLogParams{
+			CustomerTenantId:    log.CustomerTenantId,
+			ProviderTenantId:    log.ProviderTenantId,
 			UserID:              userId,
 			Username:            username,
 			ModelName:           params.ModelName,
@@ -409,22 +472,27 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			UseGroup:            params.Group,
 			TokenID:             params.TokenId,
 			ChannelID:           params.ChannelId,
+			ChannelName:         log.ChannelNameSnapshot,
 			NodeName:            common.NodeName,
 		})
 	}
 }
 
 type RecordTaskBillingLogParams struct {
-	UserId    int
-	LogType   int
-	Content   []*common.Message
-	ChannelId int
-	ModelName string
-	Quota     int64
-	TokenId   int
-	Group     string
-	Other     *LogOther
-	NodeName  string // 任务发起节点；为空时回退当前节点
+	UserId                    int
+	LogType                   int
+	Content                   []*common.Message
+	ChannelId                 int
+	ModelName                 string
+	Quota                     int64
+	TokenId                   int
+	Group                     string
+	Other                     *LogOther
+	NodeName                  string // 任务发起节点；为空时回退当前节点
+	CustomerTenantId          int64
+	ProviderTenantId          int64
+	RequestedProviderTenantId int64
+	ChannelNameSnapshot       string
 }
 
 func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
@@ -441,18 +509,22 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 	createdAt := common.GetTimestamp()
 	other := params.Other
 	log := &Log{
-		UserId:    params.UserId,
-		Username:  username,
-		CreatedAt: createdAt,
-		Type:      params.LogType,
-		Content:   other.setContent(params.Content),
-		TokenName: tokenName,
-		ModelName: params.ModelName,
-		Quota:     params.Quota,
-		ChannelId: params.ChannelId,
-		TokenId:   params.TokenId,
-		Group:     params.Group,
-		Other:     other.JSONString(),
+		UserId:                    params.UserId,
+		Username:                  username,
+		CreatedAt:                 createdAt,
+		Type:                      params.LogType,
+		Content:                   other.setContent(params.Content),
+		TokenName:                 tokenName,
+		ModelName:                 params.ModelName,
+		Quota:                     params.Quota,
+		ChannelId:                 params.ChannelId,
+		TokenId:                   params.TokenId,
+		Group:                     params.Group,
+		Other:                     other.JSONString(),
+		CustomerTenantId:          params.CustomerTenantId,
+		ProviderTenantId:          params.ProviderTenantId,
+		RequestedProviderTenantId: params.RequestedProviderTenantId,
+		ChannelNameSnapshot:       params.ChannelNameSnapshot,
 	}
 	err := createLog(log)
 	if err != nil {
@@ -464,15 +536,18 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 			nodeName = common.NodeName
 		}
 		LogQuotaData(QuotaDataLogParams{
-			UserID:    params.UserId,
-			Username:  username,
-			ModelName: params.ModelName,
-			Quota:     params.Quota,
-			CreatedAt: createdAt,
-			UseGroup:  params.Group,
-			TokenID:   params.TokenId,
-			ChannelID: params.ChannelId,
-			NodeName:  nodeName,
+			CustomerTenantId: log.CustomerTenantId,
+			ProviderTenantId: log.ProviderTenantId,
+			UserID:           params.UserId,
+			Username:         username,
+			ModelName:        params.ModelName,
+			Quota:            params.Quota,
+			CreatedAt:        createdAt,
+			UseGroup:         params.Group,
+			TokenID:          params.TokenId,
+			ChannelID:        params.ChannelId,
+			ChannelName:      log.ChannelNameSnapshot,
+			NodeName:         nodeName,
 		})
 	}
 }
