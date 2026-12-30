@@ -25,6 +25,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { updatePasskeyDomains, updateSystemOption } from '../api'
 import type { UpdateOptionRequest, UpdatePasskeyDomainsRequest } from '../types'
+import { STATUS_QUERY_KEY, STATUS_STORAGE_KEY } from '@/lib/status-query'
 
 // Configuration keys that require status refresh
 const STATUS_RELATED_KEYS = new Set([
@@ -64,9 +65,9 @@ export function useUpdateOption() {
 
         // If updating frontend-display-related config, also refresh status
         if (STATUS_RELATED_KEYS.has(variables.key)) {
-          queryClient.invalidateQueries({ queryKey: ['status'] })
+          queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY })
           try {
-            window.localStorage.removeItem('status')
+            window.localStorage.removeItem(STATUS_STORAGE_KEY)
           } catch {
             /* empty */
           }
@@ -99,9 +100,9 @@ export function useUpdatePasskeyDomains() {
     onSuccess: (result, request) => {
       if (request.preview || !result.success) return
       queryClient.invalidateQueries({ queryKey: ['system-options'] })
-      queryClient.invalidateQueries({ queryKey: ['status'] })
+      queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY })
       try {
-        window.localStorage.removeItem('status')
+        window.localStorage.removeItem(STATUS_STORAGE_KEY)
       } catch {
         /* Storage may be disabled. */
       }

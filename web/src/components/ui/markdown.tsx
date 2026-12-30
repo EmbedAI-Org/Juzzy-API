@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import DOMPurify from 'dompurify'
+import DOMPurify, { type Config } from 'dompurify'
 import * as katex from 'katex'
 
 import 'katex/dist/katex.min.css'
@@ -31,6 +31,8 @@ interface MarkdownProps {
   breaks?: boolean
   children: string
   className?: string
+  /** Tenant content: strip raw HTML/style/iframe and only render filtered Markdown. */
+  tenantSafe?: boolean
 }
 
 const markdownOptions = {
@@ -720,6 +722,41 @@ const markdownParser = new Marked({
 
 markdownParser.use(...markdownExtensions)
 
+const tenantSafeRenderer = new Renderer()
+tenantSafeRenderer.code = markdownRenderer.code
+tenantSafeRenderer.html = (token: Tokens.HTML | Tokens.Tag): string =>
+  escapeHtml(token.text)
+
+const tenantSafeMarkdownParser = new Marked({
+  ...markdownOptions,
+  renderer: tenantSafeRenderer,
+})
+
+tenantSafeMarkdownParser.use(...markdownExtensions)
+
+// Strict tenant-content policy: no raw HTML embeds, styles, scripts, iframes,
+// SVG or MathML. Markdown formatting, links, images, code and tables remain.
+const tenantSafeSanitizeOptions: Config = {
+  FORBID_TAGS: [
+    'base',
+    'button',
+    'embed',
+    'form',
+    'iframe',
+    'input',
+    'link',
+    'math',
+    'meta',
+    'object',
+    'script',
+    'select',
+    'style',
+    'svg',
+    'textarea',
+  ],
+  FORBID_ATTR: ['style'],
+}
+
 function addExternalLinkAttributes(html: string, baseUrl?: string): string {
   if (typeof window === 'undefined') {
     return html
@@ -751,21 +788,31 @@ function addExternalLinkAttributes(html: string, baseUrl?: string): string {
 function renderMarkdown(
   markdown: string,
   breaks = false,
-  baseUrl?: string
+  baseUrl?: string,
+  tenantSafe = false
 ): string {
-  const parsedHtml = markdownParser.parse(markdown, {
+  const parser = tenantSafe ? tenantSafeMarkdownParser : markdownParser
+  const parsedHtml = parser.parse(markdown, {
     ...markdownOptions,
     breaks,
   })
-  const html = DOMPurify.sanitize(parsedHtml, sanitizeOptions)
+  const html = tenantSafe
+    ? DOMPurify.sanitize(parsedHtml, tenantSafeSanitizeOptions)
+    : DOMPurify.sanitize(parsedHtml, sanitizeOptions)
 
   return addExternalLinkAttributes(html, baseUrl)
 }
 
 export function Markdown(props: MarkdownProps) {
   const html = useMemo(
-    () => renderMarkdown(props.children, props.breaks, props.baseUrl),
-    [props.breaks, props.children, props.baseUrl]
+    () =>
+      renderMarkdown(
+        props.children,
+        props.breaks,
+        props.baseUrl,
+        props.tenantSafe
+      ),
+    [props.breaks, props.children, props.baseUrl, props.tenantSafe]
   )
 
   return (

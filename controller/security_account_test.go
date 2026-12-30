@@ -436,6 +436,7 @@ func TestSecurityAccountProfileReadsPasswordStatusInOneQuery(t *testing.T) {
 			assert.Empty(t, profile.Password)
 			assert.Nil(t, profile.AccessToken)
 			assert.Empty(t, profile.Remark)
+			assert.Equal(t, user.TenantId, profile.TenantId)
 			assert.Equal(t, user.AuthVersion, profile.AuthVersion)
 			assert.Equal(t, user.Group, profile.Group)
 			require.NoError(t, model.DB.Callback().Query().Remove("profile_query_count"))

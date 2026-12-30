@@ -68,10 +68,8 @@ beforeEach(() => {
         return {
           data: {
             data: {
-              api_info_enabled: false,
               announcements_enabled: false,
               faq_enabled: false,
-              uptime_kuma_enabled: false,
             },
           },
         }

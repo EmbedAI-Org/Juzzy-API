@@ -17,13 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { create } from 'zustand'
+import { tenantScopedKey } from '@/lib/tenant-path'
 import { persist } from 'zustand/middleware'
 
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 
-const SYSTEM_CONFIG_STORAGE_NAME = `system-config-storage:${
+const SYSTEM_CONFIG_STORAGE_NAME = tenantScopedKey(`system-config-storage:${
   typeof window === 'undefined' ? 'server' : window.location.host
-}`
+}`)
 
 export type CurrencyDisplayType = 'USD' | 'CNY' | 'TOKENS' | 'CUSTOM'
 

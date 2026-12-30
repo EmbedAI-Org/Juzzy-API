@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { THEME_STORAGE_KEYS } from '@/lib/theme-storage'
+import { tenantCode } from '@/lib/tenant-path'
 
 const FRONTEND_CACHE_VERSION = 'default-v1'
 const FRONTEND_CACHE_VERSION_KEY = 'newapi:default:cache-version'
@@ -50,11 +51,16 @@ export function initializeFrontendCache(): void {
 
 function clearLocalUiCache(): void {
   const keysToRemove: string[] = []
+  const currentTenant = tenantCode()
+  const currentTenantSuffix = currentTenant ? `:tenant:${currentTenant}` : ''
   for (let index = 0; index < window.localStorage.length; index += 1) {
     const key = window.localStorage.key(index)
-    if (key && !PRESERVED_LOCAL_STORAGE_KEYS.has(key)) {
-      keysToRemove.push(key)
+    if (!key || PRESERVED_LOCAL_STORAGE_KEYS.has(key)) continue
+    // Never clear another tenant's scoped state.
+    if (key.includes(':tenant:') && !key.endsWith(currentTenantSuffix)) {
+      continue
     }
+    keysToRemove.push(key)
   }
 
   keysToRemove.forEach((key) => window.localStorage.removeItem(key))

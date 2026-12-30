@@ -1,0 +1,76 @@
+package controller
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestGetStatusOmitsRemovedFeatureFields(t *testing.T) {
+	setupStatusControllerTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Tenant{}, &model.TenantSetting{}))
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/status", nil)
+
+	GetStatus(ctx)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var payload struct {
+		Success bool           `json:"success"`
+		Data    map[string]any `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+	require.True(t, payload.Success)
+	for _, field := range []string{
+		"chats",
+		"api_info",
+		"api_info_enabled",
+		"uptime_kuma_enabled",
+		"checkin_enabled",
+	} {
+		assert.NotContains(t, payload.Data, field)
+	}
+	assert.Contains(t, payload.Data, "api_origin")
+}
+
+func TestRetiredOptionsCannotBeConfigured(t *testing.T) {
+	retired := []string{
+		"Chats",
+		"QuotaForNewUser",
+		"QuotaForInviter",
+		"QuotaForInvitee",
+		"console_setting.api_info",
+		"console_setting.api_info_enabled",
+		"console_setting.uptime_kuma_groups",
+		"console_setting.uptime_kuma_enabled",
+		"checkin_setting.enabled",
+		"checkin_setting.min_quota",
+		"checkin_setting.max_quota",
+	}
+	for _, key := range retired {
+		t.Run(key, func(t *testing.T) {
+			err := model.UpdateOption(key, "{}")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "removed")
+		})
+	}
+}
+
+func TestLegacyFreeRedemptionGenerationIsRejected(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/redemption/", nil)
+
+	AddRedemption(ctx)
+
+	assert.Equal(t, http.StatusForbidden, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), "paid prepaid order")
+}

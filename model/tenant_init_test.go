@@ -36,6 +36,7 @@ func setupPlatformInitTest(t *testing.T) *platformInitFixture {
 		&Tenant{}, &TenantDomain{}, &TenantMember{}, &TenantOwnerInvitation{}, &TenantSetting{},
 		&EnterpriseProfile{}, &UserVerification{}, &TenantSettlementScope{}, &TenantSettlementRule{},
 		&TenantSettlementBeneficiary{}, &TenantSettlementRuleItem{}, &User{}, &Token{},
+		&UserSession{}, &UserAccessToken{},
 		&ExternalIdentityClaim{}, &UserOAuthBinding{}, &AuthFlow{}, &TwoFA{}, &TwoFABackupCode{}, &Setup{}, &Option{}, &SystemTask{},
 	))
 

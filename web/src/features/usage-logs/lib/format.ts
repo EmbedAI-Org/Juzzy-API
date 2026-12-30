@@ -480,6 +480,8 @@ const AUDIT_TEMPLATES: Record<string, string> = {
 
   login: 'Logged in successfully via {{method}}',
   // User management
+  'tenant.owner_create':
+    'Created tenant owner {{username}} (user ID: {{user_id}}) for tenant {{tenant_id}}',
   'user.create': 'Created user {{username}} (role {{role}})',
   'user.update': 'Updated user {{username}} (ID: {{id}})',
   'user.delete': 'Deleted user {{username}} (ID: {{id}})',

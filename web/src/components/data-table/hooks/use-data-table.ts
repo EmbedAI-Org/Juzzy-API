@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { tenantScopedKey } from '@/lib/tenant-path'
 import {
   type ColumnDef,
   type ColumnFiltersState,
@@ -149,7 +150,7 @@ function readColumnVisibility(storageKey: string | undefined): VisibilityState {
   if (!storageKey || typeof window === 'undefined') return {}
 
   try {
-    const raw = window.localStorage.getItem(storageKey)
+    const raw = window.localStorage.getItem(tenantScopedKey(storageKey))
     if (!raw) return {}
 
     const parsed = JSON.parse(raw) as unknown
@@ -251,7 +252,7 @@ function readColumnSizing(
   if (!storageKey || typeof window === 'undefined') return {}
 
   try {
-    const raw = window.localStorage.getItem(storageKey)
+    const raw = window.localStorage.getItem(tenantScopedKey(storageKey))
     if (!raw) return {}
 
     const parsed = JSON.parse(raw) as unknown

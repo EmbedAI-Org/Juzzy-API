@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { tenantScopedKey, tenantScopedQueryKey } from '@/lib/tenant-path'
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 
 import { getStatus } from '@/lib/api'
@@ -40,9 +41,11 @@ import {
  * Query can dedupe. Calling `getStatus()` directly re-introduces the duplicate
  * requests this module exists to collapse.
  */
-export const STATUS_QUERY_KEY = ['status'] as const
+export const STATUS_QUERY_KEY = tenantScopedQueryKey(['status'] as const)
 
-export const STATUS_STORAGE_KEY = 'status'
+export const STATUS_STORAGE_KEY = tenantScopedKey(
+  `status:${typeof window === 'undefined' ? 'server' : window.location.host}`
+)
 
 /** Status payload shape — loose on purpose; the backend map is open-ended. */
 export type StatusData = Record<string, unknown>
@@ -137,6 +140,7 @@ async function fetchStatus(): Promise<StatusData | null> {
   if (status) {
     try {
       useSystemConfigStore.getState().setConfig(mapStatusDataToConfig(status))
+      useSystemConfigStore.getState().setLoading(false)
     } catch (err) {
       if (import.meta.env.DEV) {
         // eslint-disable-next-line no-console

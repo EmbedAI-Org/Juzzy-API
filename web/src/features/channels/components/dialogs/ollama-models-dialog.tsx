@@ -58,6 +58,7 @@ import {
   type PullProgress,
 } from '../../lib/ollama-utils'
 import { useChannels } from '../channels-provider'
+import { withTenantPath } from '@/lib/tenant-path'
 
 const CHANNEL_TYPE_OLLAMA = 4
 
@@ -245,7 +246,7 @@ export function OllamaModelsDialog({
 
     try {
       const authHeaders = await getFreshAuthHeaders()
-      const response = await fetch('/api/channel/ollama/pull/stream', {
+      const response = await fetch(withTenantPath('/api/channel/ollama/pull/stream'), {
         method: 'POST',
         credentials: 'include',
         headers: {

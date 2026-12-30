@@ -71,6 +71,9 @@ func requestSelfOrigin(r *http.Request) (string, bool) {
 // own origin is the only allowed origin.
 func TenantPublicOriginForRequest(c *gin.Context) (string, bool) {
 	if ctx, ok := GetTenantContext(c); ok {
+		if ctx.PathMode {
+			return requestSelfOrigin(c.Request)
+		}
 		if ctx.PublicOrigin != "" {
 			if normalized, err := common.NormalizeOrigin(ctx.PublicOrigin); err == nil {
 				return normalized, true

@@ -127,6 +127,16 @@ describe('security sidebar visibility', () => {
       ).toBe(false)
     }
   )
+  it('tenant navigation status hides Wallet when the owner disables topup', () => {
+    const { result } = sidebarFor({
+      personal: { enabled: true, personal: true, topup: false },
+    })
+    expect(
+      result.current
+        .flatMap((group) => group.items)
+        .some((item) => item.title === 'Wallet')
+    ).toBe(false)
+  })
   it('users without sidebar configuration permission retain the admin view', () => {
     const { result } = sidebarFor(
       undefined,
@@ -318,5 +328,61 @@ describe('model pricing badge', () => {
     ).toBeInTheDocument()
     expect(get).not.toHaveBeenCalledWith('/api/option/model_pricing/issues')
     expect(badgedEntries()).toHaveLength(0)
+  })
+})
+
+describe('stage 03 menu capabilities', () => {
+  it('removes chat presets and legacy monitoring entries from the sidebar', () => {
+    const { result } = sidebarFor(undefined, undefined, true)
+    const items = result.current.flatMap((group) => group.items)
+    const urls = items
+      .map((item) => ('url' in item ? item.url : ''))
+      .filter(Boolean) as string[]
+    expect(urls.some((url) => url.startsWith('/chat'))).toBe(false)
+    expect(urls.some((url) => url.includes('uptime'))).toBe(false)
+    expect(items.some((item) => item.title === 'Chat')).toBe(false)
+  })
+
+  it('renders the tenant console capability group for tenant owners', () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    client.setQueryData(['status'], {
+      tenant_type: 'compute_center',
+      SidebarModulesAdmin: '',
+    })
+    useAuthStore.getState().auth.setUser({
+      id: 9,
+      username: 'owner',
+      role: 1,
+      is_management_account: true,
+      permissions: {
+        sidebar_settings: true,
+        admin_permissions: {
+          tenant_brand: { read: true },
+          tenant_settings: { read: true },
+          tenant_user: { read: true },
+          tenant_redemption: { read: true },
+          tenant_report: { read: true },
+          tenant_model: { read: true },
+          channel: { read: true },
+        },
+      },
+    })
+    const { result } = renderHook(() => useSidebarData(), {
+      wrapper: (props) => (
+        <QueryClientProvider client={client}>
+          {props.children}
+        </QueryClientProvider>
+      ),
+    })
+    const groups = result.current.navGroups
+    expect(groups.some((group) => group.id === 'tenant')).toBe(true)
+    expect(groups.some((group) => group.id === 'admin')).toBe(false)
+    const tenantUrls = groups
+      .flatMap((group) => group.items)
+      .map((item) => ('url' in item ? item.url : ''))
+    expect(tenantUrls).toContain('/tenant/brand')
+    expect(tenantUrls).toContain('/tenant/channels')
   })
 })

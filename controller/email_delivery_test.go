@@ -75,6 +75,24 @@ func TestResendDeliversThroughSelectedProvider(t *testing.T) {
 	assert.Equal(t, 1, calls, "no SMTP configuration is needed and no duplicate request is made")
 }
 
+func TestSendEmailWithBrandOverridesResendDisplayName(t *testing.T) {
+	configureEmailDelivery(t, map[string]string{"EmailProvider": "resend", "ResendApiKey": "test-key", "ResendFrom": "New API <sender@example.com>"})
+	var froms []string
+	http.DefaultTransport = emailHTTPTransport(func(request *http.Request) (*http.Response, error) {
+		var body struct {
+			From string `json:"from"`
+		}
+		require.NoError(t, common.DecodeJson(request.Body, &body))
+		froms = append(froms, body.From)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"email-test-id"}`)), Header: make(http.Header)}, nil
+	})
+	require.NoError(t, common.SendEmailWithBrand("Tenant A", "验证码", "one@example.com", "<p>123456</p>"))
+	require.NoError(t, common.SendEmail("验证码", "one@example.com", "<p>123456</p>"))
+	require.Len(t, froms, 2)
+	assert.Equal(t, `"Tenant A" <sender@example.com>`, froms[0])
+	assert.Equal(t, `"New API" <sender@example.com>`, froms[1])
+}
+
 func TestResendFailuresDoNotRetryFallbackOrExposeSensitiveContent(t *testing.T) {
 	for _, status := range []int{302, 400, 401, 403, 429, 500} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {

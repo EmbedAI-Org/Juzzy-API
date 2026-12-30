@@ -9,9 +9,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
@@ -267,13 +265,6 @@ func UpdateUserBindColumn(userId int, column string, value string) error {
 // 根据用户角色生成默认的边栏配置
 func generateDefaultSidebarConfigForRole(userRole int) string {
 	defaultConfig := map[string]any{}
-
-	// 聊天区域 - 所有用户都可以访问
-	defaultConfig["chat"] = map[string]any{
-		"enabled":    true,
-		"playground": true,
-		"chat":       true,
-	}
 
 	// 控制台区域 - 所有用户都可以访问
 	defaultConfig["console"] = map[string]any{
@@ -604,7 +595,7 @@ func GetSelfUserById(id int) (*User, error) {
 		HasPassword bool `gorm:"column:has_password"`
 	}
 	err := DB.Model(&User{}).Select([]string{
-		"id", "username", "display_name", "role", "status", "email",
+		"id", "tenant_id", "username", "display_name", "role", "status", "email",
 		"github_id", "discord_id", "oidc_id", "wechat_id", "telegram_id",
 		"group", "quota", "used_quota", "request_count", "aff_code", "aff_count",
 		"aff_quota", "aff_history", "inviter_id", "linux_do_id", "setting",
@@ -646,9 +637,7 @@ func HardDeleteUserById(id int) (int64, error) {
 
 func inviteUser(inviterId int) error {
 	result := DB.Model(&User{}).Where("id = ?", inviterId).Updates(map[string]any{
-		"aff_count":   gorm.Expr("aff_count + ?", 1),
-		"aff_quota":   gorm.Expr("aff_quota + ?", common.QuotaForInviter),
-		"aff_history": gorm.Expr("aff_history + ?", common.QuotaForInviter),
+		"aff_count": gorm.Expr("aff_count + ?", 1),
 	})
 	if result.Error != nil {
 		return result.Error
@@ -659,44 +648,21 @@ func inviteUser(inviterId int) error {
 	return nil
 }
 
-func (user *User) TransferAffQuotaToQuota(quota int64) error {
-	// 检查quota是否小于最小额度
-	if float64(quota) < float64(common.QuotaPerUnit) {
-		return common.NewMessage("Minimum transfer quota is {{min}}!", map[string]any{"min": logger.FormatQuota(common.QuotaFromFloat(float64(common.QuotaPerUnit)))})
-	}
-
-	// 开始数据库事务
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return tx.Error
-	}
-	defer tx.Rollback() // 确保在函数退出时事务能回滚
-
-	// 加锁查询用户以确保数据一致性
-	err := lockForUpdate(tx).First(user, user.Id).Error
-	if err != nil {
-		return err
-	}
-
-	// 再次检查用户的AffQuota是否足够
-	if user.AffQuota < quota {
-		return common.NewMessage("Invitation quota is insufficient!")
-	}
-
-	// 更新用户额度
-	user.AffQuota -= quota
-	user.Quota += quota
-
-	// 保存用户状态
-	if err := tx.Save(user).Error; err != nil {
-		return err
-	}
-
-	// 提交事务
-	return tx.Commit().Error
-}
-
 func (user *User) prepareForInsert(tx *gorm.DB) error {
+	if user.TenantId == 0 {
+		if tenantID := GetPlatformTenantId(); tenantID > 0 {
+			user.TenantId = tenantID
+		} else {
+			var platform Tenant
+			if err := tx.Where("type = ? AND status = ?", TenantTypePlatform, TenantStatusEnabled).First(&platform).Error; err != nil {
+				return errors.New("user tenant is required")
+			}
+			user.TenantId = platform.Id
+		}
+	}
+	if err := lockTenantForUserInsert(tx, user.TenantId); err != nil {
+		return err
+	}
 	user.Email = NormalizeEmail(user.Email)
 	if err := ValidateUserIdentityAllowed(user.Username, user.Email); err != nil {
 		return err
@@ -710,6 +676,29 @@ func (user *User) prepareForInsert(tx *gorm.DB) error {
 	var err error
 	user.Password, err = common.HashAccountPassword(user.Password)
 	return err
+}
+
+// lockTenantForUserInsert serializes user creation against tenant soft-delete
+// and rejects creating users under a missing or soft-deleted tenant.
+func lockTenantForUserInsert(tx *gorm.DB, tenantID int64) error {
+	if tenantID <= 0 {
+		return ErrTenantNotFound
+	}
+	query := tx.Unscoped().Select("id", "status", "deleted_at")
+	if !common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	var tenant Tenant
+	if err := query.First(&tenant, tenantID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrTenantNotFound
+		}
+		return err
+	}
+	if tenant.DeletedAt.Valid {
+		return ErrTenantNotFound
+	}
+	return nil
 }
 
 // BindEmailToUser atomically checks email availability and assigns it to the
@@ -770,7 +759,6 @@ func (user *User) Insert(inviterId int) error {
 			if err := user.prepareForInsert(tx); err != nil {
 				return err
 			}
-			user.Quota = common.QuotaForNewUser
 			user.AffCode = common.GetRandomString(4)
 
 			// 初始化用户设置，包括默认的边栏配置
@@ -806,19 +794,8 @@ func (user *User) finishInsert(inviterId int) {
 		}
 	}
 
-	if common.QuotaForNewUser > 0 {
-		RecordLog(user.Id, LogTypeSystem, common.NewMessage("New user sign-up bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForNewUser)}))
-	}
-	if inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed() {
-		if common.QuotaForInvitee > 0 {
-			_ = IncreaseUserQuota(user.Id, common.QuotaForInvitee, true)
-			RecordLog(user.Id, LogTypeSystem, common.NewMessage("Invitation code bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInvitee)}))
-		}
-		if common.QuotaForInviter > 0 {
-			//_ = IncreaseUserQuota(inviterId, common.QuotaForInviter)
-			RecordLog(inviterId, LogTypeSystem, common.NewMessage("Bonus for inviting a user {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInviter)}))
-			_ = inviteUser(inviterId)
-		}
+	if inviterId != 0 {
+		_ = inviteUser(inviterId)
 	}
 }
 
@@ -834,7 +811,6 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 		if err := user.prepareForInsert(tx); err != nil {
 			return err
 		}
-		user.Quota = common.QuotaForNewUser
 		user.AffCode = common.GetRandomString(4)
 
 		// 初始化用户设置
@@ -863,18 +839,8 @@ func (user *User) FinalizeOAuthUserCreation(inviterId int) {
 		}
 	}
 
-	if common.QuotaForNewUser > 0 {
-		RecordLog(user.Id, LogTypeSystem, common.NewMessage("New user sign-up bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForNewUser)}))
-	}
-	if inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed() {
-		if common.QuotaForInvitee > 0 {
-			_ = IncreaseUserQuota(user.Id, common.QuotaForInvitee, true)
-			RecordLog(user.Id, LogTypeSystem, common.NewMessage("Invitation code bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInvitee)}))
-		}
-		if common.QuotaForInviter > 0 {
-			RecordLog(inviterId, LogTypeSystem, common.NewMessage("Bonus for inviting a user {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInviter)}))
-			_ = inviteUser(inviterId)
-		}
+	if inviterId != 0 {
+		_ = inviteUser(inviterId)
 	}
 }
 
@@ -1167,15 +1133,31 @@ func (user *User) ValidateAndFill() (err error) {
 	if username == "" || password == "" {
 		return ErrUserEmptyCredentials
 	}
-	// Only email password login is allowed. The single exception is the
-	// initial Root account before it binds an email address, which may still
-	// sign in with its username.
+	// Only email password login is allowed. The exceptions are the initial
+	// Root account and an Owner account created directly for the tenant before
+	// it binds an email address; both may still sign in with their username
+	// inside their own tenant. Once an email is bound, only email login works.
 	entryTenantID := user.TenantId
 	if strings.Contains(username, "@") {
 		user.Email = username
 		err = user.FillUserByEmail()
 	} else {
 		err = applyTenantScope(DB.Where("username = ? AND role >= ? AND (email = '' OR email IS NULL)", username, common.RoleRootUser), entryTenantID).First(user).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			candidateErr := applyTenantScope(DB.Where("username = ? AND (email = '' OR email IS NULL)", username), entryTenantID).First(user).Error
+			switch {
+			case candidateErr == nil:
+				if !IsTenantOwner(entryTenantID, user.Id) {
+					err = gorm.ErrRecordNotFound
+				} else {
+					err = nil
+				}
+			case errors.Is(candidateErr, gorm.ErrRecordNotFound):
+				err = candidateErr
+			default:
+				return fmt.Errorf("%w: %v", ErrDatabase, candidateErr)
+			}
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			err = ErrEmailNotFound
 		}

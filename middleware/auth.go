@@ -54,7 +54,13 @@ func validUserInfo(username string, role int) bool {
 	return true
 }
 
+type authScopeCheck func(c *gin.Context, user *model.UserBase) bool
+
 func authHelper(c *gin.Context, minRole int) {
+	authHelperWithCheck(c, minRole, nil)
+}
+
+func authHelperWithCheck(c *gin.Context, minRole int, check authScopeCheck) {
 	if _, started := c.Get(accessTokenAuditContextKey); !started {
 		defer finishAccessTokenAudit(c)
 	}
@@ -73,6 +79,9 @@ func authHelper(c *gin.Context, minRole int) {
 	}
 	if user.Role < minRole {
 		abortWithWebMessage(c, http.StatusForbidden, "AUTH_INSUFFICIENT_PRIVILEGE", common.NewMessage("Unauthorized, insufficient privileges"))
+		return
+	}
+	if check != nil && !check(c, user) {
 		return
 	}
 	var lookup *accessTokenLookup
@@ -159,6 +168,48 @@ func RootAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		authHelper(c, common.RoleRootUser)
 	}
+}
+
+// PlatformAdminAuth allows platform administrators to operate platform-owned
+// resources only; any account belonging to another tenant is rejected.
+func PlatformAdminAuth() func(c *gin.Context) {
+	return func(c *gin.Context) {
+		authHelperWithCheck(c, common.RoleAdminUser, func(c *gin.Context, user *model.UserBase) bool {
+			platformID := model.GetPlatformTenantId()
+			if platformID <= 0 {
+				platformID = model.ResolvePlatformTenantId()
+			}
+			if platformID <= 0 || user.TenantId != platformID {
+				abortWithWebMessage(c, http.StatusForbidden, "AUTH_PLATFORM_ONLY", common.NewMessage("This route is only available to platform administrators"))
+				return false
+			}
+			return true
+		})
+	}
+}
+
+// TenantOwnerAuth authenticates a tenant console owner for the entry tenant.
+// It never grants the legacy global admin role.
+func TenantOwnerAuth() func(c *gin.Context) {
+	return func(c *gin.Context) {
+		authHelperWithCheck(c, common.RoleCommonUser, func(c *gin.Context, user *model.UserBase) bool {
+			tenantID := EntryTenantID(c)
+			if tenantID <= 0 || user.TenantId != tenantID {
+				abortWithWebMessage(c, http.StatusForbidden, "AUTH_TENANT_OWNER_REQUIRED", common.NewMessage("This route requires a tenant owner account"))
+				return false
+			}
+			if !model.IsTenantOwner(tenantID, user.Id) {
+				abortWithWebMessage(c, http.StatusForbidden, "AUTH_TENANT_OWNER_REQUIRED", common.NewMessage("This route requires a tenant owner account"))
+				return false
+			}
+			return true
+		})
+	}
+}
+
+// TenantPermission checks a Casbin permission inside the entry tenant.
+func TenantPermission(permission authz.Permission) func(c *gin.Context) {
+	return RequirePermission(permission)
 }
 
 // GetAuthIdentity returns a dashboard session identity. PAT-authenticated

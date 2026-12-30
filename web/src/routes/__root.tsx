@@ -48,7 +48,6 @@ function RootComponent() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
-  // Load system configuration (logo, system name, etc.) from backend
   useSystemConfig({ autoLoad: true })
 
   useEffect(() => {

@@ -14,23 +14,34 @@ import (
 	"gorm.io/gorm"
 )
 
+func tenantCookieCode(c *gin.Context) string {
+	if ctx, ok := middleware.GetTenantContext(c); ok && ctx.PathMode {
+		return ctx.TenantCode
+	}
+	return ""
+}
+
+func refreshCookieName(c *gin.Context) string {
+	return service.RefreshCookieNameForTenant(tenantCookieCode(c))
+}
+
 func RefreshAuth(c *gin.Context) {
 	setAuthNoStore(c)
-	rawRefreshToken, err := c.Cookie(service.RefreshCookieName)
+	rawRefreshToken, err := c.Cookie(refreshCookieName(c))
 	if err != nil || rawRefreshToken == "" {
-		service.ClearRefreshCookie(c)
+		service.ClearRefreshCookieForTenant(c, tenantCookieCode(c))
 		writeAuthSessionError(c, service.ErrRefreshTokenInvalid)
 		return
 	}
 	bundle, user, err := service.RefreshLoginSessionWithCSRF(rawRefreshToken, c.GetHeader("X-Auth-Session"), c.GetHeader(model.CSRFTokenHeader), c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
 		if errors.Is(err, service.ErrRefreshTokenInvalid) || errors.Is(err, service.ErrLoginSessionRevoked) {
-			service.ClearRefreshCookie(c)
+			service.ClearRefreshCookieForTenant(c, tenantCookieCode(c))
 		}
 		writeAuthSessionError(c, err)
 		return
 	}
-	service.WriteRefreshCookie(c, bundle.RefreshToken)
+	service.WriteRefreshCookieForTenant(c, bundle.RefreshToken, tenantCookieCode(c))
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -48,7 +59,7 @@ func RefreshAuth(c *gin.Context) {
 func AuthLogout(c *gin.Context) {
 	setAuthNoStore(c)
 	expectedSID := strings.TrimSpace(c.GetHeader("X-Auth-Session"))
-	rawRefreshToken, cookieErr := c.Cookie(service.RefreshCookieName)
+	rawRefreshToken, cookieErr := c.Cookie(refreshCookieName(c))
 	cookieSID, hasCookieSID := service.RefreshTokenSID(rawRefreshToken)
 	if expectedSID != "" && cookieErr == nil && hasCookieSID && cookieSID != expectedSID {
 		writeAuthSessionError(c, service.ErrLoginSessionMismatch)
@@ -71,7 +82,7 @@ func AuthLogout(c *gin.Context) {
 					writeAuthSessionError(c, err)
 					return
 				}
-				service.ClearRefreshCookie(c)
+				service.ClearRefreshCookieForTenant(c, tenantCookieCode(c))
 				cookieCleared = true
 			}
 			c.JSON(http.StatusOK, gin.H{
@@ -83,7 +94,7 @@ func AuthLogout(c *gin.Context) {
 		}
 	}
 	if cookieErr != nil || rawRefreshToken == "" {
-		service.ClearRefreshCookie(c)
+		service.ClearRefreshCookieForTenant(c, tenantCookieCode(c))
 		c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
 		return
 	}
@@ -95,7 +106,7 @@ func AuthLogout(c *gin.Context) {
 		writeAuthSessionError(c, err)
 		return
 	}
-	service.ClearRefreshCookie(c)
+	service.ClearRefreshCookieForTenant(c, tenantCookieCode(c))
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
 }
 
@@ -131,10 +142,10 @@ func DeleteLoginSession(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "code": "AUTH_SESSION_NOT_FOUND", "message": "session not found"})
 		return
 	}
-	if rawRefreshToken, cookieErr := c.Cookie(service.RefreshCookieName); cookieErr == nil {
+	if rawRefreshToken, cookieErr := c.Cookie(refreshCookieName(c)); cookieErr == nil {
 		cookieSID, ok := service.RefreshTokenSID(rawRefreshToken)
 		if ok && cookieSID == sid {
-			service.ClearRefreshCookie(c)
+			service.ClearRefreshCookieForTenant(c, tenantCookieCode(c))
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": gin.H{"revoked_sid": sid, "current": sid == identity.SessionID}})

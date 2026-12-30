@@ -48,10 +48,14 @@ const MoreIcon = () => (
 export function Hero(props: HeroProps) {
   const { t } = useTranslation()
   const { status } = useStatus()
+  const rawDocsLink = status?.docs_link
   const docsUrl =
-    (status?.docs_link as string | undefined) || 'https://docs.newapi.pro'
+    typeof rawDocsLink === 'string'
+      ? rawDocsLink.trim()
+      : 'https://docs.newapi.pro'
 
   const renderDocsButton = () => {
+    if (!docsUrl) return null
     const isExternal = docsUrl.startsWith('http')
     if (isExternal) {
       return (
@@ -146,7 +150,7 @@ export function Hero(props: HeroProps) {
                   {t('Go to Dashboard')}
                   <ArrowRight className='ml-1.5 size-4 transition-transform duration-200 group-hover:translate-x-0.5' />
                 </Button>
-                {renderDocsButton()}
+                {docsUrl && renderDocsButton()}
               </>
             ) : (
               <>
@@ -164,7 +168,7 @@ export function Hero(props: HeroProps) {
                 >
                   {t('View Pricing')}
                 </Button>
-                {renderDocsButton()}
+                {docsUrl && renderDocsButton()}
               </>
             )}
           </div>

@@ -24,6 +24,7 @@ import { Footer } from '@/components/layout/components/footer'
 import { RichContent } from '@/components/rich-content'
 import { useTheme } from '@/context/theme-provider'
 import { isLikelyHtml } from '@/lib/content-format'
+import { tenantCode } from '@/lib/tenant-path'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { CTA, Features, Hero, HowItWorks, Stats } from './components'
@@ -69,17 +70,10 @@ export function Home() {
   }
 
   if (content) {
-    if (isUrl) {
+    const tenantSafe = tenantCode() !== ''
+    if (isUrl && !tenantSafe) {
       return (
         <PublicLayout showMainContainer={false}>
-          {/*
-            allow-top-navigation-by-user-activation: the custom home page URL is
-            admin-configured (trusted); this lets its target="_top" nav/menu links
-            navigate the top-level window on user click. The default sandbox blocks
-            this on desktop, while some mobile browsers allow it via allow-popups,
-            causing inconsistent behavior. This token only permits user-activated
-            top-level navigation and does NOT grant same-origin access.
-          */}
           <iframe
             ref={iframeRef}
             src={content}
@@ -92,9 +86,7 @@ export function Home() {
       )
     }
 
-    const contentIsHtml = isLikelyHtml(content)
-
-    if (contentIsHtml) {
+    if (!tenantSafe && isLikelyHtml(content)) {
       return (
         <PublicLayout showMainContainer={false}>
           <RichContent
@@ -112,6 +104,7 @@ export function Home() {
         <div className='mx-auto max-w-6xl px-4 py-8'>
           <RichContent
             mode='markdown'
+            tenantSafe={tenantSafe}
             content={content}
             className='custom-home-content'
           />

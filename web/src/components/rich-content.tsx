@@ -27,6 +27,7 @@ interface RichContentProps {
   breaks?: boolean
   className?: string
   htmlVariant?: HtmlContentVariant
+  tenantSafe?: boolean
 }
 
 export function RichContent(props: RichContentProps) {
@@ -41,7 +42,11 @@ export function RichContent(props: RichContentProps) {
   }
 
   return (
-    <Markdown breaks={props.breaks} className={props.className}>
+    <Markdown
+      breaks={props.breaks}
+      className={props.className}
+      tenantSafe={props.tenantSafe}
+    >
       {props.content}
     </Markdown>
   )

@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { tenantScopedKey } from '@/lib/tenant-path'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { MESSAGE_STATUS, STORAGE_KEYS } from '../../constants'
@@ -54,7 +55,7 @@ function getUserStorageKey(key: string): string | null {
     localStorage.removeItem(legacyKey)
   }
   const userId = useAuthStore.getState().auth.user?.id
-  return userId == null ? null : `${key}:${userId}`
+  return userId == null ? null : `${tenantScopedKey(key)}:${userId}`
 }
 
 function readStoredValue(baseKey: string): unknown | null {

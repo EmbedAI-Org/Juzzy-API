@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { tenantScopedKey } from '@/lib/tenant-path'
 import type {
   ColumnFiltersState,
   OnChangeFn,
@@ -31,7 +32,7 @@ const PAGE_SIZE_STORAGE_KEY = 'page-size'
 
 function getStoredPageSize(): number | undefined {
   try {
-    const n = parseInt(localStorage.getItem(PAGE_SIZE_STORAGE_KEY) ?? '', 10)
+    const n = parseInt(localStorage.getItem(tenantScopedKey(PAGE_SIZE_STORAGE_KEY)) ?? '', 10)
     return n > 0 ? n : undefined // n > 0 also rejects NaN
   } catch {
     return undefined
@@ -40,7 +41,7 @@ function getStoredPageSize(): number | undefined {
 
 function setStoredPageSize(size: number) {
   try {
-    localStorage.setItem(PAGE_SIZE_STORAGE_KEY, String(size))
+    localStorage.setItem(tenantScopedKey(PAGE_SIZE_STORAGE_KEY), String(size))
   } catch {
     /* ignore */
   }

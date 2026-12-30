@@ -1,7 +1,6 @@
 package model
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -44,23 +43,16 @@ func TestMigrateRetiredFrontendOptionsMigratesValidValuesIdempotently(t *testing
 	db := useFrontendOptionMigrationDB(t)
 	legacy := []Option{
 		{Key: retiredThemeOptionKey, Value: "classic"},
-		{Key: "ApiInfo", Value: `[{"url":"https://api.example.com","route":"primary","description":"API","color":"blue"}]`},
 		{Key: "Announcements", Value: `[{"content":"maintenance","publishDate":"2026-07-20T00:00:00Z","type":"warning"}]`},
 		{Key: "FAQ", Value: `[{"title":"Question","content":"Answer"}]`},
-		{Key: "UptimeKumaUrl", Value: "https://status.example.com"},
-		{Key: "UptimeKumaSlug", Value: "status"},
 	}
 	require.NoError(t, db.Create(&legacy).Error)
 
 	require.NoError(t, MigrateRetiredFrontendOptions())
 	assert.Equal(t, "default", requireOptionValue(t, db, retiredThemeOptionKey))
-	assert.JSONEq(t, legacy[1].Value, requireOptionValue(t, db, "console_setting.api_info"))
-	assert.Equal(t, legacy[2].Value, requireOptionValue(t, db, "console_setting.announcements"))
+	assert.Equal(t, legacy[1].Value, requireOptionValue(t, db, "console_setting.announcements"))
 	assert.JSONEq(t, `[{"question":"Question","answer":"Answer"}]`, requireOptionValue(t, db, "console_setting.faq"))
-	assert.JSONEq(t, `[{
-		"id":1,"categoryName":"old","url":"https://status.example.com","slug":"status","description":""
-	}]`, requireOptionValue(t, db, "console_setting.uptime_kuma_groups"))
-	for _, key := range []string{"ApiInfo", "Announcements", "FAQ", "UptimeKumaUrl", "UptimeKumaSlug"} {
+	for _, key := range []string{"Announcements", "FAQ"} {
 		requireOptionMissing(t, db, key)
 	}
 
@@ -72,51 +64,19 @@ func TestMigrateRetiredFrontendOptionsMigratesValidValuesIdempotently(t *testing
 	assert.ElementsMatch(t, before, after)
 }
 
-func TestLegacyConsoleListMigrationCapsAPIInfoAndFAQ(t *testing.T) {
-	apiInfo := make([]map[string]any, 51)
-	faq := make([]map[string]any, 51)
-	for i := range apiInfo {
-		apiInfo[i] = map[string]any{
-			"url":         fmt.Sprintf("https://api-%d.example.com", i),
-			"route":       fmt.Sprintf("route-%d", i),
-			"description": "API",
-			"color":       "blue",
-		}
-		faq[i] = map[string]any{"title": fmt.Sprintf("Question %d", i), "content": "Answer"}
-	}
-	apiBytes, err := common.Marshal(apiInfo)
-	require.NoError(t, err)
-	faqBytes, err := common.Marshal(faq)
-	require.NoError(t, err)
-
-	migratedAPI, err := transformLegacyAPIInfo(string(apiBytes))
-	require.NoError(t, err)
-	migratedFAQ, err := transformLegacyFAQ(string(faqBytes))
-	require.NoError(t, err)
-	var apiResult []map[string]any
-	require.NoError(t, common.UnmarshalJsonStr(migratedAPI, &apiResult))
-	var faqResult []map[string]any
-	require.NoError(t, common.UnmarshalJsonStr(migratedFAQ, &faqResult))
-	assert.Len(t, apiResult, 50)
-	assert.Len(t, faqResult, 50)
-}
-
 func TestMigrateRetiredFrontendOptionsPreservesMalformedValuesAndContinues(t *testing.T) {
 	db := useFrontendOptionMigrationDB(t)
 	legacy := []Option{
-		{Key: "ApiInfo", Value: `{invalid`},
+		{Key: "Announcements", Value: `{invalid`},
 		{Key: "FAQ", Value: `[{"question":"Question","answer":"Answer"}]`},
-		{Key: "UptimeKumaUrl", Value: "https://status.example.com"},
 	}
 	require.NoError(t, db.Create(&legacy).Error)
 
 	require.NoError(t, MigrateRetiredFrontendOptions())
-	assert.Equal(t, `{invalid`, requireOptionValue(t, db, "ApiInfo"))
-	requireOptionMissing(t, db, "console_setting.api_info")
+	assert.Equal(t, `{invalid`, requireOptionValue(t, db, "Announcements"))
+	requireOptionMissing(t, db, "console_setting.announcements")
 	requireOptionMissing(t, db, "FAQ")
 	assert.JSONEq(t, legacy[1].Value, requireOptionValue(t, db, "console_setting.faq"))
-	assert.Equal(t, "https://status.example.com", requireOptionValue(t, db, "UptimeKumaUrl"))
-	requireOptionMissing(t, db, "console_setting.uptime_kuma_groups")
 }
 
 func TestMigrateRetiredFrontendOptionsPreservesMixedInvalidFAQ(t *testing.T) {
@@ -132,39 +92,14 @@ func TestMigrateRetiredFrontendOptionsPreservesMixedInvalidFAQ(t *testing.T) {
 func TestMigrateRetiredFrontendOptionsKeepsAuthoritativeTargets(t *testing.T) {
 	db := useFrontendOptionMigrationDB(t)
 	options := []Option{
-		{Key: "ApiInfo", Value: `{invalid`},
-		{Key: "console_setting.api_info", Value: `[{"url":"https://new.example.com"}]`},
-		{Key: "UptimeKumaUrl", Value: "https://old.example.com"},
-		{Key: "UptimeKumaSlug", Value: "old"},
-		{Key: "console_setting.uptime_kuma_groups", Value: `[{"url":"https://new.example.com"}]`},
+		{Key: "Announcements", Value: `{invalid`},
+		{Key: "console_setting.announcements", Value: `[{"content":"new"}]`},
 	}
 	require.NoError(t, db.Create(&options).Error)
 
 	require.NoError(t, MigrateRetiredFrontendOptions())
-	assert.Equal(t, options[1].Value, requireOptionValue(t, db, "console_setting.api_info"))
-	assert.Equal(t, options[4].Value, requireOptionValue(t, db, "console_setting.uptime_kuma_groups"))
-	for _, key := range []string{"ApiInfo", "UptimeKumaUrl", "UptimeKumaSlug"} {
-		requireOptionMissing(t, db, key)
-	}
-}
-
-func TestMigrateRetiredFrontendOptionsKeepsEmptyAuthoritativeTargets(t *testing.T) {
-	db := useFrontendOptionMigrationDB(t)
-	options := []Option{
-		{Key: "ApiInfo", Value: `[{"url":"https://old.example.com"}]`},
-		{Key: "console_setting.api_info", Value: ""},
-		{Key: "UptimeKumaUrl", Value: "https://old.example.com"},
-		{Key: "UptimeKumaSlug", Value: "old"},
-		{Key: "console_setting.uptime_kuma_groups", Value: ""},
-	}
-	require.NoError(t, db.Create(&options).Error)
-
-	require.NoError(t, MigrateRetiredFrontendOptions())
-	assert.Empty(t, requireOptionValue(t, db, "console_setting.api_info"))
-	assert.Empty(t, requireOptionValue(t, db, "console_setting.uptime_kuma_groups"))
-	for _, key := range []string{"ApiInfo", "UptimeKumaUrl", "UptimeKumaSlug"} {
-		requireOptionMissing(t, db, key)
-	}
+	assert.Equal(t, options[1].Value, requireOptionValue(t, db, "console_setting.announcements"))
+	requireOptionMissing(t, db, "Announcements")
 }
 
 func TestRetiredThemeOptionIsPersistedButNotPublished(t *testing.T) {
@@ -177,4 +112,15 @@ func TestRetiredThemeOptionIsPersistedButNotPublished(t *testing.T) {
 	assert.Equal(t, "default", requireOptionValue(t, db, retiredThemeOptionKey))
 	_, published := common.OptionMap[retiredThemeOptionKey]
 	assert.False(t, published)
+}
+
+func TestRetiredOptionsAreRejected(t *testing.T) {
+	for _, key := range []string{
+		"Chats", "QuotaForNewUser", "QuotaForInviter", "QuotaForInvitee",
+		"console_setting.api_info", "console_setting.api_info_enabled",
+		"console_setting.uptime_kuma_groups", "console_setting.uptime_kuma_enabled",
+		"checkin_setting.enabled",
+	} {
+		assert.True(t, isRetiredOptionKey(key), key)
+	}
 }

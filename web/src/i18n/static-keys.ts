@@ -452,15 +452,6 @@ export const STATIC_I18N_KEYS = [
   'Weekly',
   'Monthly',
 
-  // CC Switch dialog
-  'Import to CC Switch',
-  'Open CC Switch',
-  'Primary Model',
-  'Haiku Model',
-  'Sonnet Model',
-  'Opus Model',
-  'Enter model name',
-
   // User binding dialog
   'Account Binding Management',
   'Built-in',
@@ -697,11 +688,6 @@ export const STATIC_I18N_KEYS = [
   'Official documentation',
   'Violation deduction amount',
   'Base amount. Actual deduction = base amount × system group rate.',
-
-  // Chat2Link
-  'No available Web chat links',
-  'No enabled tokens available',
-  'Redirecting to chat page...',
 
   // Channel upstream updates
   'No processable upstream model updates for this channel',

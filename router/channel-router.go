@@ -39,7 +39,7 @@ func joinPaths(absolutePath, relativePath string) string {
 
 func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 	channelRoute := apiRouter.Group("/channel")
-	channelRoute.Use(middleware.AdminAuth())
+	channelRoute.Use(middleware.PlatformAdminAuth())
 
 	channelRoute.POST("/:id/key",
 		middleware.RootAuth(),
@@ -50,7 +50,12 @@ func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 	)
 
 	for _, route := range channelPermissionRoutes {
-		handlePermissionRoute(channelRoute, route.method, route.path, route.permission, route.handler)
+		handlers := []gin.HandlerFunc{}
+		if isChannelHardDeleteRoute(route.method, route.path) {
+			handlers = append(handlers, middleware.RootAuth())
+		}
+		handlers = append(handlers, route.handler)
+		handlePermissionRoute(channelRoute, route.method, route.path, route.permission, handlers...)
 	}
 }
 
@@ -104,4 +109,18 @@ var channelPermissionRoutes = []permissionRoute{
 	{method: http.MethodPost, path: "/upstream_updates/apply_all", permission: authz.ChannelWrite, handler: controller.ApplyAllChannelUpstreamModelUpdates},
 	{method: http.MethodPost, path: "/upstream_updates/detect", permission: authz.ChannelOperate, handler: controller.DetectChannelUpstreamModelUpdates},
 	{method: http.MethodPost, path: "/upstream_updates/detect_all", permission: authz.ChannelOperate, handler: controller.DetectAllChannelUpstreamModelUpdates},
+}
+
+// isChannelHardDeleteRoute reports whether the route permanently removes
+// channels. Hard deletion is Root-only in the multi-tenant edition.
+func isChannelHardDeleteRoute(method, path string) bool {
+	switch {
+	case method == http.MethodDelete && path == "/:id":
+		return true
+	case method == http.MethodPost && path == "/batch":
+		return true
+	case method == http.MethodDelete && path == "/disabled":
+		return true
+	}
+	return false
 }

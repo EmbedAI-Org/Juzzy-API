@@ -12,7 +12,7 @@ import (
 // actions, and role baselines) used by the client permission editor.
 func registerAuthzRoutes(apiRouter *gin.RouterGroup) {
 	authzRoute := apiRouter.Group("/authz")
-	authzRoute.Use(middleware.AdminAuth())
+	authzRoute.Use(middleware.PlatformAdminAuth())
 	{
 		authzRoute.GET("/catalog", controller.GetPermissionCatalog)
 	}

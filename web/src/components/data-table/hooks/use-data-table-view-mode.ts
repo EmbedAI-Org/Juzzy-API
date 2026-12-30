@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { tenantScopedKey } from '@/lib/tenant-path'
 import * as React from 'react'
 
 export const DATA_TABLE_VIEW_MODES = {
@@ -42,7 +43,7 @@ function readViewMode(
   }
 
   try {
-    const raw = window.localStorage.getItem(storageKey)
+    const raw = window.localStorage.getItem(tenantScopedKey(storageKey))
     return isViewMode(raw) ? raw : fallback
   } catch {
     return fallback
@@ -91,7 +92,7 @@ export function useDataTableViewMode(
         return
       }
       try {
-        window.localStorage.setItem(storageKey, mode)
+        window.localStorage.setItem(tenantScopedKey(storageKey), mode)
       } catch {
         // Storage can be unavailable in private mode; controls still work.
       }

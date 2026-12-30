@@ -14,6 +14,7 @@ import (
 
 func SetRouter(router *gin.Engine, assets WebAssets) {
 	router.Use(middleware.TenantResolver())
+	registerHealthRoutes(router)
 	SetApiRouter(router)
 	SetDashboardRouter(router)
 	SetRelayRouter(router)
@@ -38,5 +39,17 @@ func SetRouter(router *gin.Engine, assets WebAssets) {
 				c.Redirect(http.StatusMovedPermanently, fmt.Sprintf("%s%s", frontendBaseUrl, c.Request.RequestURI))
 			},
 		)
+	}
+}
+
+// registerHealthRoutes serves container liveness checks independent of the
+// request Host, so binding tenant domains does not turn localhost probes into
+// tenant-resolution failures.
+func registerHealthRoutes(router *gin.Engine) {
+	handler := func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"success": true, "status": "ok"})
+	}
+	for _, path := range []string{"/health", "/healthz", "/ready", "/readyz"} {
+		router.GET(path, handler)
 	}
 }
