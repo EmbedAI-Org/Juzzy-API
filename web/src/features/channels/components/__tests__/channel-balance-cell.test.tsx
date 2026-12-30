@@ -28,6 +28,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import type { TaskPluginOption } from '../../api'
 import { channelSchema, type ChannelBalanceDetail } from '../../types'
+import { ChannelRowActionsLayoutContext } from '../channel-row-actions-context'
 import { BalanceCell } from '../channels-columns'
 import { ChannelsProvider } from '../channels-provider'
 
@@ -40,7 +41,8 @@ const pluginOptions: TaskPluginOption[] = [
 
 function pluginChannel(
   pluginKey: string,
-  balanceDetail?: ChannelBalanceDetail | null
+  balanceDetail?: ChannelBalanceDetail | null,
+  balance = 3
 ) {
   return channelSchema.parse({
     id: 5,
@@ -51,7 +53,7 @@ function pluginChannel(
     created_time: 1,
     test_time: 0,
     response_time: 0,
-    balance: 3,
+    balance,
     balance_updated_time: 1_762_000_000,
     setting: JSON.stringify({ task_plugin_key: pluginKey }),
     balance_detail: balanceDetail,
@@ -185,4 +187,32 @@ test('a plugin channel whose plugin cannot query a balance shows none and offers
   expect(tooltip).not.toHaveTextContent('Click to update balance')
   await user.click(badge)
   expect(api.get).not.toHaveBeenCalledWith('/api/channel/update_balance/5')
+})
+
+test('card layout keeps the currency symbol in the balance badge and tooltip', async () => {
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={client}>
+      <ChannelsProvider>
+        <ChannelRowActionsLayoutContext.Provider value='card'>
+          <BalanceCell
+            channel={pluginChannel(
+              'with-balance',
+              { amount: null, currency: 'USD', unlimited: false, windows: [] },
+              12.34
+            )}
+          />
+        </ChannelRowActionsLayoutContext.Provider>
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+
+  const badge = await screen.findByText('¥12.34')
+  await user.hover(badge)
+  const tooltip = await waitFor(() => {
+    const content = document.querySelector('[data-slot="tooltip-content"]')
+    expect(content).not.toBeNull()
+    return content
+  })
+  expect(tooltip).toHaveTextContent('¥12.34')
 })

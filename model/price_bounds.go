@@ -80,6 +80,11 @@ func TokenPriceRangesForPricingValues(modelName string, values PricingValues, us
 		if strings.TrimSpace(expr) == "" {
 			return nil, false
 		}
+		// Fixed per-request/per-image expressions have no Token unit price and
+		// are exempt from Token price bounds, like ModelPrice.
+		if billingexpr.UsesFixedPricing(expr) {
+			return map[string]billingexpr.TokenPriceRange{}, true
+		}
 		ranges, ok := billingexpr.AnalyzeTokenPriceRanges(expr, usageSchema)
 		if !ok {
 			return nil, false
@@ -89,6 +94,10 @@ func TokenPriceRangesForPricingValues(modelName string, values PricingValues, us
 	}
 	if hasPrice {
 		// Per-call pricing is not a Token unit price.
+		return map[string]billingexpr.TokenPriceRange{}, true
+	}
+	if _, hasRatio := values["ModelRatio"]; !hasRatio {
+		// Unpriced models have no reachable Token price branch.
 		return map[string]billingexpr.TokenPriceRange{}, true
 	}
 	ratio := pricingValuesFloat(values, "ModelRatio", -1)
@@ -166,6 +175,13 @@ func ValidateTokenPriceRanges(modelName string, ranges map[string]billingexpr.To
 	if err != nil {
 		return "", err
 	}
+	return validateTokenPriceRangesWithRows(modelName, ranges, rows, requirePolicies)
+}
+
+// ValidateTokenPriceRangesWithRows checks already-loaded active policy rows.
+// Callers that resolved a tenant price snapshot should use its policies so the
+// route-time recheck validates exactly the snapshot that was resolved.
+func ValidateTokenPriceRangesWithRows(modelName string, ranges map[string]billingexpr.TokenPriceRange, rows []ModelTokenPricePolicy, requirePolicies bool) (string, error) {
 	return validateTokenPriceRangesWithRows(modelName, ranges, rows, requirePolicies)
 }
 
@@ -255,7 +271,7 @@ func validatePricingValuesAgainstTokenPoliciesTx(tx *gorm.DB, modelName string, 
 func validatePricingValuesAgainstTokenPoliciesWithDB(db *gorm.DB, modelName string, values PricingValues, usageSchema map[string]jsplugin.UsageFieldSchema, requirePolicies bool) (string, error) {
 	ranges, ok := TokenPriceRangesForPricingValues(modelName, values, usageSchema)
 	if !ok {
-		if requirePolicies {
+		if requirePolicies && !pricingValuesHaveUnknownUsageSchema(values, usageSchema) {
 			return "", fmt.Errorf("%w: model %s price branches cannot be statically proven bounded", ErrModelPricePolicyInvalid, modelName)
 		}
 		rows, err := listModelTokenPricePoliciesTx(db, modelName)
@@ -278,6 +294,28 @@ func validatePricingValuesAgainstTokenPoliciesWithDB(db *gorm.DB, modelName stri
 		return "", err
 	}
 	return validateTokenPriceRangesWithRows(modelName, ranges, rows, requirePolicies)
+}
+
+// pricingValuesHaveUnknownUsageSchema reports whether a tiered expression
+// references usage fields whose schema is unavailable, such as a stored
+// override whose plugin is no longer loaded. Such an expression is inert and
+// cannot be proven to price tokens at save time; route-time validation still
+// rejects it once a request attempts to use the model.
+func pricingValuesHaveUnknownUsageSchema(values PricingValues, usageSchema map[string]jsplugin.UsageFieldSchema) bool {
+	mode, _ := values["billing_setting.billing_mode"].(string)
+	if mode != billing_setting.BillingModeTieredExpr {
+		return false
+	}
+	expr, _ := values["billing_setting.billing_expr"].(string)
+	if strings.TrimSpace(expr) == "" {
+		return false
+	}
+	for key := range billingexpr.UsedUsageKeys(expr) {
+		if _, exists := usageSchema[key]; !exists {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateModelTokenPricePoliciesAgainstSavedPrices checks every saved price
@@ -370,22 +408,33 @@ func applyPricingOverrideForBounds(base PricingValues, override PricingValues) P
 }
 
 // ValidatePricingValuesAgainstTokenPoliciesTx is the transaction-aware variant
-// used by pricing writes. requirePolicies is enabled when the model already has
-// any policy rows.
+// used by pricing writes. Every reachable Token price item must have an active
+// boundary; per-call pricing (ModelPrice) has no Token unit price and is exempt.
 func ValidatePricingValuesAgainstTokenPoliciesTx(tx *gorm.DB, modelName string, values PricingValues, usageSchema map[string]jsplugin.UsageFieldSchema) (string, error) {
 	if tx == nil {
 		tx = DB
+	}
+	if tx == nil {
+		return "", nil
+	}
+	if !tx.Migrator().HasTable(&ModelTokenPricePolicy{}) {
+		return ModelTokenPricePolicyVersionFromRows(modelName, nil), nil
 	}
 	rows, err := listModelTokenPricePoliciesTx(tx, modelName)
 	if err != nil {
 		return "", err
 	}
-	if len(rows) == 0 {
-		return ModelTokenPricePolicyVersionFromRows(modelName, rows), nil
-	}
 	ranges, ok := TokenPriceRangesForPricingValues(modelName, values, usageSchema)
 	if !ok {
+		if pricingValuesHaveUnknownUsageSchema(values, usageSchema) {
+			// A stored expression whose plugin is no longer loaded is inert;
+			// route-time validation still rejects it when a request resolves it.
+			return ModelTokenPricePolicyVersionFromRows(modelName, rows), nil
+		}
 		return "", fmt.Errorf("%w: model %s price branches cannot be statically proven bounded", ErrModelPricePolicyInvalid, modelName)
+	}
+	if len(ranges) == 0 {
+		return ModelTokenPricePolicyVersionFromRows(modelName, rows), nil
 	}
 	return validateTokenPriceRangesWithRows(modelName, ranges, rows, true)
 }

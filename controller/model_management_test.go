@@ -112,6 +112,14 @@ func modelManagementRequest(t *testing.T, handler gin.HandlerFunc, method, path 
 	return recorder
 }
 
+func seedModelTokenPriceBounds(t *testing.T, modelName string) {
+	t.Helper()
+	for _, item := range model.StandardTokenPriceItems {
+		_, err := model.UpsertModelTokenPricePolicy(modelName, item, "0", "1000000", model.ModelTokenPricePolicyActive)
+		require.NoError(t, err, "seed bound %s %s", modelName, item)
+	}
+}
+
 func TestModelPricingConversionDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.kind, func(t *testing.T) {
@@ -228,6 +236,9 @@ func TestModelPricingConversionDatabaseMatrix(t *testing.T) {
 					pricing := tc.draft
 					pricing["billing_setting.billing_mode"] = "tiered_expr"
 					pricing["billing_setting.billing_expr"] = tc.expression
+					if _, hasPrice := tc.draft["ModelPrice"]; !hasPrice {
+						seedModelTokenPriceBounds(t, tc.name)
+					}
 					change := model.ModelPricingChange{ModelName: tc.name, ExpectedVersion: before.Entries[0].Version, Pricing: pricing}
 					require.NoError(t, model.UpdateModelPricing([]model.ModelPricingChange{change}))
 					after, err = model.GetModelPricingSnapshot([]string{tc.name})
@@ -776,6 +787,8 @@ export function parseTaskResult() { return {}; }
 			})
 
 			t.Run("pricing_saves_zero_switches_modes_and_rejects_stale_batches", func(t *testing.T) {
+				seedModelTokenPriceBounds(t, "matrix-priced")
+				seedModelTokenPriceBounds(t, "matrix-other")
 				before, err := model.GetModelPricingSnapshot([]string{"matrix-priced", "matrix-other"})
 				require.NoError(t, err)
 				changes := []model.ModelPricingChange{
@@ -868,6 +881,7 @@ export function parseTaskResult() { return {}; }
 					const name = "gpt-6-astra"
 					builtin, exists := billing_setting.GetBuiltinBillingExpr(name)
 					require.True(t, exists)
+					seedModelTokenPriceBounds(t, name)
 					before, err := model.GetModelPricingSnapshot([]string{name})
 					require.NoError(t, err)
 					require.Empty(t, before.Entries[0].Configured)
@@ -1434,6 +1448,7 @@ func TestModelDeletionDatabaseMatrix(t *testing.T) {
 					name := fmt.Sprintf("remove-pricing-%t", removeChannels)
 					metadata := model.Model{ModelName: name, NameRule: model.NameRuleExact, Status: 1}
 					require.NoError(t, metadata.Insert())
+					seedModelTokenPriceBounds(t, name)
 					keep := name + "-keep"
 					channel := model.Channel{Name: "Independent pricing removal", Type: 1, Models: name + "," + keep, Group: "pricing-removal", Status: common.ChannelStatusEnabled}
 					require.NoError(t, db.Create(&channel).Error)

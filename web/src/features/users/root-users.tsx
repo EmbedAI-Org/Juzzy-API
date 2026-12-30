@@ -36,7 +36,9 @@ import {
 import { listTenants } from '@/features/tenants/api'
 import { tenantTypeLabel } from '@/features/tenants/labels'
 import type { Tenant } from '@/features/tenants/types'
+import { formatQuotaWithCurrency, getCurrencyDisplay } from '@/lib/currency'
 import { handleServerError } from '@/lib/handle-server-error'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
   listRootUsers,
@@ -57,6 +59,9 @@ function statusLabel(t: (key: string) => string, status: number) {
 
 export function RootUsers() {
   const { t } = useTranslation()
+  useSystemConfigStore((state) => state.config.currency)
+  const { meta: currency } = getCurrencyDisplay()
+  const quotaUnit = currency.kind === 'tokens' ? t('Tokens') : currency.symbol
   const queryClient = useQueryClient()
   const [keyword, setKeyword] = useState('')
   const [tenantId, setTenantId] = useState<string>('all')
@@ -139,7 +144,9 @@ export function RootUsers() {
               <th className='py-2 pr-3'>{t('Tenant')}</th>
               <th className='py-2 pr-3'>{t('Identity')}</th>
               <th className='py-2 pr-3'>{t('Status')}</th>
-              <th className='py-2 pr-3'>{t('Balance')}</th>
+              <th className='py-2 pr-3'>
+                {t('Balance')} ({quotaUnit})
+              </th>
               <th className='py-2'>{t('Actions')}</th>
             </tr>
           </thead>
@@ -173,7 +180,7 @@ export function RootUsers() {
                     {statusLabel(t, user.status)}
                   </Badge>
                 </td>
-                <td className='py-2 pr-3'>{user.quota}</td>
+                <td className='py-2 pr-3'>{formatQuotaWithCurrency(user.quota)}</td>
                 <td className='py-2'>
                   <div className='flex flex-wrap gap-1'>
                     <Button

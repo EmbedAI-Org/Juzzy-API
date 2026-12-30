@@ -88,6 +88,7 @@ func TestPricingPageResolvesTenantPricingAndVersion(t *testing.T) {
 	tenant := f.newSubdomainTenant(t, "pricing-page", "pricing-page")
 	require.NoError(t, f.db.Create(&model.Option{Key: "ModelRatio", Value: `{"page-model":1}`}).Error)
 	require.NoError(t, f.db.Create(&model.Option{Key: "ModelPrice", Value: `{}`}).Error)
+	seedModelTokenPriceBounds(t, "page-model")
 
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
@@ -116,6 +117,7 @@ func TestPricingPageTenantViewsAndVersion(t *testing.T) {
 	const modelName = "pricing-view-model"
 	require.NoError(t, f.db.Create(&model.Option{Key: "ModelRatio", Value: fmt.Sprintf(`{%q:1}`, modelName)}).Error)
 	require.NoError(t, f.db.Create(&model.Option{Key: "ModelPrice", Value: `{}`}).Error)
+	seedPricingBounds(t, modelName)
 
 	centerOne := &model.Tenant{Code: "view-center-1", Type: model.TenantTypeComputeCenter, Name: "Center One", Status: model.TenantStatusEnabled}
 	require.NoError(t, f.db.Create(centerOne).Error)
@@ -201,4 +203,30 @@ func TestPricingPageTenantViewsAndVersion(t *testing.T) {
 	v2 := computePricingVersion(platformItems, groupTwo)
 	assert.Len(t, v1, 64)
 	assert.NotEqual(t, v1, v2)
+}
+
+func TestPublicPricingRequiresActiveBoundsForTokenPrices(t *testing.T) {
+	f, _ := setupTenantPricingControllerTest(t)
+	const tokenModel = "pricing-unbounded-token"
+	const fixedModel = "pricing-fixed-free-bound"
+	require.NoError(t, f.db.Create(&model.Option{Key: "ModelRatio", Value: fmt.Sprintf(`{%q:1}`, tokenModel)}).Error)
+	require.NoError(t, f.db.Create(&model.Option{Key: "ModelPrice", Value: fmt.Sprintf(`{%q:3}`, fixedModel)}).Error)
+
+	apply := func() []model.Pricing {
+		service.InvalidateTenantPricingCache()
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/pricing", nil)
+		middleware.SetTenantContext(c, middleware.TenantContext{TenantID: f.platform.Id})
+		return applyTenantPricing(c, []model.Pricing{{ModelName: tokenModel}, {ModelName: fixedModel}})
+	}
+
+	items := apply()
+	require.Len(t, items, 1)
+	assert.Equal(t, fixedModel, items[0].ModelName, "per-call pricing stays visible without Token bounds")
+	assert.NotEqual(t, tokenModel, items[0].ModelName, "unbounded Token pricing must not be published")
+
+	seedPricingBounds(t, tokenModel)
+	items = apply()
+	require.Len(t, items, 2)
 }

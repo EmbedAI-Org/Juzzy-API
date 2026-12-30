@@ -878,6 +878,14 @@ func TestPriceReadViaResolver(t *testing.T) {
 	db := setupHelperPricingDB(t)
 	require.NoError(t, db.Save(&model.Option{Key: "ModelRatio", Value: `{"m-resolver":0.5}`}).Error)
 	require.NoError(t, db.Save(&model.Option{Key: "ModelPrice", Value: `{}`}).Error)
+	for _, item := range []string{
+		model.PriceItemPrompt, model.PriceItemCompletion, model.PriceItemCacheRead, model.PriceItemCacheCreate,
+		model.PriceItemCacheCreate1h, model.PriceItemCacheCreate12h, model.PriceItemImage,
+		model.PriceItemAudioInput, model.PriceItemAudioOutput,
+	} {
+		_, err := model.UpsertModelTokenPricePolicy("m-resolver", item, "0", "100", model.ModelTokenPricePolicyActive)
+		require.NoError(t, err, item)
+	}
 
 	platform := &model.Tenant{Code: "platform-h", Type: model.TenantTypePlatform, Name: "Platform", Status: model.TenantStatusEnabled}
 	require.NoError(t, db.Create(platform).Error)

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -2286,4 +2287,76 @@ func TestUploadTaskPluginAppliesMarketplaceKeyRulesAndCountsCommunityInstalls(t 
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"key": "alice_foo", "version": "1.0.0", "gateway": gateway, "path": "/api/v1/community/installs"}, count)
 	assert.Regexp(t, `^[0-9a-f]{64}$`, gateway)
+}
+
+func TestActivateTaskPluginRollsBackOnPricingConflict(t *testing.T) {
+	preparePricingConflict := func(t *testing.T, key string) {
+		t.Helper()
+		require.NoError(t, model.DB.AutoMigrate(&model.SystemTask{}, &model.ModelTokenPricePolicy{}, &model.TenantModelPricing{}))
+		require.NoError(t, model.DB.Create(&model.Option{Key: "ModelRatio", Value: `{"doc-1":10}`}).Error)
+		require.NoError(t, model.DB.Create(&model.ModelTokenPricePolicy{
+			ModelName: "doc-1", PriceItem: "p", MinPrice: "0", MaxPrice: "3", Status: model.ModelTokenPricePolicyActive,
+		}).Error)
+		require.NoError(t, SyncTaskPluginsOnceContext(context.Background()))
+	}
+
+	activate := func(t *testing.T, key, version string) *httptest.ResponseRecorder {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Params = gin.Params{{Key: "key", Value: key}}
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/plugin/task/"+key+"/activate", strings.NewReader(`{"version":"`+version+`"}`))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		ActivateTaskPlugin(ctx)
+		return recorder
+	}
+
+	t.Run("same version disabled is restored", func(t *testing.T) {
+		setupTaskPluginControllerTest(t)
+		key := "activate-pricing-same"
+		cleanupTaskPluginControllerRuntime(t, key)
+		require.NoError(t, model.SaveTaskPlugin(&model.TaskPlugin{
+			Key: key, APIVersion: 1, Version: "1.0.0", Source: model.LongText(taskPluginControllerTestSource(key, "1.0.0")), SourceHash: "v1", Enabled: true,
+		}))
+		require.NoError(t, SyncTaskPluginsOnceContext(context.Background()))
+		require.NoError(t, model.SetTaskPluginEnabled(key, false))
+		require.NoError(t, SyncTaskPluginsOnceContext(context.Background()))
+		preparePricingConflict(t, key)
+
+		recorder := activate(t, key, "1.0.0")
+		assert.Contains(t, recorder.Body.String(), `"success":false`)
+		row, err := model.GetTaskPluginVersion(key, "1.0.0")
+		require.NoError(t, err)
+		assert.False(t, row.Enabled)
+		assert.True(t, row.Active)
+		_, loaded := jsplugin.DefaultRegistry.Get(key)
+		assert.False(t, loaded)
+	})
+
+	t.Run("different version keeps previous active plugin", func(t *testing.T) {
+		setupTaskPluginControllerTest(t)
+		key := "activate-pricing-switch"
+		cleanupTaskPluginControllerRuntime(t, key)
+		require.NoError(t, model.SaveTaskPlugin(&model.TaskPlugin{
+			Key: key, APIVersion: 1, Version: "1.0.0", Source: model.LongText(taskPluginControllerTestSource(key, "1.0.0")), SourceHash: "v1", Enabled: true,
+		}))
+		require.NoError(t, model.SaveTaskPlugin(&model.TaskPlugin{
+			Key: key, APIVersion: 1, Version: "2.0.0", Source: model.LongText(taskPluginControllerTestSource(key, "2.0.0")), SourceHash: "v2", Enabled: false,
+		}))
+		require.NoError(t, SyncTaskPluginsOnceContext(context.Background()))
+		preparePricingConflict(t, key)
+
+		recorder := activate(t, key, "2.0.0")
+		assert.Contains(t, recorder.Body.String(), `"success":false`)
+		active, err := model.GetTaskPluginVersion(key, "")
+		require.NoError(t, err)
+		assert.Equal(t, "1.0.0", active.Version)
+		assert.True(t, active.Enabled)
+		next, err := model.GetTaskPluginVersion(key, "2.0.0")
+		require.NoError(t, err)
+		assert.False(t, next.Enabled)
+		loaded, ok := jsplugin.DefaultRegistry.Get(key)
+		require.True(t, ok)
+		assert.Equal(t, "1.0.0", loaded.Meta.Version)
+	})
 }

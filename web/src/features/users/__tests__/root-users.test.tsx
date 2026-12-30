@@ -62,7 +62,7 @@ beforeEach(() => {
         email: 'owner@acme.test',
         role: 1,
         status: 1,
-        quota: 100,
+        quota: 6250000,
         tenant_id: 2,
         tenant_code: 'acme',
         tenant_name: 'Acme',
@@ -113,6 +113,8 @@ describe('RootUsers', () => {
     expect(screen.getByText('Tenant Owner')).toBeTruthy()
     expect(screen.getByText('Member')).toBeTruthy()
     expect(screen.getByText('owner@acme.test')).toBeTruthy()
+    expect(screen.getByText('¥12.5')).toBeTruthy()
+    expect(screen.queryByText('6250000')).toBeNull()
 
     const disableButtons = screen.getAllByRole('button', { name: 'Disable' })
     await user.click(disableButtons[1])

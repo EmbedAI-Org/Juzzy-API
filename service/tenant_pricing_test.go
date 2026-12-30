@@ -103,6 +103,42 @@ func TestUnifiedResolverOutput(t *testing.T) {
 	assert.Equal(t, expectedPolicyVersion, centerResolved.TokenPricePolicyVersion)
 }
 
+func TestResolvedTokenPriceBoundsRequireActivePolicies(t *testing.T) {
+	db := setupTenantPricingTestDB(t)
+	insertPricingOption(t, db, "ModelRatio", map[string]any{"m-unbounded": 0.5})
+	insertPricingOption(t, db, "ModelPrice", map[string]any{"m-fixed": 2.5})
+	platform := &model.Tenant{Code: "platform", Type: model.TenantTypePlatform, Name: "Platform", Status: model.TenantStatusEnabled}
+	require.NoError(t, db.Create(platform).Error)
+
+	resolved, err := ResolveTenantPrice(context.Background(), TenantPriceRequest{
+		TenantID: platform.Id, ModelName: "m-unbounded", UserGroup: "default", UsingGroup: "default",
+	})
+	require.NoError(t, err)
+	_, err = ValidateResolvedPriceBounds(resolved)
+	assert.ErrorIs(t, err, model.ErrModelPricePolicyOutOfBounds, "token pricing without active bounds must be rejected")
+	assert.ErrorIs(t, ValidateTaskPricingBounds("m-unbounded", resolved, `p * 2`, nil), model.ErrModelPricePolicyOutOfBounds)
+
+	for _, item := range []string{
+		model.PriceItemPrompt, model.PriceItemCompletion, model.PriceItemCacheRead, model.PriceItemCacheCreate,
+		model.PriceItemCacheCreate1h, model.PriceItemCacheCreate12h, model.PriceItemImage,
+		model.PriceItemAudioInput, model.PriceItemAudioOutput,
+	} {
+		_, err = model.UpsertModelTokenPricePolicy("m-unbounded", item, "0", "100", model.ModelTokenPricePolicyActive)
+		require.NoError(t, err, item)
+	}
+	_, err = ValidateResolvedPriceBounds(resolved)
+	require.NoError(t, err)
+	require.NoError(t, ValidateTaskPricingBounds("m-unbounded", resolved, `p * 2`, nil))
+
+	fixed, err := ResolveTenantPrice(context.Background(), TenantPriceRequest{
+		TenantID: platform.Id, ModelName: "m-fixed", UserGroup: "default", UsingGroup: "default",
+	})
+	require.NoError(t, err)
+	assert.True(t, fixed.UsePrice)
+	_, err = ValidateResolvedPriceBounds(fixed)
+	require.NoError(t, err, "per-call pricing has no Token unit price")
+}
+
 const commonQuotaPerUnitForTest = int64(500000)
 
 func TestDistributorUnifiedPrice(t *testing.T) {

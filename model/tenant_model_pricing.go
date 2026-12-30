@@ -143,13 +143,13 @@ func UpsertTenantModelPricing(tenantID int64, modelName, priceConfig, priceSnaps
 			return err
 		}
 		effective := applyPricingOverrideForBounds(effectiveModelPricing(pricingMaps, modelName), config)
-		computedConstraint, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, modelName, effective, modelUsageSchemaForPricing(modelName))
-		if err != nil {
-			return err
+		computedConstraint, boundsErr := ValidatePricingValuesAgainstTokenPoliciesTx(tx, modelName, effective, modelUsageSchemaForPricing(modelName))
+		if boundsErr != nil && !errors.Is(boundsErr, ErrModelPricePolicyOutOfBounds) && !errors.Is(boundsErr, ErrModelPricePolicyInvalid) {
+			return boundsErr
 		}
-		if strings.TrimSpace(constraintVersion) == "" {
-			constraintVersion = computedConstraint
-		}
+		// The stored fingerprint must describe the boundaries validated by this
+		// transaction, never a stale value supplied by the caller.
+		constraintVersion = computedConstraint
 		if strings.TrimSpace(priceSnapshot) == "" {
 			encoded, marshalErr := MarshalTenantPriceConfig(effective)
 			if marshalErr != nil {
@@ -171,6 +171,9 @@ func UpsertTenantModelPricing(tenantID int64, modelName, priceConfig, priceSnaps
 			if err := RevalidateDistributorUnifiedSalePriceTx(tx, modelName); err != nil {
 				return err
 			}
+			if boundsErr != nil {
+				return boundsErr
+			}
 			return bumpSyncTopic(tx, SyncTopicTenantPricing)
 		}
 		if findErr != nil {
@@ -191,6 +194,9 @@ func UpsertTenantModelPricing(tenantID int64, modelName, priceConfig, priceSnaps
 		}
 		if err := RevalidateDistributorUnifiedSalePriceTx(tx, modelName); err != nil {
 			return err
+		}
+		if boundsErr != nil {
+			return boundsErr
 		}
 		return bumpSyncTopic(tx, SyncTopicTenantPricing)
 	})

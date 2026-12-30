@@ -27,7 +27,7 @@ import {
   Shuffle,
   SlidersHorizontal,
 } from 'lucide-react'
-import { useState, useMemo, useContext, useEffect } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -97,7 +97,6 @@ import {
 import { parseUpstreamUpdateMeta } from '../lib/upstream-update-utils'
 import type { Channel } from '../types'
 import { ChannelBalanceDetails } from './channel-balance-details'
-import { ChannelRowActionsLayoutContext } from './channel-row-actions-context'
 import { TaskPluginChannelBadge } from './channel-type-badge'
 import { useChannels } from './channels-provider'
 import { DataTableRowActions } from './data-table-row-actions'
@@ -351,7 +350,6 @@ const SENSITIVE_MASK = '••••'
 export function BalanceCell({ channel }: { channel: Channel }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
-  const layout = useContext(ChannelRowActionsLayoutContext)
   const { sensitiveVisible, setCurrentRow, setOpen } = useChannels()
   const isTagRow = isTagAggregateRow(channel)
   const balance = channel.balance || 0
@@ -380,7 +378,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
     digitsLarge: 2,
     digitsSmall: 4,
     abbreviate: false,
-    showSymbol: layout !== 'card',
+    showSymbol: true,
   } as const
   // Precise values are kept for the tooltip; long values are shown compactly inline.
   const usedFull = withSuffix(
@@ -388,7 +386,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
       digitsLarge: 2,
       digitsSmall: 4,
       abbreviate: true,
-      showSymbol: layout !== 'card',
+      showSymbol: true,
     })
   )
   const usedDisplay =
@@ -397,7 +395,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
           formatQuotaWithCurrency(usedQuota, {
             compact: true,
             locale,
-            showSymbol: layout !== 'card',
+            showSymbol: true,
           })
         )
       : usedFull
@@ -410,7 +408,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
           formatQuotaAmount(balance, {
             compact: true,
             locale,
-            showSymbol: layout !== 'card',
+            showSymbol: true,
           })
         )
       : remainingFull

@@ -326,6 +326,9 @@ func updateValidatedPricingOption(key, value string) error {
 		return err
 	}
 	previous := captureOptionMapPreviousValue(key)
+	previousGroupRatio := ratio_setting.GroupRatio2JSONString()
+	previousGroupGroupRatio := ratio_setting.GroupGroupRatio2JSONString()
+	WarmTaskAliasView()
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockAllPricingMutationRowsTx(tx); err != nil {
 			return err
@@ -345,6 +348,8 @@ func updateValidatedPricingOption(key, value string) error {
 	})
 	if err != nil {
 		restoreOptionMapPreviousValue(key, previous)
+		_ = ratio_setting.UpdateGroupRatioByJSONString(previousGroupRatio)
+		_ = ratio_setting.UpdateGroupGroupRatioByJSONString(previousGroupGroupRatio)
 		return err
 	}
 	BumpSyncTopic(SyncTopicOptions)
@@ -389,7 +394,13 @@ func isPluginRegistryOption(key string) bool {
 }
 
 func isPricingMultiplierOption(key string) bool {
-	return key == "GroupRatio" || key == "GroupGroupRatio"
+	switch key {
+	case "GroupRatio", "GroupGroupRatio",
+		"group_ratio_setting.group_ratio", "group_ratio_setting.group_group_ratio":
+		return true
+	default:
+		return false
+	}
 }
 
 // UpdateOptionsBulk persists multiple key/value pairs in a single database
@@ -409,6 +420,8 @@ func UpdateOptionsBulk(values map[string]string) error {
 		}
 	}
 	previousPricingValues := make(map[string]optionMapPreviousValue)
+	previousGroupRatio := ratio_setting.GroupRatio2JSONString()
+	previousGroupGroupRatio := ratio_setting.GroupGroupRatio2JSONString()
 	if needsPricingValidation {
 		for key := range values {
 			if isPricingMultiplierOption(key) || isPluginRegistryOption(key) {
@@ -447,6 +460,7 @@ func UpdateOptionsBulk(values map[string]string) error {
 		}
 	}
 
+	WarmTaskAliasView()
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if needsPricingValidation {
 			if err := lockAllPricingMutationRowsTx(tx); err != nil {
@@ -480,6 +494,8 @@ func UpdateOptionsBulk(values map[string]string) error {
 		for key, previous := range previousPricingValues {
 			restoreOptionMapPreviousValue(key, previous)
 		}
+		_ = ratio_setting.UpdateGroupRatioByJSONString(previousGroupRatio)
+		_ = ratio_setting.UpdateGroupGroupRatioByJSONString(previousGroupGroupRatio)
 		return err
 	}
 	BumpSyncTopic(SyncTopicOptions)

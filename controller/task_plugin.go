@@ -728,22 +728,18 @@ func ActivateTaskPlugin(c *gin.Context) {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
-	previousActive, previousActiveErr := model.GetTaskPluginVersion(target.Key, "")
+	previousStates, statesErr := model.GetTaskPluginStates(target.Key)
+	if statesErr != nil {
+		common.ApiError(c, statesErr)
+		return
+	}
 	if err = model.ActivateTaskPlugin(target.Key, target.Version); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	if err = SyncTaskPluginsOnceContext(c.Request.Context()); err != nil {
 		revertTaskPluginState(func() error {
-			if previousActiveErr == nil && previousActive != nil && previousActive.Version != target.Version {
-				if err := model.ActivateTaskPlugin(target.Key, previousActive.Version); err != nil {
-					return err
-				}
-				if !previousActive.Enabled {
-					return model.SetTaskPluginEnabled(target.Key, false)
-				}
-			}
-			return nil
+			return model.RestoreTaskPluginStates(previousStates)
 		})
 		common.ApiError(c, err)
 		return
@@ -1137,6 +1133,7 @@ func SyncTaskPluginsOnceContext(ctx context.Context) error {
 	databasePlugins := databaseSnapshot.Plugins
 	sort.Slice(databasePlugins, func(i, j int) bool { return databasePlugins[i].Key < databasePlugins[j].Key })
 	currentOverrides := jsplugin.DefaultRegistry.OverridePlugins()
+	previousErrors := maps.Clone(taskPluginSyncState.errors)
 	generationBefore := jsplugin.DefaultRegistry.Generation().Number
 	logger.LogDebug(
 		ctx,
@@ -1206,6 +1203,7 @@ func SyncTaskPluginsOnceContext(ctx context.Context) error {
 		)
 	}
 	if err = jsplugin.DefaultRegistry.ReplaceOverrides(nextOverrides); err != nil {
+		taskPluginSyncState.errors = previousErrors
 		syncErr := fmt.Errorf("publish task plugin generation: %w", err)
 		taskPluginSyncState.lastRebuild = taskPluginRebuildOutcome{
 			Status:           "failed",
@@ -1232,6 +1230,7 @@ func SyncTaskPluginsOnceContext(ctx context.Context) error {
 			if restoreErr := jsplugin.DefaultRegistry.ReplaceOverrides(restore); restoreErr != nil {
 				common.SysError(common.LogText("restore task plugin generation after pricing conflict: %v", restoreErr))
 			}
+			taskPluginSyncState.errors = previousErrors
 			syncErr := fmt.Errorf("task plugin pricing conflict: %w", revalidateErr)
 			taskPluginSyncState.lastRebuild = taskPluginRebuildOutcome{
 				Status:           "failed",

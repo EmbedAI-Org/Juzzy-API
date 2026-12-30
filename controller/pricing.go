@@ -92,6 +92,14 @@ func applyResolvedPricingFields(item *model.Pricing, resolved *service.ResolvedT
 	item.BillingExpr = resolved.BillingExpr
 }
 
+func resolvedPricingWithinBounds(resolved *service.ResolvedTenantPrice) bool {
+	if resolved == nil {
+		return false
+	}
+	_, err := service.ValidateResolvedPriceBounds(resolved)
+	return err == nil
+}
+
 func applyTenantPricing(c *gin.Context, pricing []model.Pricing) []model.Pricing {
 	tenantID := middleware.EntryTenantID(c)
 	if tenantID <= 0 {
@@ -110,7 +118,7 @@ func applyTenantPricing(c *gin.Context, pricing []model.Pricing) []model.Pricing
 			resolved, resolveErr := service.ResolveTenantPrice(ctx, service.TenantPriceRequest{
 				TenantID: tenantID, ModelName: pricing[i].ModelName, UserGroup: userGroup, UsingGroup: userGroup,
 			})
-			if resolveErr != nil {
+			if resolveErr != nil || !resolvedPricingWithinBounds(resolved) {
 				continue
 			}
 			item := pricing[i]
@@ -127,7 +135,7 @@ func applyTenantPricing(c *gin.Context, pricing []model.Pricing) []model.Pricing
 			resolved, resolveErr := service.ResolveTenantPrice(ctx, service.TenantPriceRequest{
 				TenantID: tenantID, ModelName: item.ModelName, UserGroup: userGroup, UsingGroup: userGroup,
 			})
-			if resolveErr != nil {
+			if resolveErr != nil || !resolvedPricingWithinBounds(resolved) {
 				continue
 			}
 			applyResolvedPricingFields(&item, resolved)
@@ -146,7 +154,7 @@ func applyTenantPricing(c *gin.Context, pricing []model.Pricing) []model.Pricing
 					TenantID: tenantID, ModelName: item.ModelName, UserGroup: userGroup, UsingGroup: userGroup,
 					RequestedProviderTenantID: providerID,
 				})
-				if variantErr != nil {
+				if variantErr != nil || !resolvedPricingWithinBounds(variantResolved) {
 					continue
 				}
 				variant := model.PricingProviderVariant{
@@ -174,7 +182,7 @@ func applyTenantPricing(c *gin.Context, pricing []model.Pricing) []model.Pricing
 			resolved, resolveErr := service.ResolveTenantPrice(ctx, service.TenantPriceRequest{
 				TenantID: tenantID, ModelName: pricing[i].ModelName, UserGroup: userGroup, UsingGroup: userGroup,
 			})
-			if resolveErr != nil {
+			if resolveErr != nil || !resolvedPricingWithinBounds(resolved) {
 				continue
 			}
 			item := pricing[i]

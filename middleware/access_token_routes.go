@@ -129,6 +129,9 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"PATCH /api/option/model_pricing":           accessTokenScopeRule("option:write"),
 	"POST /api/option/model_pricing/convert":    accessTokenScopeRule("option:read"),
 	"POST /api/option/model_pricing/preview":    accessTokenScopeRule("option:read"),
+	"GET /api/option/model_price_policies":      accessTokenScopeRule("option:read"),
+	"PUT /api/option/model_price_policies":      accessTokenScopeRule("option:write"),
+	"DELETE /api/option/model_price_policies":   accessTokenScopeRule("option:write"),
 	"POST /api/option/payment_compliance":       accessTokenSessionRule,
 	"GET /api/option/channel_affinity_cache":    accessTokenScopeRule("option:read"),
 	"DELETE /api/option/channel_affinity_cache": accessTokenScopeRule("option:write"),
@@ -279,6 +282,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/admin/tenants":                                                   accessTokenSessionRule,
 	"GET /api/admin/tenants/:id":                                                accessTokenSessionRule,
 	"PUT /api/admin/tenants/:id":                                                accessTokenSessionRule,
+	"GET /api/admin/tenants/:id/pricing":                                        accessTokenSessionRule,
+	"PUT /api/admin/tenants/:id/pricing":                                        accessTokenSessionRule,
 	"GET /api/admin/tenants/:id/brand":                                          accessTokenSessionRule,
 	"PUT /api/admin/tenants/:id/brand":                                          accessTokenSessionRule,
 	"POST /api/admin/tenants/:id/disable":                                       accessTokenSessionRule,
@@ -310,6 +315,10 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/admin/wallet/holds":               accessTokenSessionRule,
 	"POST /api/admin/wallet/reconcile":          accessTokenSessionRule,
 	"POST /api/admin/wallet/holds/:id/resolve":  accessTokenSessionRule,
+
+	// router/revenue_report_router.go: /api/admin/revenue (Root-only, session required)
+	"GET /api/admin/revenue/reports":        accessTokenSessionRule,
+	"GET /api/admin/revenue/reports/export": accessTokenSessionRule,
 
 	// router/relay-router.go
 	"POST /pg/chat/completions": accessTokenSessionRule,

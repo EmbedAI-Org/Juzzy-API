@@ -685,7 +685,7 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 			return err
 		}
 		for _, change := range changes {
-			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, change.ModelName, effectiveModelPricing(values, change.ModelName), nil); err != nil {
+			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, change.ModelName, effectiveModelPricing(values, change.ModelName), modelUsageSchemaForPricing(change.ModelName)); err != nil {
 				return err
 			}
 		}
@@ -740,7 +740,7 @@ func UpdateModelPricingOptions(updates map[string]string) error {
 			return err
 		}
 		for name := range names {
-			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, name, effectiveModelPricing(values, name), nil); err != nil {
+			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, name, effectiveModelPricing(values, name), modelUsageSchemaForPricing(name)); err != nil {
 				return err
 			}
 		}
@@ -753,6 +753,7 @@ func UpdateModelPricingOptions(updates map[string]string) error {
 func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any) error, afterPersist ...func(*gorm.DB) error) error {
 	modelPricingMutationMu.Lock()
 	defer modelPricingMutationMu.Unlock()
+	WarmTaskAliasView()
 	var committed map[string]map[string]any
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		values, existing, duplicated, err := readModelPricingMaps(lockForUpdate(tx))

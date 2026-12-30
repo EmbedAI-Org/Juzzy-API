@@ -193,7 +193,8 @@ func UpsertModelTokenPricePolicy(modelName, priceItem, minPrice, maxPrice, statu
 		}).Error; err != nil {
 			return err
 		}
-		if err := ValidateModelTokenPricePoliciesAgainstSavedPrices(tx, modelName); err != nil {
+		requireComplete := existing.Status != ModelTokenPricePolicyDisabled && normalizedStatus == ModelTokenPricePolicyDisabled
+		if err := validateModelTokenPricePoliciesAgainstSavedPrices(tx, modelName, requireComplete); err != nil {
 			return err
 		}
 		return bumpSyncTopic(tx, SyncTopicTenantPricing)

@@ -156,12 +156,15 @@ func ResolveTenantPrice(ctx context.Context, req TenantPriceRequest) (*ResolvedT
 // ValidateTaskPricingBounds validates a task usage expression against the
 // model's active Token price policies for the request's group ratio.
 func ValidateTaskPricingBounds(modelName string, resolved *ResolvedTenantPrice, exprStr string, schema map[string]jsplugin.UsageFieldSchema) error {
-	if resolved == nil || !resolved.HasPolicies {
+	if resolved == nil || model.DB == nil || !model.DB.Migrator().HasTable(&model.ModelTokenPricePolicy{}) {
 		return nil
 	}
 	ranges, ok := billingexpr.AnalyzeTokenPriceRanges(exprStr, schema)
 	if !ok {
 		return fmt.Errorf("%w: model %s task price branches cannot be statically proven bounded", model.ErrModelPricePolicyInvalid, modelName)
+	}
+	if len(ranges) == 0 {
+		return nil
 	}
 	ratio := resolved.GroupRatioInfo.GroupRatio
 	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0 {
@@ -171,7 +174,15 @@ func ValidateTaskPricingBounds(modelName string, resolved *ResolvedTenantPrice, 
 	for item, priceRange := range ranges {
 		scaled[item] = billingexpr.TokenPriceRange{Min: priceRange.Min * ratio, Max: priceRange.Max * ratio}
 	}
-	_, err := model.ValidateTokenPriceRanges(modelName, scaled, true)
+	rows := resolved.Policies
+	if !resolved.HasPolicies {
+		var loadErr error
+		rows, loadErr = model.ListModelTokenPricePolicies(resolved.BillingModelName)
+		if loadErr != nil {
+			return loadErr
+		}
+	}
+	_, err := model.ValidateTokenPriceRangesWithRows(modelName, scaled, rows, true)
 	return err
 }
 
@@ -617,17 +628,28 @@ func TenantBillingModeForModel(ctx context.Context, tenantID int64, modelName st
 }
 
 // ValidateResolvedPriceBounds enforces the model's token price policy against
-// every reachable price branch. Models without policy rows keep the legacy
-// unconstrained behavior.
+// every reachable price branch. Token-priced models without active policy rows
+// are rejected; per-call pricing has no Token unit price and remains exempt.
 func ValidateResolvedPriceBounds(resolved *ResolvedTenantPrice) (string, error) {
-	if resolved == nil || !resolved.HasPolicies {
+	if resolved == nil || model.DB == nil || !model.DB.Migrator().HasTable(&model.ModelTokenPricePolicy{}) {
 		return "", nil
 	}
 	ranges, ok := model.TokenPriceRangesForPricingValues(resolved.BillingModelName, resolved.Values, resolved.UsageSchema)
 	if !ok {
 		return "", fmt.Errorf("%w: model %s price branches cannot be statically proven bounded", model.ErrModelPricePolicyInvalid, resolved.BillingModelName)
 	}
-	return model.ValidateTokenPriceRanges(resolved.BillingModelName, ranges, true)
+	if len(ranges) == 0 {
+		return "", nil
+	}
+	rows := resolved.Policies
+	if !resolved.HasPolicies {
+		var err error
+		rows, err = model.ListModelTokenPricePolicies(resolved.BillingModelName)
+		if err != nil {
+			return "", err
+		}
+	}
+	return model.ValidateTokenPriceRangesWithRows(resolved.BillingModelName, ranges, rows, true)
 }
 
 // IsDefaultModelRatio reports whether ratio is the built-in default ratio for

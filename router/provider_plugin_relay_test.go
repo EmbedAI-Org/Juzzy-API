@@ -135,7 +135,15 @@ func newRelayHarness(t *testing.T) *relayHarness {
 	require.NoError(t, i18n.Init())
 	ratio_setting.InitRatioSettings()
 	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.Log{}, &model.Option{}, &model.Task{}, &model.QuotaData{},
-		&model.UserAccessToken{}))
+		&model.UserAccessToken{}, &model.ModelTokenPricePolicy{}))
+	for _, item := range []string{
+		model.PriceItemPrompt, model.PriceItemCompletion, model.PriceItemCacheRead, model.PriceItemCacheCreate,
+		model.PriceItemCacheCreate1h, model.PriceItemCacheCreate12h, model.PriceItemImage,
+		model.PriceItemAudioInput, model.PriceItemAudioOutput,
+	} {
+		_, err := model.UpsertModelTokenPricePolicy(relayTestModel, item, "0", "1000", model.ModelTokenPricePolicyActive)
+		require.NoError(t, err, item)
+	}
 	previousMemory, previousLog, previousBatch, previousTimeout := common.MemoryCacheEnabled, common.LogConsumeEnabled, common.BatchUpdateEnabled, constant.StreamingTimeout
 	common.MemoryCacheEnabled, common.LogConsumeEnabled, common.BatchUpdateEnabled, constant.StreamingTimeout = true, true, false, 30
 	t.Cleanup(func() {

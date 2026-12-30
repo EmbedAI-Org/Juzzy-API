@@ -342,3 +342,144 @@ func TestChannelInsertRejectsOutOfBoundsModels(t *testing.T) {
 	err := ch.Insert()
 	assert.ErrorIs(t, err, ErrModelPricePolicyOutOfBounds)
 }
+
+func TestBatchInsertChannelsRejectsOutOfBoundsModels(t *testing.T) {
+	f := setupPhase05ModelTest(t)
+	initRevalidationOptionMap(t)
+	require.NoError(t, f.db.AutoMigrate(&ModelTokenPricePolicy{}))
+	const modelName = "channel-batch-insert-reval"
+	addPhase05PublicModel(t, modelName, 1)
+	seedRevalidationPricingOptions(t, modelName, 0.2, nil)
+	seedRevalidationPolicies(t, modelName, "1")
+	require.NoError(t, f.db.Model(&Option{}).Where("key = ?", "ModelRatio").
+		Update("value", fmt.Sprintf(`{%q:10}`, modelName)).Error)
+
+	ch := &Channel{
+		Name: "channel-batch-reval-insert", Type: 1, Key: "sk-batch-reval-insert", Status: 1,
+		Models: modelName, Group: "default",
+	}
+	err := BatchInsertChannels([]Channel{*ch})
+	assert.ErrorIs(t, err, ErrModelPricePolicyOutOfBounds)
+
+	var count int64
+	require.NoError(t, f.db.Model(&Channel{}).Where("name = ?", ch.Name).Count(&count).Error)
+	assert.Zero(t, count, "failed batch insert must roll back")
+}
+
+func TestTokenPriceSaveRequiresCompleteActiveBounds(t *testing.T) {
+	f := setupPhase05ModelTest(t)
+	initRevalidationOptionMap(t)
+	require.NoError(t, f.db.AutoMigrate(&ModelTokenPricePolicy{}))
+	const modelName = "missing-bounds-reval"
+	addPhase05PublicModel(t, modelName, 1)
+	seedRevalidationPricingOptions(t, modelName, 1, nil)
+
+	snapshot, err := GetModelPricingSnapshot([]string{modelName})
+	require.NoError(t, err)
+	err = UpdateModelPricing([]ModelPricingChange{{
+		ModelName:       modelName,
+		ExpectedVersion: snapshot.Entries[0].Version,
+		Pricing:         PricingValues{"ModelRatio": float64(2)},
+	}})
+	assert.ErrorIs(t, err, ErrModelPricePolicyOutOfBounds, "platform price without any bound must be rejected")
+
+	var stored Option
+	require.NoError(t, f.db.Where("key = ?", "ModelRatio").First(&stored).Error)
+	assert.JSONEq(t, fmt.Sprintf(`{%q:1}`, modelName), stored.Value)
+
+	_, err = UpsertTenantModelPricing(f.dist.Id, modelName, `{"ModelRatio":2}`, "", "")
+	assert.ErrorIs(t, err, ErrModelPricePolicyOutOfBounds, "tenant token price without any bound must be rejected")
+	var tenantRow TenantModelPricing
+	assert.Error(t, f.db.Where("tenant_id = ? AND model_name = ?", f.dist.Id, modelName).First(&tenantRow).Error)
+
+	// Per-call pricing has no Token unit price and remains exempt.
+	_, err = UpsertTenantModelPricing(f.dist.Id, modelName, `{"ModelPrice":0.5}`, "", "")
+	require.NoError(t, err)
+
+	// Once every reachable Token item has an active bound the save succeeds.
+	seedRevalidationPolicies(t, modelName, "100")
+	_, err = UpsertTenantModelPricing(f.dist.Id, modelName, `{"ModelRatio":1.5}`, "", "")
+	require.NoError(t, err)
+}
+
+func TestDisablingTokenPricePolicyRejectsReferencedSavedPrices(t *testing.T) {
+	f := setupPhase05ModelTest(t)
+	initRevalidationOptionMap(t)
+	require.NoError(t, f.db.AutoMigrate(&ModelTokenPricePolicy{}))
+	const modelName = "disable-bound-reval"
+	addPhase05PublicModel(t, modelName, 1)
+	seedRevalidationPricingOptions(t, modelName, 1, nil)
+	seedRevalidationPolicies(t, modelName, "100")
+
+	_, err := UpsertModelTokenPricePolicy(modelName, PriceItemPrompt, "0", "100", ModelTokenPricePolicyDisabled)
+	assert.ErrorIs(t, err, ErrModelPricePolicyOutOfBounds)
+
+	rows, err := ListModelTokenPricePolicies(modelName)
+	require.NoError(t, err)
+	foundActive := false
+	for _, row := range rows {
+		if row.PriceItem == PriceItemPrompt {
+			foundActive = row.Status == ModelTokenPricePolicyActive
+		}
+	}
+	assert.True(t, foundActive, "failed disable must keep the bound active")
+}
+
+func TestRegisteredGroupRatioSettingOptionRevalidatesAndRollsBack(t *testing.T) {
+	f := setupPhase05ModelTest(t)
+	initRevalidationOptionMap(t)
+	require.NoError(t, f.db.AutoMigrate(&ModelTokenPricePolicy{}))
+	const modelName = "group-ratio-setting-reval"
+	addPhase05PublicModel(t, modelName, 1)
+	seedRevalidationPricingOptions(t, modelName, 0.2, nil)
+	seedRevalidationPolicies(t, modelName, "2")
+
+	previousGroupRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousGroupRatios))
+	})
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1}`))
+	require.NoError(t, f.db.Create(&Option{Key: "group_ratio_setting.group_ratio", Value: `{"default":1}`}).Error)
+
+	err := UpdateOption("group_ratio_setting.group_ratio", `{"default":20}`)
+	assert.ErrorIs(t, err, ErrModelPricePolicyOutOfBounds)
+
+	var stored Option
+	require.NoError(t, f.db.Where("key = ?", "group_ratio_setting.group_ratio").First(&stored).Error)
+	assert.JSONEq(t, `{"default":1}`, stored.Value)
+	assert.EqualValues(t, 1, ratio_setting.GetGroupRatio("default"))
+
+	require.NoError(t, UpdateOption("group_ratio_setting.group_ratio", `{"default":1.5}`))
+	require.NoError(t, f.db.Where("key = ?", "group_ratio_setting.group_ratio").First(&stored).Error)
+	assert.JSONEq(t, `{"default":1.5}`, stored.Value)
+	assert.EqualValues(t, 1.5, ratio_setting.GetGroupRatio("default"))
+}
+
+func TestTenantPricingStoresValidatedConstraintVersion(t *testing.T) {
+	f := setupPhase05ModelTest(t)
+	initRevalidationOptionMap(t)
+	require.NoError(t, f.db.AutoMigrate(&ModelTokenPricePolicy{}))
+	const modelName = "constraint-version-reval"
+	addPhase05PublicModel(t, modelName, 1)
+	seedRevalidationPricingOptions(t, modelName, 0.2, nil)
+	seedRevalidationPolicies(t, modelName, "10")
+
+	first, err := UpsertTenantModelPricing(f.dist.Id, modelName, `{"ModelRatio":0.3}`, "", "stale-fingerprint")
+	require.NoError(t, err)
+	firstVersion, err := ModelTokenPricePolicyVersion(modelName)
+	require.NoError(t, err)
+	assert.Equal(t, firstVersion, first.ConstraintVersion)
+
+	_, err = UpsertModelTokenPricePolicy(modelName, PriceItemPrompt, "0", "5", ModelTokenPricePolicyActive)
+	require.NoError(t, err)
+	updatedVersion, err := ModelTokenPricePolicyVersion(modelName)
+	require.NoError(t, err)
+	require.NotEqual(t, firstVersion, updatedVersion)
+
+	second, err := UpsertTenantModelPricing(f.dist.Id, modelName, `{"ModelRatio":0.3}`, "", first.ConstraintVersion)
+	require.NoError(t, err)
+	assert.Equal(t, updatedVersion, second.ConstraintVersion, "stored fingerprint must come from this validation")
+	var stored TenantModelPricing
+	require.NoError(t, f.db.Where("tenant_id = ? AND model_name = ?", f.dist.Id, modelName).First(&stored).Error)
+	assert.Equal(t, updatedVersion, stored.ConstraintVersion)
+}

@@ -133,5 +133,5 @@ export function formatDecimalInput(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return ''
   }
-  return Number.parseFloat(value.toFixed(12)).toString()
+  return value.toFixed(6).replace(/\.?0+$/, '')
 }

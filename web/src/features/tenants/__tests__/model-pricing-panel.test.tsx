@@ -160,6 +160,57 @@ describe('TenantModelPricingPanel', () => {
     expect(updateTenantPricing).not.toHaveBeenCalled()
   })
 
+  it('normalizes derived token prices before refilling and saving', async () => {
+    const user = userEvent.setup()
+    getTenantPricing.mockResolvedValue({
+      items: [
+        pricingItem({
+          effective: {
+            ModelRatio: 7,
+            CompletionRatio: 12 / 14,
+          },
+          price_config: '{"ModelRatio":7,"CompletionRatio":0.857142857143}',
+          bounds: [
+            bound('p', '1', '20'),
+            bound('c', '1', '20'),
+            bound('cr', '0', '20'),
+            bound('cc', '0', '20'),
+            bound('cc1h', '0', '20'),
+            bound('cc12h', '0', '20'),
+            bound('img', '0', '20'),
+            bound('ai', '0', '20'),
+            bound('ao', '0', '20'),
+          ],
+        }),
+      ],
+      quota_per_unit: 500000,
+    })
+    updateTenantPricing.mockResolvedValue({ items: [] })
+
+    renderPanel()
+    const prompt = await screen.findByLabelText(
+      'Prompt price (CNY / 1M tokens)'
+    )
+    const completion = screen.getByLabelText(
+      'Completion price (CNY / 1M tokens)'
+    )
+    expect(prompt).toHaveValue('14')
+    expect(completion).toHaveValue('12')
+
+    await user.clear(prompt)
+    await user.type(prompt, '15')
+    await user.click(screen.getByRole('button', { name: 'Save tenant price' }))
+
+    await waitFor(() =>
+      expect(updateTenantPricing).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model_name: 'gpt-4o',
+          price_config: { ModelRatio: 7.5, CompletionRatio: 0.8 },
+        })
+      )
+    )
+  })
+
   it('blocks saving when no active bounds are configured', async () => {
     const user = userEvent.setup()
     getTenantPricing.mockResolvedValue({

@@ -514,6 +514,7 @@ func BatchInsertChannels(channels []Channel) error {
 		return nil
 	}
 	err := withChannelWriteTx(func(tx *gorm.DB) error {
+		affected := make([]string, 0, len(channels))
 		for i := range channels {
 			channel := &channels[i]
 			if err := prepareChannelForWrite(tx, channel); err != nil {
@@ -525,8 +526,9 @@ func BatchInsertChannels(channels []Channel) error {
 			if err := channel.AddAbilities(tx); err != nil {
 				return err
 			}
+			affected = append(affected, ChannelPricingRelevantModels(channel.Models, channel.ModelMapping)...)
 		}
-		return nil
+		return RevalidatePricingForModelsTx(tx, affected)
 	})
 	if err != nil {
 		return err
@@ -755,6 +757,7 @@ func (channel *Channel) Delete() error {
 	if stored.Status == common.ChannelStatusEnabled {
 		return ErrChannelHardDeleteDisabled
 	}
+	WarmTaskAliasView()
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if err := guardChannelHardDeleteTx(tx, &stored); err != nil {
 			return err
@@ -1170,6 +1173,7 @@ func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *
 	for _, channel := range existingChannels {
 		affected = append(affected, ChannelPricingRelevantModels(channel.Models, channel.ModelMapping)...)
 	}
+	WarmTaskAliasView()
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&Channel{}).Where("tag = ?", tag).Updates(updateData).Error; err != nil {
 			return err

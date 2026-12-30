@@ -599,7 +599,7 @@ func providerSalePriceSignatureFromValues(plugin *jsplugin.LoadedPlugin, pluginK
 		return fmt.Sprintf("price:%.6f", price)
 	}
 	if _, ok := values["ModelRatio"]; ok {
-		return fmt.Sprintf("ratio:%.6f", pricingValuesFloat(values, "ModelRatio", 0))
+		return "pricing:" + ModelPricingVersion(values)
 	}
 	if ratio, found, _ := ratio_setting.GetModelRatio(modelName); found {
 		return fmt.Sprintf("ratio:%.6f", ratio)

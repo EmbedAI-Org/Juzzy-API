@@ -40,6 +40,7 @@ var responsesWSTestUserSequence atomic.Int64
 
 func setupResponsesWSRequestTest(t *testing.T) (*model.User, *model.Token) {
 	t.Helper()
+	service.InvalidateTenantPricingCache()
 	previousDB := model.DB
 	previousLogDB := model.LOG_DB
 	previousType := common.MainDatabaseType()
@@ -75,6 +76,7 @@ func setupResponsesWSRequestTest(t *testing.T) (*model.User, *model.Token) {
 	}
 	setting.ModelRequestRateLimitEnabled = false
 	t.Cleanup(func() {
+		service.InvalidateTenantPricingCache()
 		model.DB = previousDB
 		model.LOG_DB = previousLogDB
 		common.SetDatabaseTypes(previousType, previousLogType)
@@ -332,7 +334,9 @@ func waitPerfCounters(t *testing.T, wantRequests int64) (requests, successes int
 
 func newResponsesWSBillingTest(t *testing.T, expression string, handle func(*websocket.Conn, *http.Request), httpEvents ...string) *responsesWSBillingTest {
 	t.Helper()
+	require.NoError(t, i18n.Init())
 	user, token := setupResponsesWSRequestTest(t)
+	seedModelTokenPriceBounds(t, "ws-billing")
 	previousTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 30
 	t.Cleanup(func() { constant.StreamingTimeout = previousTimeout })

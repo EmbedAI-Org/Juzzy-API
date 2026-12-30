@@ -81,9 +81,6 @@ func priceDataMetadata(resolved *service.ResolvedTenantPrice) hosttypes.PriceDat
 }
 
 func validateResolvedTokenPrice(c *gin.Context, info *relaycommon.RelayInfo, resolved *service.ResolvedTenantPrice) error {
-	if !resolved.HasPolicies {
-		return nil
-	}
 	if _, err := service.ValidateResolvedPriceBounds(resolved); err != nil {
 		return err
 	}
