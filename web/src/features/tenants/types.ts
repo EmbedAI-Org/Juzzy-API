@@ -52,19 +52,6 @@ export interface TenantMember {
   status?: number
 }
 
-export interface TenantOwnerInvitation {
-  id: number
-  tenant_id: number
-  user_id: number
-  normalized_email: string
-  expires_at: number
-  status: string
-  created_root_id: number
-  accepted_at: number | null
-  version: number
-  created_at: number
-}
-
 export interface TenantOwnerAccountPayload {
   username: string
   password: string
@@ -77,21 +64,6 @@ export interface TenantOwnerAccountResult {
   email: string
   status: number
   role: string
-  revoked_invitations: number
-}
-
-export interface TenantOwnerInvitationResult {
-  invitation: TenantOwnerInvitation
-  user: {
-    id: number
-    username: string
-    email: string
-  }
-  token: string
-  activation_path: string
-  site_host: string
-  site_origin: string
-  expires_at: number
 }
 
 export interface DomainVerificationChallenge {
@@ -260,15 +232,4 @@ export interface PagedResult<T> {
   total: number
   page?: number
   page_size?: number
-}
-
-export interface InvitationVerifyResult {
-  email: string
-  username: string
-  expires_at: number
-}
-
-export interface InvitationActivateResult {
-  username: string
-  email: string
 }

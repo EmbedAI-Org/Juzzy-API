@@ -5,8 +5,6 @@ import type {
   BindDomainPayload,
   CreateTenantPayload,
   DomainVerificationChallenge,
-  InvitationActivateResult,
-  InvitationVerifyResult,
   PagedResult,
   SettlementRulePayload,
   SettlementRuleView,
@@ -16,7 +14,6 @@ import type {
   TenantModelRow,
   TenantOwnerAccountPayload,
   TenantOwnerAccountResult,
-  TenantOwnerInvitationResult,
   TenantRedemptionRow,
   TenantReport,
   TenantSettingValues,
@@ -159,17 +156,6 @@ export async function transferTenantDomain(
   return unwrap(res.data, 'Failed to transfer domain')
 }
 
-export async function createOwnerInvitation(
-  tenantId: number,
-  email: string
-): Promise<TenantOwnerInvitationResult> {
-  const res = await api.post<ApiEnvelope<TenantOwnerInvitationResult>>(
-    `/api/admin/tenants/${tenantId}/owner-invitation`,
-    { email }
-  )
-  return unwrap(res.data, 'Failed to create owner invitation')
-}
-
 export async function createTenantOwner(
   tenantId: number,
   payload: TenantOwnerAccountPayload
@@ -181,24 +167,6 @@ export async function createTenantOwner(
   return unwrap(res.data, 'Failed to create owner account')
 }
 
-export async function revokeOwnerInvitation(
-  tenantId: number
-): Promise<number> {
-  const res = await api.post<ApiEnvelope<{ revoked: number }>>(
-    `/api/admin/tenants/${tenantId}/owner-invitation/revoke`
-  )
-  return unwrap(res.data, 'Failed to revoke owner invitation').revoked ?? 0
-}
-
-export async function reissueOwnerInvitation(
-  tenantId: number
-): Promise<TenantOwnerInvitationResult> {
-  const res = await api.post<ApiEnvelope<TenantOwnerInvitationResult>>(
-    `/api/admin/tenants/${tenantId}/owner-invitation/reissue`
-  )
-  return unwrap(res.data, 'Failed to reissue owner invitation')
-}
-
 export async function upsertSettlementRule(
   tenantId: number,
   payload: SettlementRulePayload
@@ -208,17 +176,6 @@ export async function upsertSettlementRule(
     payload
   )
   return unwrap(res.data, 'Failed to save settlement rule')
-}
-
-export async function assignTenantOwner(
-  tenantId: number,
-  userId: number
-): Promise<void> {
-  const res = await api.post<ApiEnvelope<{ tenant_id: number; user_id: number }>>(
-    `/api/admin/tenants/${tenantId}/members`,
-    { user_id: userId }
-  )
-  unwrap(res.data, 'Failed to assign owner')
 }
 
 export async function removeTenantOwner(
@@ -312,25 +269,4 @@ export async function getTenantChannels(): Promise<Record<string, unknown>[]> {
     '/api/tenant/channels'
   )
   return unwrap(res.data, 'Failed to load tenant channels').items ?? []
-}
-
-export async function verifyOwnerInvitation(
-  token: string
-): Promise<InvitationVerifyResult> {
-  const res = await api.post<ApiEnvelope<InvitationVerifyResult>>(
-    '/api/tenant/invitation/verify',
-    { token }
-  )
-  return unwrap(res.data, 'Failed to verify invitation')
-}
-
-export async function activateOwnerInvitation(
-  token: string,
-  password: string
-): Promise<InvitationActivateResult> {
-  const res = await api.post<ApiEnvelope<InvitationActivateResult>>(
-    '/api/tenant/invitation/activate',
-    { token, password }
-  )
-  return unwrap(res.data, 'Failed to activate owner account')
 }

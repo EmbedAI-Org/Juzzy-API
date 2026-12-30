@@ -44,8 +44,6 @@ import {
 } from '@/lib/status-query'
 
 import {
-  assignTenantOwner,
-  createOwnerInvitation,
   createTenant,
   createTenantOwner,
   disableTenant,
@@ -53,9 +51,7 @@ import {
   getPlatformTenantBrand,
   getTenantDetail,
   listTenants,
-  reissueOwnerInvitation,
   removeTenantOwner,
-  revokeOwnerInvitation,
   softDeleteTenant,
   updatePlatformTenantBrand,
   updateTenant,
@@ -64,7 +60,7 @@ import {
 import type {
   SettlementRuleItemPayload,
   Tenant,
-  TenantOwnerInvitationResult,
+  TenantMember,
   TenantSettingValues,
 } from './types'
 import {
@@ -75,7 +71,6 @@ import {
 import {
   ownerAccountUsernameSchema,
   ownerActivationPasswordSchema,
-  ownerInvitationEmailSchema,
   settlementRuleSchema,
   tenantCreateSchema,
   translateTenantValidationIssue,
@@ -114,6 +109,10 @@ function tenantAddress(tenant: Tenant): string {
   const path = tenant.type === 'platform' ? '' : `/${tenant.code}`
   if (typeof window === 'undefined') return path || '/'
   return `${window.location.origin}${path}`
+}
+
+function tenantSignInAddress(tenant: Tenant): string {
+  return `${tenantAddress(tenant).replace(/\/$/, '')}/sign-in`
 }
 
 const PLATFORM_BRAND_KEYS = [
@@ -196,14 +195,12 @@ export function Tenants() {
   const [editLogoUrl, setEditLogoUrl] = useState('')
   const [platformBrand, setPlatformBrand] = useState<Record<string, string>>({})
   const [platformBrandError, setPlatformBrandError] = useState('')
-  const [email, setEmail] = useState('')
-  const [emailError, setEmailError] = useState('')
-  const [invitation, setInvitation] =
-    useState<TenantOwnerInvitationResult | null>(null)
   const [ownerUsername, setOwnerUsername] = useState('')
   const [ownerPassword, setOwnerPassword] = useState('')
   const [ownerError, setOwnerError] = useState('')
-  const [assignUserId, setAssignUserId] = useState('')
+  const [ownerCreated, setOwnerCreated] = useState(false)
+  const [pendingRemoveOwner, setPendingRemoveOwner] =
+    useState<TenantMember | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Tenant | null>(null)
   const [ratios, setRatios] = useState<Record<number, string>>({})
   const [newBeneficiaries, setNewBeneficiaries] = useState<
@@ -225,6 +222,13 @@ export function Tenants() {
   const tenants = tenantsQuery.data ?? []
   const detailTenantId = detail?.tenant.id ?? null
   const isPlatformTenant = detail?.tenant.type === 'platform'
+  const signInAddress = detail ? tenantSignInAddress(detail.tenant) : ''
+
+  const copySignInAddress = () => {
+    if (!signInAddress) return
+    void navigator.clipboard?.writeText(signInAddress)
+    toast.success(t('Copied'))
+  }
 
   const platformBrandQuery = useQuery({
     queryKey: ['admin', 'tenants', detailTenantId, 'brand'],
@@ -308,15 +312,13 @@ export function Tenants() {
 
   const handleSelect = (id: number) => {
     setSelectedId(id)
-    setInvitation(null)
-    setEmail('')
-    setEmailError('')
     setOwnerUsername('')
     setOwnerPassword('')
     setOwnerError('')
+    setOwnerCreated(false)
     setRatios({})
     setNewBeneficiaries([])
-    setAssignUserId('')
+    setPendingRemoveOwner(null)
     setPlatformBrand({})
     setPlatformBrandError('')
   }
@@ -446,26 +448,6 @@ export function Tenants() {
     }
   }
 
-  const handleCreateInvitation = async () => {
-    if (!detail) return
-    const parsed = ownerInvitationEmailSchema.safeParse(email)
-    if (!parsed.success) {
-      setEmailError(translateTenantValidationIssue(parsed.error.issues[0], t))
-      return
-    }
-    setEmailError('')
-    try {
-      const result = await runAction(() =>
-        createOwnerInvitation(detail.tenant.id, parsed.data)
-      )
-      setInvitation(result as TenantOwnerInvitationResult)
-      toast.success(t('Invitation created'))
-      await refreshAll(detail.tenant.id)
-    } catch {
-      /* handled */
-    }
-  }
-
   const handleCreateOwnerAccount = async () => {
     if (!detail) return
     const usernameParsed = ownerAccountUsernameSchema.safeParse(ownerUsername)
@@ -488,6 +470,7 @@ export function Tenants() {
       )
       setOwnerUsername('')
       setOwnerPassword('')
+      setOwnerCreated(true)
       await refreshAll(detail.tenant.id)
       toast.success(t('Owner account created'))
     } catch {
@@ -495,48 +478,13 @@ export function Tenants() {
     }
   }
 
-  const handleReissueInvitation = async () => {
-    if (!detail) return
+  const handleRemoveOwner = async () => {
+    if (!detail || !pendingRemoveOwner) return
     try {
-      const result = await runAction(() =>
-        reissueOwnerInvitation(detail.tenant.id)
+      await runAction(() =>
+        removeTenantOwner(detail.tenant.id, pendingRemoveOwner.user_id)
       )
-      setInvitation(result as TenantOwnerInvitationResult)
-      toast.success(t('Invitation reissued'))
-    } catch {
-      /* handled */
-    }
-  }
-
-  const handleRevokeInvitation = async () => {
-    if (!detail) return
-    try {
-      await runAction(() => revokeOwnerInvitation(detail.tenant.id))
-      setInvitation(null)
-      toast.success(t('Invitation revoked'))
-    } catch {
-      /* handled */
-    }
-  }
-
-  const handleAssignOwner = async () => {
-    if (!detail) return
-    const userId = Number(assignUserId)
-    if (!Number.isInteger(userId) || userId <= 0) return
-    try {
-      await runAction(() => assignTenantOwner(detail.tenant.id, userId))
-      setAssignUserId('')
-      await refreshAll(detail.tenant.id)
-      toast.success(t('Owner assigned'))
-    } catch {
-      /* handled */
-    }
-  }
-
-  const handleRemoveOwner = async (userId: number) => {
-    if (!detail) return
-    try {
-      await runAction(() => removeTenantOwner(detail.tenant.id, userId))
+      setPendingRemoveOwner(null)
       await refreshAll(detail.tenant.id)
       toast.success(t('Owner removed'))
     } catch {
@@ -894,122 +842,6 @@ export function Tenants() {
 
                 <Card>
                   <CardHeader>
-                    <CardTitle>{t('Owner Invitation')}</CardTitle>
-                  </CardHeader>
-                  <CardContent className='space-y-3'>
-                    <div className='flex flex-wrap gap-2'>
-                      <Input
-                        className='w-64'
-                        placeholder={t('Owner email')}
-                        value={email}
-                        onChange={(event) => setEmail(event.target.value)}
-                      />
-                      <Button
-                        size='sm'
-                        onClick={handleCreateInvitation}
-                        disabled={pending}
-                      >
-                        {t('Create invitation')}
-                      </Button>
-                      <Button
-                        size='sm'
-                        variant='outline'
-                        onClick={handleReissueInvitation}
-                        disabled={pending}
-                      >
-                        {t('Reissue invitation')}
-                      </Button>
-                      <Button
-                        size='sm'
-                        variant='destructive'
-                        onClick={handleRevokeInvitation}
-                        disabled={pending}
-                      >
-                        {t('Revoke invitation')}
-                      </Button>
-                    </div>
-                    {emailError && (
-                      <p className='text-destructive text-sm'>{emailError}</p>
-                    )}
-                    {invitation && (
-                      <div className='bg-muted space-y-1 rounded-md p-3 text-sm'>
-                        <div>
-                          {t('Invitation link')}:{' '}
-                          <code className='break-all'>
-                            {invitation.site_origin}
-                            {invitation.activation_path}
-                          </code>
-                        </div>
-                        <div>
-                          {t('Email')}: {invitation.invitation.normalized_email}
-                        </div>
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(
-                              `${invitation.site_origin}${invitation.activation_path}`
-                            )
-                            toast.success(t('Copied'))
-                          }}
-                        >
-                          {t('Copy link')}
-                        </Button>
-                      </div>
-                    )}
-                    <div className='space-y-2'>
-                      <Label>{t('Owners')}</Label>
-                      {(detail.members ?? []).filter((member) => member.role === 'owner').length === 0 ? (
-                        <p className='text-muted-foreground text-sm'>
-                          {t('No owner yet')}
-                        </p>
-                      ) : (
-                        (detail.members ?? [])
-                          .filter((member) => member.role === 'owner')
-                          .map((member) => (
-                            <div
-                              key={member.id}
-                              className='flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'
-                            >
-                              <span>
-                                {member.username
-                                  ? `${member.username} · `
-                                  : ''}
-                                {t('User ID')}: {member.user_id}
-                              </span>
-                              <Button
-                                size='sm'
-                                variant='destructive'
-                                onClick={() => handleRemoveOwner(member.user_id)}
-                                disabled={pending}
-                              >
-                                {t('Remove')}
-                              </Button>
-                            </div>
-                          ))
-                      )}
-                      <div className='flex gap-2'>
-                        <Input
-                          className='w-40'
-                          placeholder={t('User ID')}
-                          value={assignUserId}
-                          onChange={(event) => setAssignUserId(event.target.value)}
-                        />
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          onClick={handleAssignOwner}
-                          disabled={pending || !assignUserId.trim()}
-                        >
-                          {t('Assign Owner')}
-                        </Button>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardHeader>
                     <CardTitle>{t('Create Owner Account')}</CardTitle>
                   </CardHeader>
                   <CardContent className='space-y-3'>
@@ -1047,6 +879,74 @@ export function Tenants() {
                     </div>
                     {ownerError && (
                       <p className='text-destructive text-sm'>{ownerError}</p>
+                    )}
+                    {ownerCreated && detail && (
+                      <div className='bg-muted space-y-1 rounded-md p-3 text-sm'>
+                        <div>{t('Owner account created')}</div>
+                        <div>
+                          {t('Sign-in address')}:{' '}
+                          <code className='break-all'>{signInAddress}</code>
+                        </div>
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          onClick={copySignInAddress}
+                        >
+                          {t('Copy')}
+                        </Button>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle>{t('Owners')}</CardTitle>
+                  </CardHeader>
+                  <CardContent className='space-y-3'>
+                    <div className='bg-muted flex items-center justify-between gap-2 rounded-md p-3 text-sm'>
+                      <div className='min-w-0'>
+                        <span className='text-muted-foreground'>
+                          {t('Sign-in address')}:{' '}
+                        </span>
+                        <code className='break-all'>{signInAddress}</code>
+                      </div>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        onClick={copySignInAddress}
+                      >
+                        {t('Copy')}
+                      </Button>
+                    </div>
+                    {(detail.members ?? []).filter((member) => member.role === 'owner').length === 0 ? (
+                      <p className='text-muted-foreground text-sm'>
+                        {t('No owner yet')}
+                      </p>
+                    ) : (
+                      (detail.members ?? [])
+                        .filter((member) => member.role === 'owner')
+                        .map((member) => (
+                          <div
+                            key={member.user_id}
+                            className='flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'
+                          >
+                            <span>
+                              {member.username
+                                ? `${member.username} · `
+                                : ''}
+                              {t('User ID')}: {member.user_id}
+                            </span>
+                            <Button
+                              size='sm'
+                              variant='destructive'
+                              onClick={() => setPendingRemoveOwner(member)}
+                              disabled={pending}
+                            >
+                              {t('Remove')}
+                            </Button>
+                          </div>
+                        ))
                     )}
                   </CardContent>
                 </Card>
@@ -1301,6 +1201,23 @@ export function Tenants() {
             </Card>
           </div>
         )}
+
+        <ConfirmDialog
+          open={pendingRemoveOwner !== null}
+          onOpenChange={(open) => !open && setPendingRemoveOwner(null)}
+          title={t('Remove owner')}
+          desc={
+            pendingRemoveOwner && !(pendingRemoveOwner.email ?? '').trim()
+              ? t(
+                  'This owner has no email. Removing it disables the account, and this account will no longer be able to sign in.'
+                )
+              : t('Remove this owner from the tenant?')
+          }
+          destructive
+          confirmText={t('Remove')}
+          isLoading={pending}
+          handleConfirm={handleRemoveOwner}
+        />
 
         <ConfirmDialog
           open={pendingDelete !== null}

@@ -324,11 +324,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/admin/tenants/:id/domains/release":                  accessTokenSessionRule,
 	"POST /api/admin/tenants/:id/domains/transfer":                 accessTokenSessionRule,
 	"POST /api/admin/tenants/:id/owners":                           accessTokenSessionRule,
-	"POST /api/admin/tenants/:id/owner-invitation":                 accessTokenSessionRule,
-	"POST /api/admin/tenants/:id/owner-invitation/revoke":          accessTokenSessionRule,
-	"POST /api/admin/tenants/:id/owner-invitation/reissue":         accessTokenSessionRule,
 	"POST /api/admin/tenants/:id/settlement-rule":                  accessTokenSessionRule,
-	"POST /api/admin/tenants/:id/members":                          accessTokenSessionRule,
 	"DELETE /api/admin/tenants/:id/members/:userId":                accessTokenSessionRule,
 
 	// router/relay-router.go

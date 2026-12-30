@@ -32,10 +32,6 @@ func TestCreateTenantOwnerAccountCreatesEnabledOwner(t *testing.T) {
 	f := setupTenantOwnerAccountTest(t)
 	tenant := newOwnerAccountTenant(t, "acme")
 
-	// A pending email invitation is revoked when a direct owner account is created.
-	invitation, err := CreateOwnerInvitation(tenant.Id, "invitee@acme.test", 1)
-	require.NoError(t, err)
-
 	result, err := CreateTenantOwnerAccount(tenant.Id, "  owner1  ", "Str0ngPass!2026", 1)
 	require.NoError(t, err)
 	assert.EqualValues(t, tenant.Id, result.TenantId)
@@ -43,10 +39,6 @@ func TestCreateTenantOwnerAccountCreatesEnabledOwner(t *testing.T) {
 	assert.Empty(t, result.Email)
 	assert.Equal(t, common.UserStatusEnabled, result.Status)
 	assert.Equal(t, "owner", result.Role)
-	assert.EqualValues(t, 1, result.RevokedInvitations)
-
-	_, _, err = VerifyOwnerInvitation(tenant.Id, invitation.Token, invitation.SiteHost)
-	assert.ErrorIs(t, err, ErrOwnerInvitationNotPending)
 
 	var user User
 	require.NoError(t, f.db.First(&user, result.UserId).Error)
@@ -110,16 +102,6 @@ func TestCreateTenantOwnerAccountValidationAndConflicts(t *testing.T) {
 	second, err := CreateTenantOwnerAccount(other.Id, "owner1", "Str0ngPass!2026", 1)
 	require.NoError(t, err)
 	assert.NotEqual(t, first.UserId, second.UserId)
-
-	// A pending invitation for the same generated username blocks creation and
-	// leaves the invitation pending because the transaction rolls back.
-	conflictTenant := newOwnerAccountTenant(t, "gamma")
-	invitation, err := CreateOwnerInvitation(conflictTenant.Id, "conflict@gamma.test", 1)
-	require.NoError(t, err)
-	_, err = CreateTenantOwnerAccount(conflictTenant.Id, "conflict", "Str0ngPass!2026", 1)
-	assert.ErrorIs(t, err, ErrOwnerUsernameInUse)
-	_, _, err = VerifyOwnerInvitation(conflictTenant.Id, invitation.Token, invitation.SiteHost)
-	require.NoError(t, err)
 }
 
 func TestCreateTenantOwnerAccountConcurrentSameUsername(t *testing.T) {
@@ -206,4 +188,49 @@ func TestTenantOwnerUsernameLoginRules(t *testing.T) {
 	assert.Equal(t, alphaOwner.UserId, emailLogin.Id)
 	crossEmail := User{TenantId: beta.Id, Username: "owner@alpha.test", Password: "AlphaPass!2026"}
 	assert.ErrorIs(t, crossEmail.ValidateAndFill(), ErrInvalidCredentials)
+}
+
+func TestRemoveTenantOwnerDisablesEmailLessAccount(t *testing.T) {
+	f := setupTenantOwnerAccountTest(t)
+	tenant := newOwnerAccountTenant(t, "acme")
+
+	emailLess, err := CreateTenantOwnerAccount(tenant.Id, "owner1", "Str0ngPass!2026", 1)
+	require.NoError(t, err)
+	withEmail, err := CreateTenantOwnerAccount(tenant.Id, "owner2", "Str0ngPass!2026", 1)
+	require.NoError(t, err)
+	require.NoError(t, f.db.Model(&User{}).Where("id = ?", withEmail.UserId).Updates(map[string]any{
+		"email":            "owner2@acme.test",
+		"normalized_email": "owner2@acme.test",
+	}).Error)
+	require.NoError(t, f.db.Create(&UserSession{
+		SID: "owner-removed-sid", UserID: emailLess.UserId, TenantId: tenant.Id,
+		Version: 1, UserAuthVersion: 1, Status: UserSessionStatusActive,
+		RefreshHash: "hash", ExpiresAt: 9999999999,
+	}).Error)
+
+	platformID := GetPlatformTenantId()
+	_, err = UpsertDefaultSettlementRule(tenant.Id, UpsertSettlementRuleInput{
+		Items: []SettlementRuleItemInput{{
+			Type: TenantTypePlatform, Code: "platform", TenantID: &platformID, RatioBps: 10000,
+		}},
+	})
+	require.NoError(t, err)
+	_, err = EnableTenant(tenant.Id)
+	require.NoError(t, err)
+
+	require.NoError(t, RemoveTenantOwner(tenant.Id, emailLess.UserId, 1))
+	var disabled User
+	require.NoError(t, f.db.First(&disabled, emailLess.UserId).Error)
+	assert.Equal(t, common.UserStatusDisabled, disabled.Status)
+	assert.Greater(t, disabled.AuthVersion, int64(1))
+	var session UserSession
+	require.NoError(t, f.db.First(&session, "sid = ?", "owner-removed-sid").Error)
+	assert.Equal(t, UserSessionStatusRevoked, session.Status)
+
+	_, err = DisableTenant(tenant.Id)
+	require.NoError(t, err)
+	require.NoError(t, RemoveTenantOwner(tenant.Id, withEmail.UserId, 1))
+	var kept User
+	require.NoError(t, f.db.First(&kept, withEmail.UserId).Error)
+	assert.Equal(t, common.UserStatusEnabled, kept.Status)
 }

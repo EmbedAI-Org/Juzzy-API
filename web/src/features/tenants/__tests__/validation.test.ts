@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  ownerInvitationEmailSchema,
   settlementRuleSchema,
   tenantCreateSchema,
 } from '../validation'
@@ -59,7 +58,6 @@ describe('tenant form validation', () => {
     expect(result.success).toBe(false)
   })
 })
-
 describe('settlement rule validation', () => {
   it('requires ratios totalling 10000 bps', () => {
     expect(
@@ -85,16 +83,5 @@ describe('settlement rule validation', () => {
         items: [{ type: 'platform', code: 'platform', ratio_bps: 10000 }],
       }).success
     ).toBe(true)
-  })
-})
-
-describe('owner invitation email validation', () => {
-  it('accepts valid emails and rejects malformed ones', () => {
-    expect(ownerInvitationEmailSchema.safeParse('owner@example.com').success).toBe(
-      true
-    )
-    expect(ownerInvitationEmailSchema.safeParse('not-an-email').success).toBe(
-      false
-    )
   })
 })

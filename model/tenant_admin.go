@@ -13,17 +13,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/setting/system_setting"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 const (
-	TenantOwnerInvitationStatusPending  = "pending"
-	TenantOwnerInvitationStatusAccepted = "accepted"
-	TenantOwnerInvitationStatusRevoked  = "revoked"
-
-	TenantOwnerInvitationTTLSeconds int64 = 72 * 3600
 	TenantDomainChallengeTTLSeconds int64 = 3600
 
 	// TenantRootDomainSettingKey stores the Root-configured base domain used
@@ -50,20 +44,12 @@ var (
 	ErrTenantDomainChallengeExpired = errors.New("domain verification challenge has expired")
 	ErrTenantDomainChallengeInvalid = errors.New("domain verification challenge is invalid")
 	ErrTenantDomainInUse            = errors.New("tenant domain is still in use")
-	ErrOwnerInvitationNotFound      = errors.New("owner invitation not found")
-	ErrOwnerInvitationNotPending    = errors.New("owner invitation is no longer pending")
-	ErrOwnerInvitationExpired       = errors.New("owner invitation has expired")
-	ErrOwnerInvitationHostMismatch  = errors.New("owner invitation host does not match tenant site")
-	ErrOwnerAlreadyAssigned         = errors.New("user is already an owner of this tenant")
 	ErrOwnerNotFound                = errors.New("tenant owner not found")
 	ErrLastOwnerRemoval             = errors.New("cannot remove the last owner of an enabled tenant")
-	ErrTenantUserNotAvailable       = errors.New("user is not available for this tenant")
-	ErrOwnerEmailInUse              = errors.New("email is already an active user of this tenant")
 	ErrOwnerUsernameInvalid         = errors.New("username is invalid")
 	ErrOwnerUsernameInUse           = errors.New("username is already in use in this tenant")
 	ErrSettlementRuleInvalid        = errors.New("settlement rule is invalid")
 	ErrSettlementRuleContinuity     = errors.New("default settlement rule cannot lapse without a successor")
-	ErrTenantSiteDomainRequired     = errors.New("tenant requires a verified site domain")
 	ErrTenantOwnerRequired          = errors.New("tenant requires at least one active owner")
 	ErrTenantDefaultRuleRequired    = errors.New("tenant requires a valid default settlement rule")
 	ErrTenantAlreadyEnabled         = errors.New("tenant is already enabled")
@@ -82,7 +68,7 @@ var reservedTenantCodes = []string{
 	"fast", "relax", "turbo", "stealth", "niji",
 	"docs", "login", "logout", "forbidden", "console",
 	"sign-in", "sign-up", "register", "forgot-password", "reset", "oauth", "otp",
-	"user", "owner-invitation", "about", "pricing", "rankings", "privacy-policy",
+	"user", "about", "pricing", "rankings", "privacy-policy",
 	"user-agreement", "setup",
 	"channels", "keys", "models", "playground", "profile", "redemption-codes",
 	"request-processing", "security", "subscriptions", "system-info",
@@ -284,50 +270,6 @@ func tokenHashMatches(storedHash, token string) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(expected), []byte(storedHash)) == 1
-}
-
-func generateTenantUsernameTx(tx *gorm.DB, tenantID int64, email string) (string, error) {
-	local := email
-	if idx := strings.Index(email, "@"); idx > 0 {
-		local = email[:idx]
-	}
-	local = strings.ToLower(local)
-	var builder strings.Builder
-	for _, r := range local {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			builder.WriteRune(r)
-		}
-	}
-	base := strings.Trim(builder.String(), "-_")
-	if base == "" {
-		base = "owner"
-	}
-	if len(base) > 20 {
-		base = base[:20]
-	}
-	for attempt := 0; attempt < 8; attempt++ {
-		candidate := base
-		if attempt > 0 {
-			suffix, err := generateRandomHexToken(2)
-			if err != nil {
-				return "", err
-			}
-			keep := 20 - 1 - len(suffix)
-			prefix := base
-			if len(prefix) > keep {
-				prefix = prefix[:keep]
-			}
-			candidate = prefix + "-" + suffix
-		}
-		var count int64
-		if err := tx.Unscoped().Model(&User{}).Where("tenant_id = ? AND username = ?", tenantID, candidate).Count(&count).Error; err != nil {
-			return "", err
-		}
-		if count == 0 {
-			return candidate, nil
-		}
-	}
-	return "", ErrTenantUserNotAvailable
 }
 
 // CreateTenant creates a disabled distributor or compute-center tenant. When
@@ -841,11 +783,6 @@ func SoftDeleteTenant(id int64, operatorID int) error {
 				return err
 			}
 		}
-		if err := tx.Model(&TenantOwnerInvitation{}).
-			Where("tenant_id = ? AND status = ?", id, TenantOwnerInvitationStatusPending).
-			Updates(map[string]any{"status": TenantOwnerInvitationStatusRevoked, "version": gorm.Expr("version + 1")}).Error; err != nil {
-			return err
-		}
 		if err := tx.Where("tenant_id = ?", id).Delete(&TenantMember{}).Error; err != nil {
 			return err
 		}
@@ -1216,207 +1153,16 @@ func TransferUsedDomain(targetTenantID, fromTenantID, domainID int64, operatorID
 	return nil
 }
 
-// OwnerInvitationResult carries the one-time activation token, which is never
-// persisted in plaintext.
-type OwnerInvitationResult struct {
-	Invitation     *TenantOwnerInvitation `json:"invitation"`
-	User           *User                  `json:"user"`
-	Token          string                 `json:"token"`
-	ActivationPath string                 `json:"activation_path"`
-	SiteHost       string                 `json:"site_host"`
-	SiteOrigin     string                 `json:"site_origin"`
-	ExpiresAt      int64                  `json:"expires_at"`
-}
-
-func verifiedSiteDomainForActivationTx(tx *gorm.DB, tenantID int64) (*TenantDomain, error) {
-	var domain TenantDomain
-	err := tx.Where("tenant_id = ? AND purpose = ? AND status IN ? AND domain_verified_at IS NOT NULL AND domain_verified_at > 0",
-		tenantID, TenantDomainPurposeSite, []string{TenantDomainStatusPending, TenantDomainStatusActive, TenantDomainStatusGrace}).
-		Order("CASE WHEN status = 'active' THEN 0 WHEN status = 'pending' THEN 1 ELSE 2 END, id desc").
-		First(&domain).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrTenantSiteDomainRequired
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &domain, nil
-}
-
-// ownerInvitationSiteTx returns the verified site host when the tenant has a
-// legacy domain binding, otherwise the path-mode site origin ServerAddress/code.
-func ownerInvitationSiteTx(tx *gorm.DB, tenant *Tenant) (string, string, error) {
-	if tenant == nil || tenant.Id <= 0 {
-		return "", "", ErrTenantNotFound
-	}
-	siteDomain, err := verifiedSiteDomainForActivationTx(tx, tenant.Id)
-	if err == nil {
-		return siteDomain.Host, siteDomain.PublicOrigin, nil
-	}
-	if !errors.Is(err, ErrTenantSiteDomainRequired) {
-		return "", "", err
-	}
-	return "", strings.TrimRight(system_setting.ServerAddress, "/") + "/" + tenant.Code, nil
-}
-
-func hostMatchesTenantSiteTx(tx *gorm.DB, tenantID int64, host string) (*TenantDomain, error) {
-	normalized := NormalizeTenantHost(host)
-	if normalized == "" {
-		return nil, ErrOwnerInvitationHostMismatch
-	}
-	var domain TenantDomain
-	err := tx.Where("tenant_id = ? AND purpose = ? AND host = ? AND status IN ? AND domain_verified_at IS NOT NULL AND domain_verified_at > 0",
-		tenantID, TenantDomainPurposeSite, normalized, []string{TenantDomainStatusPending, TenantDomainStatusActive}).
-		First(&domain).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrOwnerInvitationHostMismatch
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &domain, nil
-}
-
-func newOwnerInvitationTx(tx *gorm.DB, tenantID int64, userID int, email string, operatorID int, now int64) (*TenantOwnerInvitation, string, error) {
-	rawToken, err := generateRandomHexToken(32)
-	if err != nil {
-		return nil, "", err
-	}
-	invitation := TenantOwnerInvitation{
-		TenantId:        tenantID,
-		UserId:          userID,
-		NormalizedEmail: email,
-		TokenHash:       hashTenantToken(rawToken),
-		ExpiresAt:       now + TenantOwnerInvitationTTLSeconds,
-		Status:          TenantOwnerInvitationStatusPending,
-		CreatedRootId:   operatorID,
-		Version:         1,
-		CreatedAt:       now,
-	}
-	if err := tx.Create(&invitation).Error; err != nil {
-		return nil, "", err
-	}
-	return &invitation, rawToken, nil
-}
-
-func revokePendingOwnerInvitationsTx(tx *gorm.DB, tenantID int64) error {
-	return tx.Model(&TenantOwnerInvitation{}).
-		Where("tenant_id = ? AND status = ?", tenantID, TenantOwnerInvitationStatusPending).
-		Updates(map[string]any{"status": TenantOwnerInvitationStatusRevoked, "version": gorm.Expr("version + 1")}).Error
-}
-
-// CreateOwnerInvitation creates (or reuses the pending) Owner user, owner
-// membership and a one-time invitation for the tenant's verified site origin.
-func CreateOwnerInvitation(tenantID int64, email string, operatorID int) (*OwnerInvitationResult, error) {
-	normalized := normalizeTenantEmail(email)
-	if normalized == nil {
-		return nil, ErrTenantUserNotAvailable
-	}
-	emailValue := *normalized
-	now := time.Now().Unix()
-	var result OwnerInvitationResult
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		var tenant Tenant
-		if err := lockForUpdate(tx).First(&tenant, tenantID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrTenantNotFound
-			}
-			return err
-		}
-		if tenant.Type == TenantTypePlatform {
-			return ErrPlatformTenantProtected
-		}
-		siteHost, siteOrigin, err := ownerInvitationSiteTx(tx, &tenant)
-		if err != nil {
-			return err
-		}
-		if err := revokePendingOwnerInvitationsTx(tx, tenantID); err != nil {
-			return err
-		}
-		var user User
-		err = tx.Unscoped().Where("tenant_id = ? AND normalized_email = ?", tenantID, emailValue).First(&user).Error
-		switch {
-		case err == nil:
-			if user.DeletedAt.Valid {
-				return ErrOwnerEmailInUse
-			}
-			if user.Status == common.UserStatusEnabled {
-				return ErrOwnerEmailInUse
-			}
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			username, err := generateTenantUsernameTx(tx, tenantID, emailValue)
-			if err != nil {
-				return err
-			}
-			affSuffix, err := generateRandomHexToken(6)
-			if err != nil {
-				return err
-			}
-			user = User{
-				TenantId:        tenantID,
-				Username:        username,
-				DisplayName:     username,
-				Email:           emailValue,
-				NormalizedEmail: &emailValue,
-				Password:        "",
-				Role:            common.RoleCommonUser,
-				Status:          common.UserStatusDisabled,
-				AuthVersion:     1,
-				AffCode:         "own-" + affSuffix,
-				CreatedAt:       now,
-			}
-			if err := tx.Create(&user).Error; err != nil {
-				return err
-			}
-		default:
-			return err
-		}
-		var member TenantMember
-		memberErr := tx.Where("tenant_id = ? AND user_id = ?", tenantID, user.Id).First(&member).Error
-		if errors.Is(memberErr, gorm.ErrRecordNotFound) {
-			member = TenantMember{TenantId: tenantID, UserId: user.Id, Role: "owner", CreatedAt: now}
-			if err := tx.Create(&member).Error; err != nil {
-				return err
-			}
-		} else if memberErr != nil {
-			return memberErr
-		} else if member.Role != "owner" {
-			if err := tx.Model(&TenantMember{}).Where("id = ?", member.Id).Update("role", "owner").Error; err != nil {
-				return err
-			}
-		}
-		invitation, rawToken, err := newOwnerInvitationTx(tx, tenantID, user.Id, emailValue, operatorID, now)
-		if err != nil {
-			return err
-		}
-		result = OwnerInvitationResult{
-			Invitation:     invitation,
-			User:           &user,
-			Token:          rawToken,
-			ActivationPath: "/owner-invitation?token=" + rawToken,
-			SiteHost:       siteHost,
-			SiteOrigin:     siteOrigin,
-			ExpiresAt:      invitation.ExpiresAt,
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
-}
-
 // TenantOwnerAccountResult is the Root-facing summary returned after creating
 // an Owner account directly with a username and password. It never contains
 // the password hash.
 type TenantOwnerAccountResult struct {
-	TenantId           int64  `json:"tenant_id"`
-	UserId             int    `json:"user_id"`
-	Username           string `json:"username"`
-	Email              string `json:"email"`
-	Status             int    `json:"status"`
-	Role               string `json:"role"`
-	RevokedInvitations int64  `json:"revoked_invitations"`
+	TenantId int64  `json:"tenant_id"`
+	UserId   int    `json:"user_id"`
+	Username string `json:"username"`
+	Email    string `json:"email"`
+	Status   int    `json:"status"`
+	Role     string `json:"role"`
 }
 
 func validateOwnerAccountUsername(username string) (string, error) {
@@ -1449,8 +1195,7 @@ func isUniqueConstraintViolation(err error) bool {
 // CreateTenantOwnerAccount creates an enabled Owner user and its owner
 // membership in one transaction. The username is unique within the tenant and
 // the account has no email yet, so it signs in with the username until an email
-// is bound. Any pending email invitation for the tenant is revoked in the same
-// transaction so an old invitation token cannot activate another owner later.
+// is bound.
 func CreateTenantOwnerAccount(tenantID int64, username, password string, operatorID int) (*TenantOwnerAccountResult, error) {
 	cleanUsername, err := validateOwnerAccountUsername(username)
 	if err != nil {
@@ -1510,23 +1255,13 @@ func CreateTenantOwnerAccount(tenantID int64, username, password string, operato
 		if err := tx.Create(&member).Error; err != nil {
 			return err
 		}
-		revoke := tx.Model(&TenantOwnerInvitation{}).
-			Where("tenant_id = ? AND status = ?", tenantID, TenantOwnerInvitationStatusPending).
-			Updates(map[string]any{
-				"status":  TenantOwnerInvitationStatusRevoked,
-				"version": gorm.Expr("version + 1"),
-			})
-		if revoke.Error != nil {
-			return revoke.Error
-		}
 		result = TenantOwnerAccountResult{
-			TenantId:           tenantID,
-			UserId:             user.Id,
-			Username:           user.Username,
-			Email:              user.Email,
-			Status:             user.Status,
-			Role:               "owner",
-			RevokedInvitations: revoke.RowsAffected,
+			TenantId: tenantID,
+			UserId:   user.Id,
+			Username: user.Username,
+			Email:    user.Email,
+			Status:   user.Status,
+			Role:     "owner",
 		}
 		return nil
 	})
@@ -1539,230 +1274,6 @@ func CreateTenantOwnerAccount(tenantID int64, username, password string, operato
 	}
 	_ = invalidateUserCache(result.UserId)
 	return &result, nil
-}
-
-// RevokeOwnerInvitation revokes every pending invitation of tenantID and
-// immediately invalidates the old tokens.
-func RevokeOwnerInvitation(tenantID int64) (int64, error) {
-	var affected int64
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		var tenant Tenant
-		if err := lockForUpdate(tx).First(&tenant, tenantID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrTenantNotFound
-			}
-			return err
-		}
-		result := tx.Model(&TenantOwnerInvitation{}).
-			Where("tenant_id = ? AND status = ?", tenantID, TenantOwnerInvitationStatusPending).
-			Updates(map[string]any{"status": TenantOwnerInvitationStatusRevoked, "version": gorm.Expr("version + 1")})
-		if result.Error != nil {
-			return result.Error
-		}
-		affected = result.RowsAffected
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return affected, nil
-}
-
-// ReissueOwnerInvitation revokes the current pending invitation and issues a
-// fresh token for the same pending Owner user.
-func ReissueOwnerInvitation(tenantID int64, operatorID int) (*OwnerInvitationResult, error) {
-	now := time.Now().Unix()
-	var result OwnerInvitationResult
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		var tenant Tenant
-		if err := lockForUpdate(tx).First(&tenant, tenantID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrTenantNotFound
-			}
-			return err
-		}
-		if tenant.Type == TenantTypePlatform {
-			return ErrPlatformTenantProtected
-		}
-		siteHost, siteOrigin, err := ownerInvitationSiteTx(tx, &tenant)
-		if err != nil {
-			return err
-		}
-		var pending TenantOwnerInvitation
-		if err := lockForUpdate(tx).Where("tenant_id = ? AND status <> ?", tenantID, TenantOwnerInvitationStatusAccepted).
-			Order("id desc").First(&pending).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrOwnerInvitationNotFound
-			}
-			return err
-		}
-		if err := revokePendingOwnerInvitationsTx(tx, tenantID); err != nil {
-			return err
-		}
-		var user User
-		if err := tx.First(&user, pending.UserId).Error; err != nil {
-			return ErrOwnerInvitationNotFound
-		}
-		if user.TenantId != tenantID {
-			return ErrTenantOwnershipMismatch
-		}
-		invitation, rawToken, err := newOwnerInvitationTx(tx, tenantID, user.Id, pending.NormalizedEmail, operatorID, now)
-		if err != nil {
-			return err
-		}
-		result = OwnerInvitationResult{
-			Invitation:     invitation,
-			User:           &user,
-			Token:          rawToken,
-			ActivationPath: "/owner-invitation?token=" + rawToken,
-			SiteHost:       siteHost,
-			SiteOrigin:     siteOrigin,
-			ExpiresAt:      invitation.ExpiresAt,
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
-}
-
-func lookupPendingOwnerInvitationTx(tx *gorm.DB, tenantID int64, token string, host string) (*TenantOwnerInvitation, *User, error) {
-	hash := hashTenantToken(strings.TrimSpace(token))
-	if strings.TrimSpace(token) == "" {
-		return nil, nil, ErrOwnerInvitationNotFound
-	}
-	var invitation TenantOwnerInvitation
-	query := lockForUpdate(tx).Where("token_hash = ?", hash)
-	if tenantID > 0 {
-		query = query.Where("tenant_id = ?", tenantID)
-	}
-	if err := query.First(&invitation).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil, ErrOwnerInvitationNotFound
-		}
-		return nil, nil, err
-	}
-	if invitation.Status != TenantOwnerInvitationStatusPending {
-		return nil, nil, ErrOwnerInvitationNotPending
-	}
-	now := time.Now().Unix()
-	if invitation.ExpiresAt <= now {
-		return nil, nil, ErrOwnerInvitationExpired
-	}
-	var tenant Tenant
-	if err := tx.First(&tenant, invitation.TenantId).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil, ErrTenantNotFound
-		}
-		return nil, nil, err
-	}
-	siteHost, _, err := ownerInvitationSiteTx(tx, &tenant)
-	if err != nil {
-		return nil, nil, err
-	}
-	// Path-mode tenants have no bound site domain; the invitation token itself
-	// scopes activation to the tenant path.
-	if siteHost != "" {
-		if _, err := hostMatchesTenantSiteTx(tx, tenant.Id, host); err != nil {
-			return nil, nil, err
-		}
-	}
-	var user User
-	if err := tx.First(&user, invitation.UserId).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil, ErrOwnerInvitationNotFound
-		}
-		return nil, nil, err
-	}
-	if user.TenantId != tenant.Id {
-		return nil, nil, ErrTenantOwnershipMismatch
-	}
-	return &invitation, &user, nil
-}
-
-// VerifyOwnerInvitation validates a one-time token and its Host without
-// creating any login session, returning the pending account email.
-func VerifyOwnerInvitation(tenantID int64, token, host string) (*TenantOwnerInvitation, *User, error) {
-	var invitation TenantOwnerInvitation
-	var user User
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		found, foundUser, err := lookupPendingOwnerInvitationTx(tx, tenantID, token, host)
-		if err != nil {
-			return err
-		}
-		invitation, user = *found, *foundUser
-		return nil
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	return &invitation, &user, nil
-}
-
-// ActivateOwnerInvitation consumes a pending invitation exactly once, sets the
-// password and enables the Owner user inside one transaction.
-func ActivateOwnerInvitation(tenantID int64, token, password, host string) (*User, error) {
-	if err := common.ValidateNewAccountPassword(password); err != nil {
-		return nil, err
-	}
-	passwordHash, err := common.HashAccountPassword(password)
-	if err != nil {
-		return nil, err
-	}
-	var activated User
-	now := time.Now().Unix()
-	err = DB.Transaction(func(tx *gorm.DB) error {
-		invitation, user, err := lookupPendingOwnerInvitationTx(tx, tenantID, token, host)
-		if err != nil {
-			return err
-		}
-		authVersion, err := IncrementUserAuthVersionWithTx(tx, user.Id)
-		if err != nil {
-			return err
-		}
-		userUpdates := map[string]any{
-			"password":         passwordHash,
-			"status":           common.UserStatusEnabled,
-			"auth_version":     authVersion,
-			"email":            invitation.NormalizedEmail,
-			"normalized_email": invitation.NormalizedEmail,
-		}
-		if err := tx.Unscoped().Model(&User{}).Where("id = ? AND tenant_id = ?", user.Id, invitation.TenantId).Updates(userUpdates).Error; err != nil {
-			return err
-		}
-		result := tx.Model(&TenantOwnerInvitation{}).
-			Where("id = ? AND status = ? AND version = ?", invitation.Id, TenantOwnerInvitationStatusPending, invitation.Version).
-			Updates(map[string]any{
-				"status":      TenantOwnerInvitationStatusAccepted,
-				"accepted_at": now,
-				"version":     invitation.Version + 1,
-			})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return ErrOwnerInvitationNotPending
-		}
-		var count int64
-		if err := tx.Model(&TenantMember{}).Where("tenant_id = ? AND user_id = ? AND role = ?", invitation.TenantId, user.Id, "owner").Count(&count).Error; err != nil {
-			return err
-		}
-		if count == 0 {
-			if err := tx.Create(&TenantMember{TenantId: invitation.TenantId, UserId: user.Id, Role: "owner", CreatedAt: now}).Error; err != nil {
-				return err
-			}
-		}
-		if err := tx.First(&activated, user.Id).Error; err != nil {
-			return err
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	_ = invalidateUserCache(activated.Id)
-	return &activated, nil
 }
 
 // TenantMemberView is the Root-facing member listing row.
@@ -1785,50 +1296,13 @@ func ListTenantMembers(tenantID int64) ([]TenantMemberView, error) {
 	return rows, err
 }
 
-// AssignTenantOwner grants owner membership to an existing enabled user that
-// already belongs to tenantID. Duplicate or cross-tenant assignments fail.
-func AssignTenantOwner(tenantID int64, userID int, operatorID int) error {
-	now := time.Now().Unix()
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var tenant Tenant
-		if err := lockForUpdate(tx).First(&tenant, tenantID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrTenantNotFound
-			}
-			return err
-		}
-		if tenant.Type == TenantTypePlatform {
-			return ErrPlatformTenantProtected
-		}
-		var user User
-		if err := lockForUpdate(tx).First(&user, userID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrTenantUserNotAvailable
-			}
-			return err
-		}
-		if user.TenantId != tenantID || user.Status != common.UserStatusEnabled {
-			return ErrTenantUserNotAvailable
-		}
-		var member TenantMember
-		err := tx.Where("tenant_id = ? AND user_id = ?", tenantID, userID).First(&member).Error
-		if err == nil {
-			if member.Role == "owner" {
-				return ErrOwnerAlreadyAssigned
-			}
-			return tx.Model(&TenantMember{}).Where("id = ?", member.Id).Update("role", "owner").Error
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		return tx.Create(&TenantMember{TenantId: tenantID, UserId: userID, Role: "owner", CreatedAt: now}).Error
-	})
-}
-
 // RemoveTenantOwner removes an owner membership. An enabled tenant must always
-// retain at least one owner.
+// retain at least one owner. An owner without a bound email cannot sign in as
+// anything else once the membership is gone, so the account is disabled in the
+// same transaction.
 func RemoveTenantOwner(tenantID int64, userID int, operatorID int) error {
-	return DB.Transaction(func(tx *gorm.DB) error {
+	var disabledUserID int
+	err := DB.Transaction(func(tx *gorm.DB) error {
 		var tenant Tenant
 		if err := lockForUpdate(tx).First(&tenant, tenantID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1858,8 +1332,56 @@ func RemoveTenantOwner(tenantID int64, userID int, operatorID int) error {
 				return ErrLastOwnerRemoval
 			}
 		}
-		return tx.Where("id = ?", member.Id).Delete(&TenantMember{}).Error
+		var user User
+		if err := tx.Unscoped().First(&user, userID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrOwnerNotFound
+			}
+			return err
+		}
+		if err := tx.Where("id = ?", member.Id).Delete(&TenantMember{}).Error; err != nil {
+			return err
+		}
+		hasEmail := strings.TrimSpace(user.Email) != ""
+		if !hasEmail && user.NormalizedEmail != nil {
+			hasEmail = strings.TrimSpace(*user.NormalizedEmail) != ""
+		}
+		if hasEmail {
+			return nil
+		}
+		now := time.Now().Unix()
+		authVersion, err := IncrementUserAuthVersionWithTx(tx, user.Id)
+		if err != nil {
+			return err
+		}
+		if err := tx.Unscoped().Model(&User{}).Where("id = ?", user.Id).Updates(map[string]any{
+			"status":       common.UserStatusDisabled,
+			"auth_version": authVersion,
+		}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&UserSession{}).
+			Where("user_id = ? AND status = ?", user.Id, UserSessionStatusActive).
+			Updates(map[string]any{
+				"status":         UserSessionStatusRevoked,
+				"revoked_at":     now,
+				"revoked_reason": "tenant_owner_removed",
+			}).Error; err != nil {
+			return err
+		}
+		if _, err := DeleteUserAccessTokensWithTx(tx, user.Id); err != nil {
+			return err
+		}
+		disabledUserID = user.Id
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if disabledUserID > 0 {
+		_ = invalidateUserCache(disabledUserID)
+	}
+	return nil
 }
 
 // SettlementRuleItemInput describes one beneficiary share of a tenant default

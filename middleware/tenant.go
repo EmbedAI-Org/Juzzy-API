@@ -32,7 +32,6 @@ type TenantContext struct {
 	Purpose       string
 	GraceUntil    *int64
 	LocalPlatform bool
-	PendingSite   bool
 	Host          string
 	DomainID      int64
 	DomainStatus  string
@@ -100,39 +99,6 @@ func purposeForPath(path string) string {
 		return model.TenantDomainPurposeAPI
 	}
 	return model.TenantDomainPurposeSite
-}
-
-// isDisabledPathTenantActivationPath allows only the anonymous owner
-// invitation flow while a tenant is still disabled. Every other tenant path
-// remains rejected instead of falling back to the platform.
-func isDisabledPathTenantActivationPath(method, path string) bool {
-	for _, prefix := range []string{"/api/tenant/invitation", "/api/tenant-invitation", "/api/owner-invitation", "/api/tenant/owner-invitation"} {
-		if strings.HasPrefix(path, prefix) {
-			return true
-		}
-	}
-	return method == http.MethodGet && (path == "/owner-invitation" || path == "/owner-invitation/")
-}
-
-func isPendingActivationPath(method, path string) bool {
-	if method == http.MethodGet && path == "/api/status" {
-		return true
-	}
-	for _, prefix := range []string{"/api/tenant/invitation", "/api/tenant-invitation", "/api/owner-invitation", "/api/tenant/owner-invitation"} {
-		if strings.HasPrefix(path, prefix) {
-			return true
-		}
-	}
-	if path == "/api" || strings.HasPrefix(path, "/api/") {
-		return false
-	}
-	// A pending verified site host still serves the SPA shell and static
-	// assets so the invitation activation page can load in a browser; relay
-	// surface remains rejected.
-	if IsRelayPath(path) {
-		return false
-	}
-	return true
 }
 
 func isHealthPath(path string) bool {
@@ -298,7 +264,7 @@ func TenantResolver() gin.HandlerFunc {
 		}
 		host := model.NormalizeTenantHost(c.Request.Host)
 		if pathTenant := pathTenantFromRequest(c.Request); pathTenant != nil {
-			if pathTenant.Status != model.TenantStatusEnabled && !isDisabledPathTenantActivationPath(c.Request.Method, c.Request.URL.Path) {
+			if pathTenant.Status != model.TenantStatusEnabled {
 				writeTenantRejection(c, ErrTenantInactive)
 				return
 			}
@@ -323,10 +289,8 @@ func TenantResolver() gin.HandlerFunc {
 		if !usesDomains {
 			if tenant, rest, matched, pathErr := resolvePathTenant(c.Request.URL.Path); matched {
 				if pathErr != nil {
-					if !(errors.Is(pathErr, ErrTenantInactive) && isDisabledPathTenantActivationPath(c.Request.Method, rest)) {
-						writeTenantRejection(c, pathErr)
-						return
-					}
+					writeTenantRejection(c, pathErr)
+					return
 				}
 				applyPathTenant(c, tenant, rest, host)
 				return
@@ -357,10 +321,8 @@ func TenantResolver() gin.HandlerFunc {
 		if domain == nil || tenant.Type == model.TenantTypePlatform {
 			if pathTenant, rest, matched, pathErr := resolvePathTenant(c.Request.URL.Path); matched {
 				if pathErr != nil {
-					if !(errors.Is(pathErr, ErrTenantInactive) && isDisabledPathTenantActivationPath(c.Request.Method, rest)) {
-						writeTenantRejection(c, pathErr)
-						return
-					}
+					writeTenantRejection(c, pathErr)
+					return
 				}
 				applyPathTenant(c, pathTenant, rest, host)
 				return
@@ -387,13 +349,7 @@ func TenantResolver() gin.HandlerFunc {
 		ctx.ApiOrigin = tenantApiOrigin(tenant, domain)
 
 		if domain.Status == model.TenantDomainStatusPending {
-			if !isPendingActivationPath(c.Request.Method, c.Request.URL.Path) {
-				writeTenantRejection(c, ErrTenantDomainState)
-				return
-			}
-			ctx.PendingSite = true
-			SetTenantContext(c, ctx)
-			c.Next()
+			writeTenantRejection(c, ErrTenantDomainState)
 			return
 		}
 		requestPurpose := purposeForPath(c.Request.URL.Path)
@@ -458,10 +414,8 @@ func WrapTenantPathHandler(next http.Handler) http.Handler {
 			rest = "/"
 		}
 		if err != nil {
-			if !(errors.Is(err, ErrTenantInactive) && tenant != nil && isDisabledPathTenantActivationPath(r.Method, rest)) {
-				writePlainTenantRejection(w, err)
-				return
-			}
+			writePlainTenantRejection(w, err)
+			return
 		}
 		r2 := withPathTenant(r.Clone(r.Context()), tenant)
 		r2.URL.Path = rest

@@ -90,6 +90,33 @@ func TestReservedTenantCodesCoverWebRoutes(t *testing.T) {
 	}
 }
 
+func TestRemovedOwnerInvitationRoutesAreNotRegistered(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	outer := gin.New()
+	SetApiRouter(outer)
+
+	registered := map[string]bool{}
+	for _, route := range outer.Routes() {
+		registered[route.Method+" "+route.Path] = true
+	}
+	for _, removed := range []string{
+		"POST /api/admin/tenants/:id/owner-invitation",
+		"POST /api/admin/tenants/:id/owner-invitation/revoke",
+		"POST /api/admin/tenants/:id/owner-invitation/reissue",
+		"POST /api/admin/tenants/:id/members",
+		"POST /api/tenant/invitation/verify",
+		"POST /api/tenant/invitation/activate",
+	} {
+		assert.False(t, registered[removed], removed)
+	}
+	for _, kept := range []string{
+		"POST /api/admin/tenants/:id/owners",
+		"DELETE /api/admin/tenants/:id/members/:userId",
+	} {
+		assert.True(t, registered[kept], kept)
+	}
+}
+
 func TestIndexPageForTenantInjectsPathModeCode(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	indexPage := []byte("<html><head><title>Juzzy</title></head><body></body></html>")

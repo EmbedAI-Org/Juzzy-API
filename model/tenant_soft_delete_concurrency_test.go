@@ -46,9 +46,7 @@ func TestSoftDeleteTenantRejectsConcurrentUserInsert(t *testing.T) {
 		Prefix: "concurrency", RootDomain: "example.test",
 	})
 	require.NoError(t, err)
-	invitation, err := CreateOwnerInvitation(tenant.Id, "owner@example.test", 1)
-	require.NoError(t, err)
-	_, err = ActivateOwnerInvitation(tenant.Id, invitation.Token, "Str0ngPass!2026", invitation.SiteHost)
+	_, err = CreateTenantOwnerAccount(tenant.Id, "owner", "Str0ngPass!2026", 1)
 	require.NoError(t, err)
 
 	reached := make(chan struct{})

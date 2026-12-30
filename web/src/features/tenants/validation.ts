@@ -15,8 +15,6 @@ export const tenantValidationMessageKeys = {
   beneficiaryRequired: 'At least one beneficiary is required',
   ratioTotal: 'Beneficiary ratios must total 10000 bps (currently {{total}})',
   beneficiaryFields: 'Each new beneficiary needs a type and code',
-  emailRequired: 'Email is required',
-  emailInvalid: 'Enter a valid email address',
   ownerUsernameRequired: 'Username is required',
   ownerUsernameAt: 'Username must not contain @',
   ownerUsernameSpace: 'Username must not contain spaces',
@@ -158,12 +156,6 @@ export const settlementRuleSchema = z
   })
 
 export type SettlementRuleValues = z.infer<typeof settlementRuleSchema>
-
-export const ownerInvitationEmailSchema = z
-  .string()
-  .trim()
-  .min(1, tenantValidationMessageKeys.emailRequired)
-  .email(tenantValidationMessageKeys.emailInvalid)
 
 export const ownerActivationPasswordSchema = z
   .string()

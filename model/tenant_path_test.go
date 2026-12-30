@@ -3,7 +3,6 @@ package model
 import (
 	"testing"
 
-	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -78,33 +77,6 @@ func TestEnableTenantInPathModeWithoutDomains(t *testing.T) {
 	}).Error)
 	_, err = EnableTenant(tenant.Id)
 	assert.ErrorIs(t, err, ErrDomainPointerMismatch)
-}
-
-func TestOwnerInvitationUsesPathModeOriginWithoutDomains(t *testing.T) {
-	setupPlatformInitTest(t)
-	require.NoError(t, InitPlatformData())
-
-	oldAddress := system_setting.ServerAddress
-	system_setting.ServerAddress = "http://panel.test:3000/"
-	t.Cleanup(func() { system_setting.ServerAddress = oldAddress })
-
-	tenant, _, err := CreateTenant(CreateTenantInput{Code: "invite", Type: TenantTypeDistributor, Name: "Invite"})
-	require.NoError(t, err)
-
-	result, err := CreateOwnerInvitation(tenant.Id, "owner@invite.test", 1)
-	require.NoError(t, err)
-	assert.Empty(t, result.SiteHost)
-	assert.Equal(t, "http://panel.test:3000/invite", result.SiteOrigin)
-	assert.Equal(t, "/owner-invitation?token="+result.Token, result.ActivationPath)
-
-	verified, _, err := VerifyOwnerInvitation(tenant.Id, result.Token, "any.host")
-	require.NoError(t, err)
-	assert.Equal(t, "owner@invite.test", verified.NormalizedEmail)
-
-	user, err := ActivateOwnerInvitation(tenant.Id, result.Token, "Str0ngPass!2026", "any.host")
-	require.NoError(t, err)
-	assert.EqualValues(t, tenant.Id, user.TenantId)
-	assert.Equal(t, "owner@invite.test", user.Email)
 }
 
 func TestTenantContentMarkdownValidation(t *testing.T) {

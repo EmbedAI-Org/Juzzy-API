@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -70,11 +69,18 @@ func (f *tenantAdminFixture) newSubdomainTenant(t *testing.T, code, prefix strin
 
 func (f *tenantAdminFixture) createActiveOwner(t *testing.T, tenant *model.Tenant, email string) *model.User {
 	t.Helper()
-	result, err := model.CreateOwnerInvitation(tenant.Id, email, 1)
+	username := email
+	if idx := strings.Index(username, "@"); idx > 0 {
+		username = username[:idx]
+	}
+	if len(username) > 20 {
+		username = username[:20]
+	}
+	result, err := model.CreateTenantOwnerAccount(tenant.Id, username, "Str0ngPass!2026", 1)
 	require.NoError(t, err)
-	user, err := model.ActivateOwnerInvitation(tenant.Id, result.Token, "Str0ngPass!2026", result.SiteHost)
-	require.NoError(t, err)
-	return user
+	var user model.User
+	require.NoError(t, f.db.First(&user, result.UserId).Error)
+	return &user
 }
 
 func (f *tenantAdminFixture) addDefaultRule(t *testing.T, tenant *model.Tenant, ratios ...int) {
@@ -273,86 +279,6 @@ func TestDefaultSettlementRuleContinuity(t *testing.T) {
 	assert.ErrorIs(t, err, model.ErrTenantDefaultRuleRequired)
 }
 
-func TestOwnerInvitationLifecycle(t *testing.T) {
-	f := setupTenantAdminTest(t)
-	tenant := f.newSubdomainTenant(t, "invite", "invite")
-
-	result, err := model.CreateOwnerInvitation(tenant.Id, "Owner@Invite.Test", 1)
-	require.NoError(t, err)
-	require.NotEmpty(t, result.Token)
-	assert.NotEqual(t, result.Token, result.Invitation.TokenHash)
-	assert.Equal(t, "owner@invite.test", result.Invitation.NormalizedEmail)
-	assert.Equal(t, model.TenantOwnerInvitationStatusPending, result.Invitation.Status)
-	assert.Equal(t, common.UserStatusDisabled, result.User.Status)
-
-	// Wrong host is rejected.
-	_, _, err = model.VerifyOwnerInvitation(tenant.Id, result.Token, "other.example.test")
-	assert.ErrorIs(t, err, model.ErrOwnerInvitationHostMismatch)
-	_, err = model.ActivateOwnerInvitation(tenant.Id, result.Token, "Str0ngPass!2026", "other.example.test")
-	assert.ErrorIs(t, err, model.ErrOwnerInvitationHostMismatch)
-
-	// Reissue invalidates the previous token.
-	reissued, err := model.ReissueOwnerInvitation(tenant.Id, 1)
-	require.NoError(t, err)
-	require.NotEqual(t, result.Token, reissued.Token)
-	_, _, err = model.VerifyOwnerInvitation(tenant.Id, result.Token, result.SiteHost)
-	assert.ErrorIs(t, err, model.ErrOwnerInvitationNotPending)
-	_, _, err = model.VerifyOwnerInvitation(tenant.Id, reissued.Token, result.SiteHost)
-	require.NoError(t, err)
-
-	// Expired invitations are rejected.
-	require.NoError(t, f.db.Model(&model.TenantOwnerInvitation{}).Where("id = ?", reissued.Invitation.Id).Update("expires_at", time.Now().Unix()-1).Error)
-	_, _, err = model.VerifyOwnerInvitation(tenant.Id, reissued.Token, result.SiteHost)
-	assert.ErrorIs(t, err, model.ErrOwnerInvitationExpired)
-
-	// Fresh invitation can be revoked.
-	third, err := model.ReissueOwnerInvitation(tenant.Id, 1)
-	require.NoError(t, err)
-	affected, err := model.RevokeOwnerInvitation(tenant.Id)
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, affected)
-	_, _, err = model.VerifyOwnerInvitation(tenant.Id, third.Token, result.SiteHost)
-	assert.ErrorIs(t, err, model.ErrOwnerInvitationNotPending)
-
-	// Activate exactly once.
-	fourth, err := model.ReissueOwnerInvitation(tenant.Id, 1)
-	require.NoError(t, err)
-	activated, err := model.ActivateOwnerInvitation(tenant.Id, fourth.Token, "Str0ngPass!2026", result.SiteHost)
-	require.NoError(t, err)
-	assert.Equal(t, common.UserStatusEnabled, activated.Status)
-	_, err = model.ActivateOwnerInvitation(tenant.Id, fourth.Token, "Str0ngPass!2026", result.SiteHost)
-	assert.ErrorIs(t, err, model.ErrOwnerInvitationNotPending)
-	_, _, err = model.VerifyOwnerInvitation(tenant.Id, fourth.Token, result.SiteHost)
-	assert.ErrorIs(t, err, model.ErrOwnerInvitationNotPending)
-}
-
-func TestInvitationConcurrentActivate(t *testing.T) {
-	f := setupTenantAdminTest(t)
-	tenant := f.newSubdomainTenant(t, "concurrent", "concurrent")
-	result, err := model.CreateOwnerInvitation(tenant.Id, "race@concurrent.test", 1)
-	require.NoError(t, err)
-
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	successes := 0
-	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if _, err := model.ActivateOwnerInvitation(tenant.Id, result.Token, "Str0ngPass!2026", result.SiteHost); err == nil {
-				mu.Lock()
-				successes++
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-	assert.Equal(t, 1, successes)
-	var accepted int64
-	require.NoError(t, f.db.Model(&model.TenantOwnerInvitation{}).Where("tenant_id = ? AND status = ?", tenant.Id, model.TenantOwnerInvitationStatusAccepted).Count(&accepted).Error)
-	assert.EqualValues(t, 1, accepted)
-}
-
 func TestDomainVerificationFlowAndRelease(t *testing.T) {
 	f := setupTenantAdminTest(t)
 	tenant, _, err := model.CreateTenant(model.CreateTenantInput{
@@ -417,27 +343,18 @@ func TestDomainVerificationFlowAndRelease(t *testing.T) {
 	assert.Equal(t, model.TenantDomainStatusActive, activeSite.Status)
 }
 
-func TestAssignOtherTenantUserRejectedAndOwnerConstraints(t *testing.T) {
+func TestOwnerRemovalConstraints(t *testing.T) {
 	f := setupTenantAdminTest(t)
 	first := f.newSubdomainTenant(t, "first", "first")
-	second := f.newSubdomainTenant(t, "second", "second")
 	owner := f.createActiveOwner(t, first, "owner@first.test")
-	f.createActiveOwner(t, second, "owner@second.test")
-
-	err := model.AssignTenantOwner(second.Id, owner.Id, 1)
-	assert.ErrorIs(t, err, model.ErrTenantUserNotAvailable)
-
-	extra := model.User{TenantId: first.Id, Username: "extra", DisplayName: "extra", Email: "extra@first.test", NormalizedEmail: strPtr("extra@first.test"), Password: "hash", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "extra-aff"}
-	require.NoError(t, f.db.Create(&extra).Error)
-	require.NoError(t, model.AssignTenantOwner(first.Id, extra.Id, 1))
-	err = model.AssignTenantOwner(first.Id, extra.Id, 1)
-	assert.ErrorIs(t, err, model.ErrOwnerAlreadyAssigned)
+	extra, err := model.CreateTenantOwnerAccount(first.Id, "extra", "Str0ngPass!2026", 1)
+	require.NoError(t, err)
 
 	f.addDefaultRule(t, first, 10000)
 	_, err = model.EnableTenant(first.Id)
 	require.NoError(t, err)
 	// Last owner cannot be removed while enabled.
-	err = model.RemoveTenantOwner(first.Id, extra.Id, 1)
+	err = model.RemoveTenantOwner(first.Id, extra.UserId, 1)
 	require.NoError(t, err)
 	err = model.RemoveTenantOwner(first.Id, owner.Id, 1)
 	assert.ErrorIs(t, err, model.ErrLastOwnerRemoval)
@@ -511,7 +428,6 @@ func TestSoftDeleteGating(t *testing.T) {
 
 	require.NoError(t, f.db.Create(&model.UserSession{SID: "softdel-sid", UserID: owner.Id, TenantId: tenant.Id, Version: 1, UserAuthVersion: 1, Status: model.UserSessionStatusActive, RefreshHash: "hash", ExpiresAt: now + 3600}).Error)
 	require.NoError(t, f.db.Create(&model.Token{UserId: owner.Id, TenantId: tenant.Id, Key: "softdel-key", Name: "k", Status: common.TokenStatusEnabled, CreatedTime: now, AccessedTime: now}).Error)
-	require.NoError(t, f.db.Create(&model.TenantOwnerInvitation{TenantId: tenant.Id, UserId: owner.Id, NormalizedEmail: "owner@softdel.test", TokenHash: "pending-hash", ExpiresAt: now + 100, Status: model.TenantOwnerInvitationStatusPending, CreatedRootId: 1, Version: 1}).Error)
 
 	require.NoError(t, model.SoftDeleteTenant(tenant.Id, 1))
 	_, err = model.GetTenantById(tenant.Id)
@@ -536,9 +452,6 @@ func TestSoftDeleteGating(t *testing.T) {
 	var tokenCount int64
 	require.NoError(t, f.db.Model(&model.Token{}).Where("user_id = ?", owner.Id).Count(&tokenCount).Error)
 	assert.Zero(t, tokenCount)
-	var invitation model.TenantOwnerInvitation
-	require.NoError(t, f.db.First(&invitation, "token_hash = ?", "pending-hash").Error)
-	assert.Equal(t, model.TenantOwnerInvitationStatusRevoked, invitation.Status)
 }
 
 func strPtr(s string) *string { return &s }

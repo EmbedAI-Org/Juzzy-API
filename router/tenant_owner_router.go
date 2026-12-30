@@ -11,15 +11,8 @@ import (
 
 // registerTenantOwnerRoutes mounts the tenant console API. Only accounts that
 // are tenant members with role "owner" in the entry tenant reach the dashboard
-// handlers; pending-site invitation verification stays anonymous.
+// handlers.
 func registerTenantOwnerRoutes(apiRouter *gin.RouterGroup) {
-	invitation := apiRouter.Group("/tenant/invitation")
-	invitation.Use(middleware.PreAuthOriginGuard(), middleware.CriticalRateLimit(), middleware.DisableCache())
-	{
-		invitation.POST("/verify", controller.VerifyTenantOwnerInvitation)
-		invitation.POST("/activate", controller.ActivateTenantOwnerInvitation)
-	}
-
 	tenant := apiRouter.Group("/tenant")
 	tenant.Use(middleware.DisableCache(), middleware.TenantOwnerAuth())
 	{

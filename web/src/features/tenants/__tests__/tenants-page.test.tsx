@@ -17,6 +17,7 @@ import { Tenants } from '../index'
 const listTenants = vi.fn()
 const getTenantDetail = vi.fn()
 const createTenantOwner = vi.fn()
+const removeTenantOwner = vi.fn()
 const upsertSettlementRule = vi.fn()
 const bindTenantDomain = vi.fn()
 const getPlatformTenantBrand = vi.fn()
@@ -35,13 +36,9 @@ vi.mock('../api', () => ({
   confirmDomainVerification: vi.fn(),
   releaseTenantDomain: vi.fn(),
   transferTenantDomain: vi.fn(),
-  createOwnerInvitation: vi.fn(),
-  revokeOwnerInvitation: vi.fn(),
-  reissueOwnerInvitation: vi.fn(),
   upsertSettlementRule: (...args: unknown[]) => upsertSettlementRule(...args),
   createTenantOwner: (...args: unknown[]) => createTenantOwner(...args),
-  assignTenantOwner: vi.fn(),
-  removeTenantOwner: vi.fn(),
+  removeTenantOwner: (...args: unknown[]) => removeTenantOwner(...args),
   getPlatformTenantBrand: (...args: unknown[]) =>
     getPlatformTenantBrand(...args),
   updatePlatformTenantBrand: (...args: unknown[]) =>
@@ -190,6 +187,60 @@ describe('Tenants admin page', () => {
         password: 'Str0ngPass!2026',
       })
     )
+    expect(await screen.findByText('Owner account created')).toBeVisible()
+    expect(screen.getAllByText(/\/acme\/sign-in/).length).toBeGreaterThan(0)
+  })
+
+  it('removes an email-less owner only after confirming the account will be disabled', async () => {
+    const user = userEvent.setup()
+    removeTenantOwner.mockResolvedValue(undefined)
+    getTenantDetail.mockResolvedValue({
+      tenant: {
+        id: 2,
+        code: 'acme',
+        type: 'distributor',
+        name: 'Acme',
+        platform_name: 'Acme',
+        logo_url: '',
+        status: 0,
+        active_domain_id: null,
+        active_api_domain_id: null,
+        brand_config: '',
+        created_at: 0,
+        updated_at: 0,
+      },
+      domains: [],
+      members: [
+        {
+          id: 1,
+          tenant_id: 2,
+          user_id: 7,
+          role: 'owner',
+          username: 'owner1',
+          email: '',
+          status: 1,
+        },
+      ],
+    })
+    renderTenants()
+    await user.click(await screen.findByText('Acme'))
+
+    expect(await screen.findByText(/\/acme\/sign-in/)).toBeVisible()
+    expect(screen.queryByPlaceholderText('Owner email')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Assign Owner' })).toBeNull()
+
+    const ownersCard = screen
+      .getByText('Owners')
+      .closest('[data-slot="card"]') as HTMLElement
+    await user.click(
+      within(ownersCard).getByRole('button', { name: 'Remove' })
+    )
+    expect(
+      await screen.findByText(/This owner has no email/)
+    ).toBeVisible()
+    const confirmButtons = screen.getAllByRole('button', { name: 'Remove' })
+    await user.click(confirmButtons.at(-1) as HTMLElement)
+    await waitFor(() => expect(removeTenantOwner).toHaveBeenCalledWith(2, 7))
   })
 
   it('rejects an owner username containing @ before calling the API', async () => {

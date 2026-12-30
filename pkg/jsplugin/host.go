@@ -55,7 +55,6 @@ var reservedRouteNamespaces = []string{
 	"/task-plugins",
 	"/tenant",
 	"/tenants",
-	"/owner-invitation",
 	"/usage-logs",
 	"/users",
 	"/wallet",

@@ -71,7 +71,6 @@ func (f *resolverFixture) router(t *testing.T) (*gin.Engine, *TenantContext) {
 	router.Any("/v1/*path", handler)
 	router.GET("/health", handler)
 	router.GET("/", handler)
-	router.GET("/owner-invitation", handler)
 	router.GET("/assets/*path", handler)
 	_ = &capturedOK
 	return router, &captured
@@ -118,22 +117,17 @@ func TestResolverRejectsTenantHeader(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, response.Code)
 }
 
-func TestResolverPendingSiteLimitsRoutes(t *testing.T) {
+func TestResolverPendingSiteRejectsAllRoutes(t *testing.T) {
 	f := setupResolverFixture(t)
 	now := time.Now().Unix()
 	pending := &model.TenantDomain{TenantId: &f.tenant.Id, Host: "pending.example.com", PublicOrigin: "https://pending.example.com", Purpose: model.TenantDomainPurposeSite, Status: model.TenantDomainStatusPending, DomainVerifiedAt: &now, Version: 1}
 	require.NoError(t, f.db.Create(pending).Error)
-	router, ctx := f.router(t)
+	router, _ := f.router(t)
 
-	assert.Equal(t, http.StatusOK, serveResolver(t, router, http.MethodGet, "pending.example.com", "/api/status", nil).Code)
-	assert.True(t, ctx.PendingSite)
-	assert.Equal(t, http.StatusForbidden, serveResolver(t, router, http.MethodGet, "pending.example.com", "/api/setup", nil).Code)
+	for _, path := range []string{"/api/status", "/api/setup", "/v1/models", "/", "/assets/app.js", "/v1/chat/completions"} {
+		assert.Equal(t, http.StatusForbidden, serveResolver(t, router, http.MethodGet, "pending.example.com", path, nil).Code, path)
+	}
 	assert.Equal(t, http.StatusForbidden, serveResolver(t, router, http.MethodPost, "pending.example.com", "/api/user/login", nil).Code)
-	assert.Equal(t, http.StatusForbidden, serveResolver(t, router, http.MethodGet, "pending.example.com", "/v1/models", nil).Code)
-	assert.Equal(t, http.StatusOK, serveResolver(t, router, http.MethodGet, "pending.example.com", "/", nil).Code)
-	assert.Equal(t, http.StatusOK, serveResolver(t, router, http.MethodGet, "pending.example.com", "/owner-invitation", nil).Code)
-	assert.Equal(t, http.StatusOK, serveResolver(t, router, http.MethodGet, "pending.example.com", "/assets/app.js", nil).Code)
-	assert.Equal(t, http.StatusForbidden, serveResolver(t, router, http.MethodGet, "pending.example.com", "/v1/chat/completions", nil).Code)
 
 	unverified := &model.TenantDomain{TenantId: &f.tenant.Id, Host: "unverified.example.com", PublicOrigin: "https://unverified.example.com", Purpose: model.TenantDomainPurposeSite, Status: model.TenantDomainStatusPending, Version: 1}
 	require.NoError(t, f.db.Create(unverified).Error)

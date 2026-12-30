@@ -32,8 +32,6 @@ func writeTenantOwnerError(c *gin.Context, err error) {
 		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantRedemptionNotInvalidatable):
 		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
-	case errors.Is(err, model.ErrOwnerInvitationNotFound):
-		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
 	default:
 		writeTenantAdminError(c, err)
 	}
@@ -545,43 +543,4 @@ func CreateTenantChannel(c *gin.Context) {
 		return
 	}
 	writeTenantOwnerError(c, model.ErrTenantChannelNotImplemented)
-}
-
-func VerifyTenantOwnerInvitation(c *gin.Context) {
-	tenantID := tenantEntryID(c)
-	var payload struct {
-		Token string `json:"token"`
-	}
-	if err := common.DecodeJson(c.Request.Body, &payload); err != nil || strings.TrimSpace(payload.Token) == "" {
-		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrOwnerInvitationNotFound.Error()))
-		return
-	}
-	invitation, user, err := model.VerifyOwnerInvitation(tenantID, payload.Token, c.Request.Host)
-	if err != nil {
-		writeTenantOwnerError(c, err)
-		return
-	}
-	common.ApiSuccess(c, gin.H{
-		"email":      invitation.NormalizedEmail,
-		"username":   user.Username,
-		"expires_at": invitation.ExpiresAt,
-	})
-}
-
-func ActivateTenantOwnerInvitation(c *gin.Context) {
-	tenantID := tenantEntryID(c)
-	var payload struct {
-		Token    string `json:"token"`
-		Password string `json:"password"`
-	}
-	if err := common.DecodeJson(c.Request.Body, &payload); err != nil || strings.TrimSpace(payload.Token) == "" {
-		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrOwnerInvitationNotFound.Error()))
-		return
-	}
-	user, err := model.ActivateOwnerInvitation(tenantID, payload.Token, payload.Password, c.Request.Host)
-	if err != nil {
-		writeTenantOwnerError(c, err)
-		return
-	}
-	common.ApiSuccess(c, gin.H{"username": user.Username, "email": user.Email})
 }

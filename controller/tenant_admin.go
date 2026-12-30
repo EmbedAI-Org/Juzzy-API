@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
@@ -42,22 +41,14 @@ var tenantTranslatedErrors = []error{
 	model.ErrTenantDomainChallengeExpired,
 	model.ErrTenantDomainChallengeInvalid,
 	model.ErrTenantDomainInUse,
-	model.ErrOwnerInvitationNotFound,
-	model.ErrOwnerInvitationNotPending,
-	model.ErrOwnerInvitationExpired,
-	model.ErrOwnerInvitationHostMismatch,
-	model.ErrOwnerAlreadyAssigned,
 	model.ErrOwnerNotFound,
 	model.ErrLastOwnerRemoval,
-	model.ErrTenantUserNotAvailable,
-	model.ErrOwnerEmailInUse,
 	model.ErrOwnerUsernameInvalid,
 	model.ErrOwnerUsernameInUse,
 	common.ErrAccountPasswordLength,
 	common.ErrPasswordLegacyLimit,
 	model.ErrSettlementRuleInvalid,
 	model.ErrSettlementRuleContinuity,
-	model.ErrTenantSiteDomainRequired,
 	model.ErrTenantOwnerRequired,
 	model.ErrTenantDefaultRuleRequired,
 	model.ErrTenantAlreadyEnabled,
@@ -109,7 +100,7 @@ func tenantErrorMessage(err error) error {
 func writeTenantAdminError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, model.ErrTenantNotFound), errors.Is(err, model.ErrDomainNotFound),
-		errors.Is(err, model.ErrOwnerInvitationNotFound), errors.Is(err, model.ErrOwnerNotFound):
+		errors.Is(err, model.ErrOwnerNotFound):
 		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrPlatformTenantProtected), errors.Is(err, model.ErrTenantBrandPlatformOnly),
 		errors.Is(err, model.ErrTenantBrandRootOnly):
@@ -120,24 +111,21 @@ func writeTenantAdminError(c *gin.Context, err error) {
 		errors.Is(err, model.ErrTenantHasActiveUsers), errors.Is(err, model.ErrTenantHasBalance),
 		errors.Is(err, model.ErrTenantHasUnsettledAccounting),
 		errors.Is(err, model.ErrTenantDomainInUse), errors.Is(err, model.ErrDomainVersionConflict),
-		errors.Is(err, model.ErrOwnerInvitationNotPending), errors.Is(err, model.ErrOwnerAlreadyAssigned),
 		errors.Is(err, model.ErrOwnerUsernameInUse):
 		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantCodeInvalid), errors.Is(err, model.ErrTenantCodeReserved), errors.Is(err, model.ErrTenantTypeInvalid),
 		errors.Is(err, model.ErrTenantDomainInvalid), errors.Is(err, model.ErrDomainOwnershipMismatch),
 		errors.Is(err, model.ErrDomainPurposeInvalid), errors.Is(err, model.ErrDomainNotVerified),
 		errors.Is(err, model.ErrDomainPointerMismatch), errors.Is(err, model.ErrDomainNotTransferable),
-		errors.Is(err, model.ErrPlatformDomainImmutable), errors.Is(err, model.ErrOwnerInvitationExpired),
+		errors.Is(err, model.ErrPlatformDomainImmutable),
 		errors.Is(err, model.ErrTenantDomainChallengeExpired), errors.Is(err, model.ErrTenantDomainChallengeInvalid),
-		errors.Is(err, model.ErrOwnerInvitationHostMismatch), errors.Is(err, model.ErrTenantUserNotAvailable),
-		errors.Is(err, model.ErrOwnerEmailInUse), errors.Is(err, model.ErrOwnerUsernameInvalid),
+		errors.Is(err, model.ErrOwnerUsernameInvalid),
 		errors.Is(err, common.ErrAccountPasswordLength), errors.Is(err, common.ErrPasswordLegacyLimit),
 		errors.Is(err, model.ErrLastOwnerRemoval),
 		errors.Is(err, model.ErrSettlementRuleInvalid), errors.Is(err, model.ErrSettlementRuleContinuity),
 		errors.Is(err, model.ErrTenantSettingUnsafeContent), errors.Is(err, model.ErrTenantSettingPlatformNameRequired),
-		errors.Is(err, model.ErrTenantSiteDomainRequired), errors.Is(err, model.ErrTenantOwnerRequired),
-		errors.Is(err, model.ErrTenantDefaultRuleRequired), errors.Is(err, model.ErrTenantAlreadyEnabled),
-		errors.Is(err, model.ErrOwnerInvitationExpired):
+		errors.Is(err, model.ErrTenantOwnerRequired),
+		errors.Is(err, model.ErrTenantDefaultRuleRequired), errors.Is(err, model.ErrTenantAlreadyEnabled):
 		common.ApiErrorStatus(c, http.StatusBadRequest, tenantErrorMessage(err))
 	default:
 		common.ApiError(c, tenantErrorMessage(err))
@@ -352,43 +340,6 @@ func TransferTenantDomain(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"domain_id": req.DomainID, "to_tenant_id": id})
 }
 
-// applyPathModeInvitationOrigin points the invitation link at the public
-// origin the Root console is being served from (plus /<code>) when the tenant
-// has no verified site domain, matching how other tenant links are shown.
-func applyPathModeInvitationOrigin(c *gin.Context, tenantID int64, result *model.OwnerInvitationResult) {
-	if result == nil || result.SiteHost != "" {
-		return
-	}
-	tenant, err := model.GetTenantById(tenantID)
-	if err != nil || tenant.Code == "" {
-		return
-	}
-	if origin, ok := middleware.TenantPublicOriginForRequest(c); ok && origin != "" {
-		result.SiteOrigin = strings.TrimRight(origin, "/") + "/" + tenant.Code
-	}
-}
-
-func CreateTenantOwnerInvitation(c *gin.Context) {
-	id, ok := parseTenantIDParam(c)
-	if !ok {
-		return
-	}
-	var req struct {
-		Email string `json:"email"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Email) == "" {
-		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid parameters"))
-		return
-	}
-	result, err := model.CreateOwnerInvitation(id, req.Email, c.GetInt("id"))
-	if err != nil {
-		writeTenantAdminError(c, err)
-		return
-	}
-	applyPathModeInvitationOrigin(c, id, result)
-	common.ApiSuccess(c, result)
-}
-
 func CreateTenantOwner(c *gin.Context) {
 	id, ok := parseTenantIDParam(c)
 	if !ok {
@@ -408,38 +359,10 @@ func CreateTenantOwner(c *gin.Context) {
 		return
 	}
 	recordManageAudit(c, "tenant.owner_create", map[string]any{
-		"tenant_id":           id,
-		"user_id":             result.UserId,
-		"username":            result.Username,
-		"revoked_invitations": result.RevokedInvitations,
+		"tenant_id": id,
+		"user_id":   result.UserId,
+		"username":  result.Username,
 	})
-	common.ApiSuccess(c, result)
-}
-
-func RevokeTenantOwnerInvitation(c *gin.Context) {
-	id, ok := parseTenantIDParam(c)
-	if !ok {
-		return
-	}
-	affected, err := model.RevokeOwnerInvitation(id)
-	if err != nil {
-		writeTenantAdminError(c, err)
-		return
-	}
-	common.ApiSuccess(c, gin.H{"revoked": affected})
-}
-
-func ReissueTenantOwnerInvitation(c *gin.Context) {
-	id, ok := parseTenantIDParam(c)
-	if !ok {
-		return
-	}
-	result, err := model.ReissueOwnerInvitation(id, c.GetInt("id"))
-	if err != nil {
-		writeTenantAdminError(c, err)
-		return
-	}
-	applyPathModeInvitationOrigin(c, id, result)
 	common.ApiSuccess(c, result)
 }
 
@@ -459,25 +382,6 @@ func UpsertTenantDefaultSettlementRule(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, rule)
-}
-
-func AssignTenantOwner(c *gin.Context) {
-	id, ok := parseTenantIDParam(c)
-	if !ok {
-		return
-	}
-	var req struct {
-		UserID int `json:"user_id"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || req.UserID <= 0 {
-		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("invalid parameters"))
-		return
-	}
-	if err := model.AssignTenantOwner(id, req.UserID, c.GetInt("id")); err != nil {
-		writeTenantAdminError(c, err)
-		return
-	}
-	common.ApiSuccess(c, gin.H{"tenant_id": id, "user_id": req.UserID})
 }
 
 func RemoveTenantOwner(c *gin.Context) {

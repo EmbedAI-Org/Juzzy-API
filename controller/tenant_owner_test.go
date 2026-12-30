@@ -359,30 +359,3 @@ func TestGetStatusPathModeReturnsTenantCodeAndAddresses(t *testing.T) {
 	assert.Equal(t, "http://panel.test:3000/pathtenant", wrapper.Data["api_origin"])
 	_ = f
 }
-
-func TestCreateOwnerInvitationUsesRequestOriginInPathMode(t *testing.T) {
-	setupTenantAdminTest(t)
-	tenant, _, err := model.CreateTenant(model.CreateTenantInput{
-		Code: "invitepath", Type: model.TenantTypeDistributor, Name: "Invite Path",
-	})
-	require.NoError(t, err)
-
-	gin.SetMode(gin.TestMode)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodPost, "http://panel.test:3000/api/admin/tenants/1/owner-invitations", strings.NewReader(`{"email":"owner@invitepath.test"}`))
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Request.Host = "panel.test:3000"
-	c.Params = gin.Params{{Key: "id", Value: fmt.Sprintf("%d", tenant.Id)}}
-	c.Set("id", 1)
-	CreateTenantOwnerInvitation(c)
-	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-
-	var wrapper struct {
-		Data model.OwnerInvitationResult `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &wrapper))
-	assert.Empty(t, wrapper.Data.SiteHost)
-	assert.Equal(t, "http://panel.test:3000/invitepath", wrapper.Data.SiteOrigin)
-	assert.Equal(t, "/owner-invitation?token="+wrapper.Data.Token, wrapper.Data.ActivationPath)
-}

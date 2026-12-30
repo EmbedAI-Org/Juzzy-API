@@ -45,8 +45,6 @@ func pathModeEngine() *gin.Engine {
 	engine.Any("/api/setup", handler)
 	engine.Any("/setup", handler)
 	engine.Any("/fast", handler)
-	engine.GET("/owner-invitation", handler)
-	engine.Any("/api/tenant/invitation/*path", handler)
 	engine.Any("/v1/*path", handler)
 	engine.GET("/health", func(c *gin.Context) { c.Status(http.StatusOK) })
 	engine.NoRoute(handler)
@@ -130,25 +128,22 @@ func TestPathModeRejectsDisabledTenantWithoutFallback(t *testing.T) {
 		assert.Equal(t, "TENANT_INACTIVE", body["code"], path)
 	}
 
-	// The anonymous owner invitation flow remains reachable while disabled;
-	// every other tenant route stays rejected rather than falling back.
-	response := serveWrapped(t, engine, "localhost:3000", "/acme/owner-invitation?token=abc", nil)
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	var body map[string]any
-	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
-	assert.EqualValues(t, f.tenant.Id, body["tenant_id"])
-	assert.Equal(t, "acme", body["code"])
-	assert.Equal(t, true, body["path_mode"])
-	assert.Equal(t, "/owner-invitation", body["path"])
-
-	response = serveWrappedMethod(t, engine, http.MethodPost, "localhost:3000", "/acme/api/tenant/invitation/verify", nil)
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
-	assert.EqualValues(t, f.tenant.Id, body["tenant_id"])
-	assert.Equal(t, "/api/tenant/invitation/verify", body["path"])
-
-	response = serveWrapped(t, engine, "localhost:3000", "/acme/api/tenant/settings", nil)
-	assert.Equal(t, http.StatusForbidden, response.Code)
+	// Removed invitation and console routes stay rejected while disabled rather
+	// than falling back to the platform.
+	for _, path := range []string{"/acme/owner-invitation?token=abc", "/acme/api/tenant/settings"} {
+		response := serveWrapped(t, engine, "localhost:3000", path, nil)
+		assert.Equal(t, http.StatusForbidden, response.Code, path)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body), path)
+		assert.Equal(t, "TENANT_INACTIVE", body["code"], path)
+	}
+	for _, path := range []string{"/acme/api/tenant/invitation/verify", "/acme/api/tenant/invitation/activate"} {
+		response := serveWrappedMethod(t, engine, http.MethodPost, "localhost:3000", path, nil)
+		assert.Equal(t, http.StatusForbidden, response.Code, path)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body), path)
+		assert.Equal(t, "TENANT_INACTIVE", body["code"], path)
+	}
 }
 
 func TestPathModeWorksOnPlatformDomainButNotTenantDomain(t *testing.T) {

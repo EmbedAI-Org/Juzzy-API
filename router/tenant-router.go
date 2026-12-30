@@ -26,11 +26,7 @@ func registerTenantAdminRoutes(apiRouter *gin.RouterGroup) {
 		admin.POST("/:id/domains/release", controller.ReleaseTenantDomain)
 		admin.POST("/:id/domains/transfer", controller.TransferTenantDomain)
 		admin.POST("/:id/owners", controller.CreateTenantOwner)
-		admin.POST("/:id/owner-invitation", controller.CreateTenantOwnerInvitation)
-		admin.POST("/:id/owner-invitation/revoke", controller.RevokeTenantOwnerInvitation)
-		admin.POST("/:id/owner-invitation/reissue", controller.ReissueTenantOwnerInvitation)
 		admin.POST("/:id/settlement-rule", controller.UpsertTenantDefaultSettlementRule)
-		admin.POST("/:id/members", controller.AssignTenantOwner)
 		admin.DELETE("/:id/members/:userId", controller.RemoveTenantOwner)
 	}
 }
