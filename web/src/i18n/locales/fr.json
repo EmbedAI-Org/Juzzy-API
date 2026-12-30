@@ -8123,6 +8123,8 @@
     "Enter an amount with at most 2 decimal places": "Veuillez saisir un montant avec au maximum 2 décimales",
     "Redemption successful! Repaid debt: {{repaid}}, credited to wallet: {{wallet}}": "Échange réussi ! Dette remboursée : {{repaid}}, crédité au portefeuille : {{wallet}}",
     "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.": "Le paiement et les codes prépayés sont verrouillés jusqu'à ce que l'administrateur root confirme les conditions de conformité.",
-    "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "Cette confirmation débloque les fonctionnalités de paiement et de codes prépayés. Veuillez lire attentivement les déclarations."
+    "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "Cette confirmation débloque les fonctionnalités de paiement et de codes prépayés. Veuillez lire attentivement les déclarations.",
+    "Amount (CNY)": "Montant (CNY)",
+    "Enter a positive CNY amount with at most 2 decimal places": "Veuillez saisir un montant positif en CNY avec au maximum 2 décimales"
   }
 }

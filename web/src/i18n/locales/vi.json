@@ -8123,6 +8123,8 @@
     "Enter an amount with at most 2 decimal places": "Vui lòng nhập số tiền có tối đa 2 chữ số thập phân",
     "Redemption successful! Repaid debt: {{repaid}}, credited to wallet: {{wallet}}": "Quy đổi thành công! Đã bù trừ nợ: {{repaid}}, cộng vào ví: {{wallet}}",
     "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.": "Thanh toán và mã quy đổi trả trước bị khóa cho đến khi quản trị viên root xác nhận điều khoản tuân thủ.",
-    "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "Xác nhận này sẽ mở khóa tính năng thanh toán và mã quy đổi trả trước. Vui lòng đọc kỹ các tuyên bố sau."
+    "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "Xác nhận này sẽ mở khóa tính năng thanh toán và mã quy đổi trả trước. Vui lòng đọc kỹ các tuyên bố sau.",
+    "Amount (CNY)": "Số tiền (CNY)",
+    "Enter a positive CNY amount with at most 2 decimal places": "Vui lòng nhập số tiền CNY dương có tối đa 2 chữ số thập phân"
   }
 }

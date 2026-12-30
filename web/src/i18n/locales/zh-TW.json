@@ -8123,6 +8123,8 @@
     "Enter an amount with at most 2 decimal places": "請輸入最多兩位小數的金額",
     "Redemption successful! Repaid debt: {{repaid}}, credited to wallet: {{wallet}}": "兌換成功！自動抵債：{{repaid}}，實際入錢包：{{wallet}}",
     "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.": "在超級管理員確認合規條款前，支付與預付兌換碼功能處於鎖定狀態。",
-    "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "確認後將解鎖支付與預付兌換碼功能，請仔細閱讀以下聲明。"
+    "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "確認後將解鎖支付與預付兌換碼功能，請仔細閱讀以下聲明。",
+    "Amount (CNY)": "金額（元）",
+    "Enter a positive CNY amount with at most 2 decimal places": "請輸入大於 0 且最多兩位小數的人民幣金額"
   }
 }

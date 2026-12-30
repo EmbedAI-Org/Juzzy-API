@@ -8123,6 +8123,8 @@
     "Enter an amount with at most 2 decimal places": "Введите сумму не более чем с 2 знаками после запятой",
     "Redemption successful! Repaid debt: {{repaid}}, credited to wallet: {{wallet}}": "Погашение успешно! Погашен долг: {{repaid}}, зачислено в кошелек: {{wallet}}",
     "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.": "Оплата и предоплаченные коды заблокированы, пока корневой администратор не подтвердит условия соответствия.",
-    "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "Это подтверждение разблокирует функции оплаты и предоплаченных кодов. Пожалуйста, внимательно прочитайте положения."
+    "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "Это подтверждение разблокирует функции оплаты и предоплаченных кодов. Пожалуйста, внимательно прочитайте положения.",
+    "Amount (CNY)": "Сумма (CNY)",
+    "Enter a positive CNY amount with at most 2 decimal places": "Введите положительную сумму в CNY не более чем с 2 знаками после запятой"
   }
 }

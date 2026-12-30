@@ -40,6 +40,37 @@ import {
   updateCompensationLimits,
 } from '../admin-api'
 
+const QUOTA_PER_MINOR = 5000
+const MAX_COMPENSATION_MINOR = Math.floor(
+  Number.MAX_SAFE_INTEGER / QUOTA_PER_MINOR
+)
+
+function parsePositiveCnyToMinor(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) {
+    return null
+  }
+  const [yuanPart, fracPart = ''] = trimmed.split('.')
+  const minor = Number(yuanPart) * 100 + Number(fracPart.padEnd(2, '0'))
+  if (
+    !Number.isSafeInteger(minor) ||
+    minor <= 0 ||
+    minor > MAX_COMPENSATION_MINOR
+  ) {
+    return null
+  }
+  return minor
+}
+
+function formatQuotaAsCny(quota: number): string {
+  const sign = quota < 0 ? '-' : ''
+  const abs = Math.abs(Math.trunc(quota))
+  const minor = Math.round(abs / QUOTA_PER_MINOR)
+  const yuan = Math.floor(minor / 100)
+  const fen = String(minor % 100).padStart(2, '0')
+  return `${sign}¥${yuan}.${fen}`
+}
+
 export function RootWalletAdmin() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -50,7 +81,7 @@ export function RootWalletAdmin() {
   const [monthlyLimit, setMonthlyLimit] = useState('')
   const [compTenant, setCompTenant] = useState('')
   const [compUser, setCompUser] = useState('')
-  const [compQuota, setCompQuota] = useState('')
+  const [compAmountCny, setCompAmountCny] = useState('')
   const [compReason, setCompReason] = useState('')
   const [reconcileTenant, setReconcileTenant] = useState('')
   const [reconcileUser, setReconcileUser] = useState('')
@@ -100,7 +131,7 @@ export function RootWalletAdmin() {
     }) => issueManualCompensation(payload),
     onSuccess: async () => {
       toast.success(t('Compensation issued'))
-      setCompQuota('')
+      setCompAmountCny('')
       setCompReason('')
       await refresh()
     },
@@ -155,7 +186,7 @@ export function RootWalletAdmin() {
             <p className='text-muted-foreground text-xs'>
               {t('Current limits')}: {limits.single_limit_minor} /{' '}
               {limits.monthly_limit_minor} ({t('minor units')}) ·{' '}
-              {t('Used this month')}: {limits.used_quota}
+              {t('Used this month')}: {formatQuotaAsCny(limits.used_quota)}
             </p>
           ) : null}
           <div className='flex flex-wrap items-end gap-2'>
@@ -232,12 +263,13 @@ export function RootWalletAdmin() {
               />
             </div>
             <div className='space-y-1'>
-              <Label>{t('Quota')}</Label>
+              <Label>{t('Amount (CNY)')}</Label>
               <Input
                 className='w-32'
-                inputMode='numeric'
-                value={compQuota}
-                onChange={(event) => setCompQuota(event.target.value)}
+                inputMode='decimal'
+                placeholder='10.00'
+                value={compAmountCny}
+                onChange={(event) => setCompAmountCny(event.target.value)}
               />
             </div>
             <div className='space-y-1'>
@@ -251,15 +283,24 @@ export function RootWalletAdmin() {
             <Button
               size='sm'
               disabled={compensateMutation.isPending}
-              onClick={() =>
+              onClick={() => {
+                const minor = parsePositiveCnyToMinor(compAmountCny)
+                if (minor === null) {
+                  toast.error(
+                    t(
+                      'Enter a positive CNY amount with at most 2 decimal places'
+                    )
+                  )
+                  return
+                }
                 compensateMutation.mutate({
                   tenant_id: Number(compTenant),
                   user_id: Number(compUser),
-                  quota: Number(compQuota),
+                  quota: minor * QUOTA_PER_MINOR,
                   reason: compReason,
                   idempotency_key: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
                 })
-              }
+              }}
             >
               {t('Issue compensation')}
             </Button>
@@ -278,7 +319,7 @@ export function RootWalletAdmin() {
                     {t('User ID')}: {item.user_id}
                   </span>
                   <span>
-                    {t('Quota')}: {item.quota}
+                    {t('Amount')}: {formatQuotaAsCny(item.quota)}
                   </span>
                   <span className='text-muted-foreground'>{item.reason}</span>
                 </div>

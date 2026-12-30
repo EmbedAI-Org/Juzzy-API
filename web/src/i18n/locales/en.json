@@ -8123,6 +8123,8 @@
     "Enter an amount with at most 2 decimal places": "Enter an amount with at most 2 decimal places",
     "Redemption successful! Repaid debt: {{repaid}}, credited to wallet: {{wallet}}": "Redemption successful! Repaid debt: {{repaid}}, credited to wallet: {{wallet}}",
     "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.": "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.",
-    "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully."
+    "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.",
+    "Amount (CNY)": "Amount (CNY)",
+    "Enter a positive CNY amount with at most 2 decimal places": "Enter a positive CNY amount with at most 2 decimal places"
   }
 }

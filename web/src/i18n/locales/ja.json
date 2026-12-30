@@ -8123,6 +8123,8 @@
     "Enter an amount with at most 2 decimal places": "小数点以下2桁以内の金額を入力してください",
     "Redemption successful! Repaid debt: {{repaid}}, credited to wallet: {{wallet}}": "引換に成功しました！債務相殺：{{repaid}}、ウォレット入金：{{wallet}}",
     "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.": "ルート管理者がコンプライアンス規約を確認するまで、決済とプリペイド引換コード機能はロックされています。",
-    "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "この確認により、決済およびプリペイド引換コード機能が有効になります。以下の声明をよくお読みください。"
+    "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "この確認により、決済およびプリペイド引換コード機能が有効になります。以下の声明をよくお読みください。",
+    "Amount (CNY)": "金額（元）",
+    "Enter a positive CNY amount with at most 2 decimal places": "0 より大きく小数点以下 2 桁以内の人民元金額を入力してください"
   }
 }
