@@ -8125,6 +8125,10 @@
     "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.": "Оплата и предоплаченные коды заблокированы, пока корневой администратор не подтвердит условия соответствия.",
     "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "Это подтверждение разблокирует функции оплаты и предоплаченных кодов. Пожалуйста, внимательно прочитайте положения.",
     "Amount (CNY)": "Сумма (CNY)",
-    "Enter a positive CNY amount with at most 2 decimal places": "Введите положительную сумму в CNY не более чем с 2 знаками после запятой"
+    "Enter a positive CNY amount with at most 2 decimal places": "Введите положительную сумму в CNY не более чем с 2 знаками после запятой",
+    "Single limit (CNY)": "Лимит за операцию (CNY)",
+    "Monthly limit (CNY)": "Месячный лимит (CNY)",
+    "Enter a non-negative CNY amount with at most 2 decimal places": "Введите неотрицательную сумму в CNY не более чем с 2 знаками после запятой",
+    "Single limit cannot exceed monthly limit": "Лимит за операцию не может превышать месячный лимит"
   }
 }

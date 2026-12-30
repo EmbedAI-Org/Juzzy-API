@@ -45,7 +45,7 @@ const MAX_COMPENSATION_MINOR = Math.floor(
   Number.MAX_SAFE_INTEGER / QUOTA_PER_MINOR
 )
 
-function parsePositiveCnyToMinor(raw: string): number | null {
+function parseNonNegativeCnyToMinor(raw: string): number | null {
   const trimmed = raw.trim()
   if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) {
     return null
@@ -54,12 +54,32 @@ function parsePositiveCnyToMinor(raw: string): number | null {
   const minor = Number(yuanPart) * 100 + Number(fracPart.padEnd(2, '0'))
   if (
     !Number.isSafeInteger(minor) ||
-    minor <= 0 ||
+    minor < 0 ||
     minor > MAX_COMPENSATION_MINOR
   ) {
     return null
   }
   return minor
+}
+
+function parsePositiveCnyToMinor(raw: string): number | null {
+  const minor = parseNonNegativeCnyToMinor(raw)
+  return minor !== null && minor > 0 ? minor : null
+}
+
+function formatMinorAsCnyInput(minor: number): string {
+  const safe = Math.max(0, Math.trunc(minor))
+  const yuan = Math.floor(safe / 100)
+  const fen = String(safe % 100).padStart(2, '0')
+  return `${yuan}.${fen}`
+}
+
+function formatMinorAsCny(minor: number): string {
+  const sign = minor < 0 ? '-' : ''
+  const abs = Math.abs(Math.trunc(minor))
+  const yuan = Math.floor(abs / 100)
+  const fen = String(abs % 100).padStart(2, '0')
+  return `${sign}¥${yuan}.${fen}`
 }
 
 function formatQuotaAsCny(quota: number): string {
@@ -116,6 +136,8 @@ export function RootWalletAdmin() {
     }) => updateCompensationLimits(payload),
     onSuccess: async () => {
       toast.success(t('Saved'))
+      setSingleLimit('')
+      setMonthlyLimit('')
       await refresh()
     },
     onError: (error) => handleServerError(error, t('Save failed')),
@@ -184,34 +206,36 @@ export function RootWalletAdmin() {
           </div>
           {limits ? (
             <p className='text-muted-foreground text-xs'>
-              {t('Current limits')}: {limits.single_limit_minor} /{' '}
-              {limits.monthly_limit_minor} ({t('minor units')}) ·{' '}
+              {t('Current limits')}: {formatMinorAsCny(limits.single_limit_minor)}{' '}
+              / {formatMinorAsCny(limits.monthly_limit_minor)} ·{' '}
               {t('Used this month')}: {formatQuotaAsCny(limits.used_quota)}
             </p>
           ) : null}
           <div className='flex flex-wrap items-end gap-2'>
             <div className='space-y-1'>
-              <Label>{t('Single limit (minor)')}</Label>
+              <Label>{t('Single limit (CNY)')}</Label>
               <Input
                 className='w-36'
-                inputMode='numeric'
+                inputMode='decimal'
+                placeholder='100.00'
                 value={
                   singleLimit !== ''
                     ? singleLimit
-                    : String(limits?.single_limit_minor ?? 0)
+                    : formatMinorAsCnyInput(limits?.single_limit_minor ?? 0)
                 }
                 onChange={(event) => setSingleLimit(event.target.value)}
               />
             </div>
             <div className='space-y-1'>
-              <Label>{t('Monthly limit (minor)')}</Label>
+              <Label>{t('Monthly limit (CNY)')}</Label>
               <Input
                 className='w-36'
-                inputMode='numeric'
+                inputMode='decimal'
+                placeholder='1000.00'
                 value={
                   monthlyLimit !== ''
                     ? monthlyLimit
-                    : String(limits?.monthly_limit_minor ?? 0)
+                    : formatMinorAsCnyInput(limits?.monthly_limit_minor ?? 0)
                 }
                 onChange={(event) => setMonthlyLimit(event.target.value)}
               />
@@ -219,20 +243,34 @@ export function RootWalletAdmin() {
             <Button
               size='sm'
               disabled={limitsMutation.isPending}
-              onClick={() =>
+              onClick={() => {
+                const singleRaw =
+                  singleLimit !== ''
+                    ? singleLimit
+                    : formatMinorAsCnyInput(limits?.single_limit_minor ?? 0)
+                const monthlyRaw =
+                  monthlyLimit !== ''
+                    ? monthlyLimit
+                    : formatMinorAsCnyInput(limits?.monthly_limit_minor ?? 0)
+                const singleMinor = parseNonNegativeCnyToMinor(singleRaw)
+                const monthlyMinor = parseNonNegativeCnyToMinor(monthlyRaw)
+                if (singleMinor === null || monthlyMinor === null) {
+                  toast.error(
+                    t(
+                      'Enter a non-negative CNY amount with at most 2 decimal places'
+                    )
+                  )
+                  return
+                }
+                if (singleMinor > monthlyMinor) {
+                  toast.error(t('Single limit cannot exceed monthly limit'))
+                  return
+                }
                 limitsMutation.mutate({
-                  single_limit_minor: Number(
-                    singleLimit !== ''
-                      ? singleLimit
-                      : (limits?.single_limit_minor ?? 0)
-                  ),
-                  monthly_limit_minor: Number(
-                    monthlyLimit !== ''
-                      ? monthlyLimit
-                      : (limits?.monthly_limit_minor ?? 0)
-                  ),
+                  single_limit_minor: singleMinor,
+                  monthly_limit_minor: monthlyMinor,
                 })
-              }
+              }}
             >
               {t('Save limits')}
             </Button>

@@ -8125,6 +8125,10 @@
     "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.": "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.",
     "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.",
     "Amount (CNY)": "Amount (CNY)",
-    "Enter a positive CNY amount with at most 2 decimal places": "Enter a positive CNY amount with at most 2 decimal places"
+    "Enter a positive CNY amount with at most 2 decimal places": "Enter a positive CNY amount with at most 2 decimal places",
+    "Single limit (CNY)": "Single limit (CNY)",
+    "Monthly limit (CNY)": "Monthly limit (CNY)",
+    "Enter a non-negative CNY amount with at most 2 decimal places": "Enter a non-negative CNY amount with at most 2 decimal places",
+    "Single limit cannot exceed monthly limit": "Single limit cannot exceed monthly limit"
   }
 }

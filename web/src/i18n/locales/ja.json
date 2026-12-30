@@ -8125,6 +8125,10 @@
     "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.": "ルート管理者がコンプライアンス規約を確認するまで、決済とプリペイド引換コード機能はロックされています。",
     "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "この確認により、決済およびプリペイド引換コード機能が有効になります。以下の声明をよくお読みください。",
     "Amount (CNY)": "金額（元）",
-    "Enter a positive CNY amount with at most 2 decimal places": "0 より大きく小数点以下 2 桁以内の人民元金額を入力してください"
+    "Enter a positive CNY amount with at most 2 decimal places": "0 より大きく小数点以下 2 桁以内の人民元金額を入力してください",
+    "Single limit (CNY)": "1回あたりの上限（元）",
+    "Monthly limit (CNY)": "月間上限（元）",
+    "Enter a non-negative CNY amount with at most 2 decimal places": "0 以上かつ小数点以下 2 桁以内の人民元金額を入力してください",
+    "Single limit cannot exceed monthly limit": "1回あたりの上限は月間上限を超えることはできません"
   }
 }

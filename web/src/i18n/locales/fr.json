@@ -8125,6 +8125,10 @@
     "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.": "Le paiement et les codes prépayés sont verrouillés jusqu'à ce que l'administrateur root confirme les conditions de conformité.",
     "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "Cette confirmation débloque les fonctionnalités de paiement et de codes prépayés. Veuillez lire attentivement les déclarations.",
     "Amount (CNY)": "Montant (CNY)",
-    "Enter a positive CNY amount with at most 2 decimal places": "Veuillez saisir un montant positif en CNY avec au maximum 2 décimales"
+    "Enter a positive CNY amount with at most 2 decimal places": "Veuillez saisir un montant positif en CNY avec au maximum 2 décimales",
+    "Single limit (CNY)": "Limite par opération (CNY)",
+    "Monthly limit (CNY)": "Limite mensuelle (CNY)",
+    "Enter a non-negative CNY amount with at most 2 decimal places": "Veuillez saisir un montant non négatif en CNY avec au maximum 2 décimales",
+    "Single limit cannot exceed monthly limit": "La limite par opération ne peut pas dépasser la limite mensuelle"
   }
 }

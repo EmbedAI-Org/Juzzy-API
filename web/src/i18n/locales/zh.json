@@ -8125,6 +8125,10 @@
     "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.": "在超级管理员确认合规条款前，支付与预付兑换码功能处于锁定状态。",
     "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "确认后将解锁支付与预付兑换码功能，请仔细阅读以下声明。",
     "Amount (CNY)": "金额（元）",
-    "Enter a positive CNY amount with at most 2 decimal places": "请输入大于 0 且最多两位小数的人民币金额"
+    "Enter a positive CNY amount with at most 2 decimal places": "请输入大于 0 且最多两位小数的人民币金额",
+    "Single limit (CNY)": "单笔限额（元）",
+    "Monthly limit (CNY)": "月限额（元）",
+    "Enter a non-negative CNY amount with at most 2 decimal places": "请输入不小于 0 且最多两位小数的人民币金额",
+    "Single limit cannot exceed monthly limit": "单笔限额不能高于月限额"
   }
 }

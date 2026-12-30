@@ -8125,6 +8125,10 @@
     "Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.": "Thanh toán và mã quy đổi trả trước bị khóa cho đến khi quản trị viên root xác nhận điều khoản tuân thủ.",
     "This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.": "Xác nhận này sẽ mở khóa tính năng thanh toán và mã quy đổi trả trước. Vui lòng đọc kỹ các tuyên bố sau.",
     "Amount (CNY)": "Số tiền (CNY)",
-    "Enter a positive CNY amount with at most 2 decimal places": "Vui lòng nhập số tiền CNY dương có tối đa 2 chữ số thập phân"
+    "Enter a positive CNY amount with at most 2 decimal places": "Vui lòng nhập số tiền CNY dương có tối đa 2 chữ số thập phân",
+    "Single limit (CNY)": "Hạn mức mỗi lần (CNY)",
+    "Monthly limit (CNY)": "Hạn mức hàng tháng (CNY)",
+    "Enter a non-negative CNY amount with at most 2 decimal places": "Vui lòng nhập số tiền CNY không âm có tối đa 2 chữ số thập phân",
+    "Single limit cannot exceed monthly limit": "Hạn mức mỗi lần không được vượt quá hạn mức hàng tháng"
   }
 }
