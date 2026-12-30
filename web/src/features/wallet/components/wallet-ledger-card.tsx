@@ -44,8 +44,6 @@ function getSourceTypeLabel(
   switch (sourceType) {
     case 'customer_paid':
       return t('Customer Paid')
-    case 'merchant_prepaid':
-      return t('Prepaid Redemption')
     case 'manual_compensation':
       return t('Manual Compensation')
     default:
@@ -61,9 +59,6 @@ function getActionTypeLabel(
     case 'topup':
     case 'customer_paid':
       return t('Paid Top-Up')
-    case 'redemption':
-    case 'merchant_prepaid':
-      return t('Prepaid Redemption')
     case 'manual_compensation':
     case 'compensation':
       return t('Manual Compensation')
@@ -218,7 +213,7 @@ export function WalletLedgerCard({
     <TitledCard
       title={t('Funding Ledger')}
       description={t(
-        'Paid top-ups, prepaid redemptions, manual compensations, auto debt offsets, and credited wallet amounts'
+        'Paid top-ups, manual compensations, auto debt offsets, and credited wallet amounts'
       )}
       icon={<ArrowDownUp className='h-4 w-4' />}
       iconTone='info'

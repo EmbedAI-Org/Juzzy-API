@@ -32,7 +32,7 @@ describe('legacy frontend route migration', () => {
       '/console/channel': '/channels',
       '/console/token': '/keys',
       '/console/playground': '/playground',
-      '/console/redemption': '/redemption-codes',
+      '/console/redemption': '/dashboard',
       '/console/user': '/users',
       '/console/personal': '/profile',
       '/console/log': '/usage-logs',

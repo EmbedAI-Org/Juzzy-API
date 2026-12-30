@@ -8136,6 +8136,13 @@
     "Search user by username or ID": "Search user by username or ID",
     "Select a tenant first": "Select a tenant first",
     "No matching users": "No matching users",
-    "Please select a tenant and user": "Please select a tenant and user"
+    "Please select a tenant and user": "Please select a tenant and user",
+    "I give up any non-refundable unpaid balance (such as manual compensation) so it can be written off before deletion.": "I give up any non-refundable unpaid balance (such as manual compensation) so it can be written off before deletion.",
+    "New deductions are paused pending reconciliation review. Paid top-ups will be queued safely.": "New deductions are paused pending reconciliation review. Paid top-ups will be queued safely.",
+    "You have {{amount}} in outstanding debt. New paid top-ups will automatically offset debt first, and only the remainder will enter your wallet.": "You have {{amount}} in outstanding debt. New paid top-ups will automatically offset debt first, and only the remainder will enter your wallet.",
+    "Paid top-ups, manual compensations, auto debt offsets, and credited wallet amounts": "Paid top-ups, manual compensations, auto debt offsets, and credited wallet amounts",
+    "Online topup is not enabled. Please contact administrator.": "Online topup is not enabled. Please contact administrator.",
+    "Payment features are locked until the root administrator confirms the compliance terms.": "Payment features are locked until the root administrator confirms the compliance terms.",
+    "This confirmation unlocks payment features. Please read the statements carefully.": "This confirmation unlocks payment features. Please read the statements carefully."
   }
 }

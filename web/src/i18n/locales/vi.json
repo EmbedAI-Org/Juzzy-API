@@ -8136,6 +8136,13 @@
     "Search user by username or ID": "Tìm theo tên người dùng hoặc ID",
     "Select a tenant first": "Vui lòng chọn đối tác trước",
     "No matching users": "Không có người dùng phù hợp",
-    "Please select a tenant and user": "Vui lòng chọn đối tác và người dùng"
+    "Please select a tenant and user": "Vui lòng chọn đối tác và người dùng",
+    "I give up any non-refundable unpaid balance (such as manual compensation) so it can be written off before deletion.": "Tôi từ bỏ mọi số dư không hoàn lại chưa thanh toán (như bù trừ thủ công) để xóa sổ trước khi xóa tài khoản.",
+    "New deductions are paused pending reconciliation review. Paid top-ups will be queued safely.": "Các khoản khấu trừ mới tạm dừng để chờ rà soát đối soát. Các khoản nạp thực trả sẽ được xếp hàng an toàn.",
+    "You have {{amount}} in outstanding debt. New paid top-ups will automatically offset debt first, and only the remainder will enter your wallet.": "Bạn đang có {{amount}} công nợ chưa thanh toán. Các khoản nạp thực trả mới sẽ tự động bù trừ nợ trước, phần dư mới được cộng vào ví.",
+    "Paid top-ups, manual compensations, auto debt offsets, and credited wallet amounts": "Chi tiết nạp tiền thực trả, bù trừ thủ công, tự động bù trừ nợ và số tiền thực nhập ví",
+    "Online topup is not enabled. Please contact administrator.": "Nạp tiền trực tuyến chưa được bật. Vui lòng liên hệ quản trị viên.",
+    "Payment features are locked until the root administrator confirms the compliance terms.": "Tính năng thanh toán bị khóa cho đến khi quản trị viên root xác nhận điều khoản tuân thủ.",
+    "This confirmation unlocks payment features. Please read the statements carefully.": "Xác nhận này sẽ mở khóa tính năng thanh toán. Vui lòng đọc kỹ các tuyên bố sau."
   }
 }

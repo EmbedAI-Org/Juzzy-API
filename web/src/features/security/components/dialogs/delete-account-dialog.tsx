@@ -133,7 +133,7 @@ export function DeleteAccountDialog(props: DeleteAccountDialogProps) {
             className='text-sm leading-tight font-normal'
           >
             {t(
-              'I give up any non-refundable unpaid balance (manual compensation or redeemed prepaid quota) so it can be written off before deletion.'
+              'I give up any non-refundable unpaid balance (such as manual compensation) so it can be written off before deletion.'
             )}
           </Label>
         </div>

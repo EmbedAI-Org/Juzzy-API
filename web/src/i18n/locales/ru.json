@@ -8136,6 +8136,13 @@
     "Search user by username or ID": "Поиск по имени пользователя или ID",
     "Select a tenant first": "Сначала выберите арендатора",
     "No matching users": "Подходящие пользователи не найдены",
-    "Please select a tenant and user": "Пожалуйста, выберите арендатора и пользователя"
+    "Please select a tenant and user": "Пожалуйста, выберите арендатора и пользователя",
+    "I give up any non-refundable unpaid balance (such as manual compensation) so it can be written off before deletion.": "Я отказываюсь от любого невозвратного неоплаченного баланса (например, ручной компенсации), чтобы он был списан перед удалением.",
+    "New deductions are paused pending reconciliation review. Paid top-ups will be queued safely.": "Новые списания приостановлены на время сверки. Оплаченные пополнения будут безопасно поставлены в очередь.",
+    "You have {{amount}} in outstanding debt. New paid top-ups will automatically offset debt first, and only the remainder will enter your wallet.": "У вас есть непогашенная задолженность {{amount}}. Новые оплаченные пополнения сначала автоматически погасят долг, а остаток поступит на кошелек.",
+    "Paid top-ups, manual compensations, auto debt offsets, and credited wallet amounts": "Оплаченные пополнения, ручные компенсации, автопогашение долгов и чистые зачисления в кошелек",
+    "Online topup is not enabled. Please contact administrator.": "Онлайн-пополнение отключено. Обратитесь к администратору.",
+    "Payment features are locked until the root administrator confirms the compliance terms.": "Функции оплаты заблокированы, пока корневой администратор не подтвердит условия соответствия.",
+    "This confirmation unlocks payment features. Please read the statements carefully.": "Это подтверждение разблокирует функции оплаты. Пожалуйста, внимательно прочитайте положения."
   }
 }

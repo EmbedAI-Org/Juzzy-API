@@ -708,7 +708,7 @@ export function PaymentSettingsSection({
             <div className='space-y-3'>
               <p>
                 {t(
-                  'Payment and prepaid redemption codes are locked until the root administrator confirms the compliance terms.'
+                  'Payment features are locked until the root administrator confirms the compliance terms.'
                 )}
               </p>
               <ol className='list-decimal space-y-1 pl-5'>
@@ -750,7 +750,7 @@ export function PaymentSettingsSection({
         onOpenChange={setShowComplianceDialog}
         title={t('Confirm compliance terms')}
         description={t(
-          'This confirmation unlocks payment and prepaid redemption code features. Please read the statements carefully.'
+          'This confirmation unlocks payment features. Please read the statements carefully.'
         )}
         items={complianceStatements}
         requiredText={complianceRequiredText}

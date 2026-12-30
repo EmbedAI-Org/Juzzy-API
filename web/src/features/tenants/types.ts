@@ -201,57 +201,6 @@ export interface TenantUserRow {
   created_at: number
 }
 
-export interface TenantRedemptionRow {
-  id: number
-  key: string
-  source_order_id: number
-  name: string
-  status: number
-  quota: number
-  count: number
-  created_time: number
-  redeemed_time: number
-  expired_time: number
-  used_user_id: number
-}
-
-export interface TenantPrepaidOrder {
-  id: number
-  tenant_id: number
-  owner_user_id: number
-  trade_no: string
-  order_type?: string
-  name: string
-  count: number
-  unit_amount_minor: number
-  net_collected_minor: number
-  refunded_minor: number
-  total_quota: number
-  issued_quota: number
-  redeemed_count: number
-  expired_time: number
-  payment_method: string
-  payment_provider: string
-  status: string
-  paid_at: number
-  created_at: number
-  updated_at: number
-}
-
-export interface CreateTenantPrepaidOrderPayload {
-  name: string
-  count: number
-  unit_amount_minor: number
-  expired_time: number
-  payment_method: string
-}
-
-export interface CreateTenantPrepaidOrderResult {
-  order: TenantPrepaidOrder
-  pay_url?: string
-  pay_params?: Record<string, string>
-}
-
 export interface TenantReport {
   tenant_id: number
   user_count: number

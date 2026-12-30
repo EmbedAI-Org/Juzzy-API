@@ -22,7 +22,6 @@ import {
   BarChart3,
   Gift,
   ShieldAlert,
-  Ticket,
   WalletCards,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -103,13 +102,6 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
       tone: 'success',
     },
     {
-      key: 'merchant_prepaid',
-      label: t('Prepaid Redemption Balance'),
-      value: formatQuota(summary?.merchant_prepaid_quota ?? 0),
-      icon: Ticket,
-      tone: 'info',
-    },
-    {
       key: 'manual_compensation',
       label: t('Manual Compensation Balance'),
       value: formatQuota(summary?.manual_compensation_quota ?? 0),
@@ -138,7 +130,7 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
                   { reason: summary.hold_reason }
                 )
               : t(
-                  'New deductions are paused pending reconciliation review. Paid top-ups and redemptions will be queued safely.'
+                  'New deductions are paused pending reconciliation review. Paid top-ups will be queued safely.'
                 )}
           </AlertDescription>
         </Alert>
@@ -150,7 +142,7 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
           <AlertTitle>{t('Outstanding Debt Notice')}</AlertTitle>
           <AlertDescription>
             {t(
-              'You have {{amount}} in outstanding debt. New paid top-ups and prepaid redemptions will automatically offset debt first, and only the remainder will enter your wallet.',
+              'You have {{amount}} in outstanding debt. New paid top-ups will automatically offset debt first, and only the remainder will enter your wallet.',
               { amount: formatQuota(outstandingDebt) }
             )}
           </AlertDescription>
@@ -183,7 +175,7 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
       </div>
 
       {summary && (
-        <div className='grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3'>
+        <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3'>
           {sourceStats.map((item) => (
             <div
               key={item.key}

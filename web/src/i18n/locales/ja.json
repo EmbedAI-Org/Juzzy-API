@@ -8136,6 +8136,13 @@
     "Search user by username or ID": "ユーザー名または ID で検索",
     "Select a tenant first": "先にテナントを選択してください",
     "No matching users": "一致するユーザーがいません",
-    "Please select a tenant and user": "テナントとユーザーを選択してください"
+    "Please select a tenant and user": "テナントとユーザーを選択してください",
+    "I give up any non-refundable unpaid balance (such as manual compensation) so it can be written off before deletion.": "返金不可の無償残高（手動補償など）を放棄し、削除前に償却することに同意します。",
+    "New deductions are paused pending reconciliation review. Paid top-ups will be queued safely.": "照合確認中のため新規控除を一時停止しています。実払チャージは安全に待機登録されます。",
+    "You have {{amount}} in outstanding debt. New paid top-ups will automatically offset debt first, and only the remainder will enter your wallet.": "現在 {{amount}} の未払残高があります。新しい実払チャージは自動的に未払分の相殺に充当され、残額のみウォレットに入金されます。",
+    "Paid top-ups, manual compensations, auto debt offsets, and credited wallet amounts": "実払チャージ、手動補償、自動債務相殺、および実際のウォレット入金額の明細",
+    "Online topup is not enabled. Please contact administrator.": "オンラインチャージは無効です。管理者にお問い合わせください。",
+    "Payment features are locked until the root administrator confirms the compliance terms.": "ルート管理者がコンプライアンス規約を確認するまで、決済機能はロックされています。",
+    "This confirmation unlocks payment features. Please read the statements carefully.": "この確認により、決済機能が有効になります。以下の声明をよくお読みください。"
   }
 }

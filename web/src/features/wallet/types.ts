@@ -32,15 +32,7 @@ export interface ApiResponse<T = unknown> {
 /**
  * Standard API response types
  */
-export interface RedemptionResult {
-  credited_quota: number
-  repaid_quota: number
-  wallet_quota: number
-  redemption_id?: number
-}
-
 export type TopupInfoResponse = ApiResponse<TopupInfo>
-export type RedemptionResponse = ApiResponse<number | RedemptionResult>
 export type AmountResponse = ApiResponse<string>
 export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
   url?: string
@@ -65,7 +57,6 @@ export type WaffoPancakePaymentResponse = ApiResponse<
 
 export type WalletFundingSourceType =
   | 'customer_paid'
-  | 'merchant_prepaid'
   | 'manual_compensation'
 
 export interface WalletFundingLot {
@@ -85,7 +76,6 @@ export interface WalletFundingLot {
 export interface WalletSummary {
   quota: number
   customer_paid_quota: number
-  merchant_prepaid_quota: number
   manual_compensation_quota: number
   outstanding_debt_quota: number
   frozen: boolean
@@ -177,8 +167,6 @@ export interface TopupInfo {
   enable_waffo_pancake_topup?: boolean
   /** Minimum topup amount for Waffo Pancake */
   waffo_pancake_min_topup?: number
-  /** Whether redemption code usage is enabled */
-  enable_redemption?: boolean
   /** Whether compliance confirmation has been completed */
   payment_compliance_confirmed?: boolean
   /** Current compliance terms version */
@@ -191,14 +179,6 @@ export interface TopupInfo {
 export interface PresetAmount {
   /** Preset amount value */
   value: number
-}
-
-/**
- * Redemption code request
- */
-export interface RedemptionRequest {
-  /** Redemption code key */
-  key: string
 }
 
 /**

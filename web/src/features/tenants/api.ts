@@ -19,10 +19,6 @@ import type {
   TenantModelUpdatePayload,
   TenantOwnerAccountPayload,
   TenantOwnerAccountResult,
-  TenantPrepaidOrder,
-  CreateTenantPrepaidOrderPayload,
-  CreateTenantPrepaidOrderResult,
-  TenantRedemptionRow,
   TenantReport,
   TenantSettingValues,
   TenantSettingsResponse,
@@ -242,54 +238,6 @@ export async function getTenantUsers(
     params: { p: page, page_size: pageSize },
   })
   return unwrap(res.data, 'Failed to load tenant users')
-}
-
-export async function getTenantRedemptions(
-  page = 1,
-  pageSize = 20
-): Promise<PagedResult<TenantRedemptionRow>> {
-  const res = await api.get<ApiEnvelope<PagedResult<TenantRedemptionRow>>>(
-    '/api/tenant/redemptions',
-    { params: { p: page, page_size: pageSize } }
-  )
-  return unwrap(res.data, 'Failed to load tenant redemptions')
-}
-
-export async function invalidateTenantRedemption(id: number): Promise<void> {
-  const res = await api.post<ApiEnvelope<{ id: number }>>(
-    `/api/tenant/redemptions/${id}/invalidate`
-  )
-  unwrap(res.data, 'Failed to invalidate redemption')
-}
-
-export async function getTenantPrepaidOrders(
-  page = 1,
-  pageSize = 20
-): Promise<PagedResult<TenantPrepaidOrder>> {
-  const res = await api.get<ApiEnvelope<PagedResult<TenantPrepaidOrder>>>(
-    '/api/tenant/redemptions/prepaid-orders',
-    { params: { p: page, page_size: pageSize } }
-  )
-  return unwrap(res.data, 'Failed to load prepaid orders')
-}
-
-export async function createTenantPrepaidOrder(
-  payload: CreateTenantPrepaidOrderPayload
-): Promise<CreateTenantPrepaidOrderResult> {
-  const res = await api.post<ApiEnvelope<CreateTenantPrepaidOrderResult>>(
-    '/api/tenant/redemptions/prepaid-order',
-    payload
-  )
-  return unwrap(res.data, 'Failed to create prepaid order')
-}
-
-export async function refundTenantPrepaidOrder(
-  id: number
-): Promise<{ order: TenantPrepaidOrder; refunded_minor: number }> {
-  const res = await api.post<
-    ApiEnvelope<{ order: TenantPrepaidOrder; refunded_minor: number }>
-  >(`/api/tenant/redemptions/prepaid-orders/${id}/refund`)
-  return unwrap(res.data, 'Failed to refund prepaid order')
 }
 
 export async function getTenantReports(): Promise<TenantReport> {

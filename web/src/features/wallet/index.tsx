@@ -35,7 +35,6 @@ import { PAYMENT_TYPES } from './constants'
 import {
   useTopupInfo,
   usePayment,
-  useRedemption,
   useWaffoPayment,
   useWaffoPancakePayment,
 } from './hooks'
@@ -78,7 +77,6 @@ export function Wallet(props: WalletProps) {
   const [paymentLoading, setPaymentLoading] = useState<string | null>(null)
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [billingDialogOpen, setBillingDialogOpen] = useState(false)
-  const [redemptionCode, setRedemptionCode] = useState('')
 
   const { status } = useStatus()
   const { currency } = useSystemConfig()
@@ -97,7 +95,6 @@ export function Wallet(props: WalletProps) {
     calculatePaymentAmount,
     processPayment,
   } = usePayment()
-  const { redeeming, redeemCode } = useRedemption()
   const { processing: waffoProcessing, processWaffoPayment } = useWaffoPayment()
   const { processing: pancakeProcessing, processWaffoPancakePayment } =
     useWaffoPancakePayment()
@@ -228,18 +225,6 @@ export function Wallet(props: WalletProps) {
     }
   }
 
-  const handleRedeem = async () => {
-    if (!redemptionCode) return
-
-    const success = await redeemCode(redemptionCode)
-    if (success) {
-      setRedemptionCode('')
-      await fetchUser()
-      await fetchLedger(1)
-      setLedgerPage(1)
-    }
-  }
-
   const handleWaffoMethodSelect = async (
     method: WaffoPayMethod,
     index: number
@@ -286,11 +271,6 @@ export function Wallet(props: WalletProps) {
                   calculating={calculating}
                   onPaymentMethodSelect={handlePaymentMethodSelect}
                   paymentLoading={paymentLoading}
-                  redemptionCode={redemptionCode}
-                  onRedemptionCodeChange={setRedemptionCode}
-                  onRedeem={handleRedeem}
-                  redeeming={redeeming}
-                  topupLink={topupInfo?.topup_link}
                   loading={topupLoading}
                   priceRatio={(status?.price as number) || 1}
                   usdExchangeRate={effectiveUsdExchangeRate}

@@ -8136,6 +8136,13 @@
     "Search user by username or ID": "Rechercher par nom d'utilisateur ou ID",
     "Select a tenant first": "Sélectionnez d'abord un locataire",
     "No matching users": "Aucun utilisateur correspondant",
-    "Please select a tenant and user": "Veuillez sélectionner un locataire et un utilisateur"
+    "Please select a tenant and user": "Veuillez sélectionner un locataire et un utilisateur",
+    "I give up any non-refundable unpaid balance (such as manual compensation) so it can be written off before deletion.": "Je renonce à tout solde non remboursable et non payé (tel qu'une compensation manuelle) afin qu'il soit radié avant la suppression.",
+    "New deductions are paused pending reconciliation review. Paid top-ups will be queued safely.": "Les nouveaux prélèvements sont suspendus pendant la vérification du rapprochement. Les recharges payées seront mises en file d'attente en toute sécurité.",
+    "You have {{amount}} in outstanding debt. New paid top-ups will automatically offset debt first, and only the remainder will enter your wallet.": "Vous avez {{amount}} de dette impayée. Les nouvelles recharges payées compenseront d'abord la dette automatiquement, et seul le reste sera crédité sur votre portefeuille.",
+    "Paid top-ups, manual compensations, auto debt offsets, and credited wallet amounts": "Recharges payées, compensations manuelles, compensations automatiques de dettes et montants crédités au portefeuille",
+    "Online topup is not enabled. Please contact administrator.": "La recharge en ligne n'est pas activée. Veuillez contacter l'administrateur.",
+    "Payment features are locked until the root administrator confirms the compliance terms.": "Les fonctionnalités de paiement sont verrouillées jusqu'à ce que l'administrateur root confirme les conditions de conformité.",
+    "This confirmation unlocks payment features. Please read the statements carefully.": "Cette confirmation débloque les fonctionnalités de paiement. Veuillez lire attentivement les déclarations."
   }
 }
