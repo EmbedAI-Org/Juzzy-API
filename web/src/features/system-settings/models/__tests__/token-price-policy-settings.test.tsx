@@ -1,0 +1,176 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { api } from '@/lib/api'
+
+import { TokenPricePolicySettings } from '../token-price-policy-settings'
+
+function renderPanel() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={client}>
+      <TokenPricePolicySettings />
+    </QueryClientProvider>
+  )
+}
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('TokenPricePolicySettings', () => {
+  it('loads policies, filters by model, saves a bound, and deletes it', async () => {
+    const user = userEvent.setup()
+    const getSpy = vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          items: [
+            {
+              id: 1,
+              model_name: 'gpt-4o',
+              price_item: 'p',
+              min_price: '1.000000',
+              max_price: '50.000000',
+              status: 'active',
+              row_version: 2,
+            },
+          ],
+          token_price_policy_version: 'abcdef1234567890',
+        },
+      },
+    })
+    const putSpy = vi.spyOn(api, 'put').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          item: {
+            id: 2,
+            model_name: 'gpt-4o',
+            price_item: 'c',
+            min_price: '2.000000',
+            max_price: '80.000000',
+            status: 'active',
+            row_version: 1,
+          },
+          token_price_policy_version: 'fedcba9876543210',
+        },
+      },
+    })
+    const deleteSpy = vi.spyOn(api, 'delete').mockResolvedValue({
+      data: {
+        success: true,
+        data: { token_price_policy_version: '' },
+      },
+    })
+
+    renderPanel()
+
+    expect(await screen.findByText('gpt-4o')).toBeVisible()
+    expect(screen.getByText('¥1.000000')).toBeVisible()
+    expect(screen.getByText('¥50.000000')).toBeVisible()
+    expect(screen.getByText(/abcdef123456/)).toBeVisible()
+
+    // Save a new bound
+    await user.type(screen.getByLabelText('Model name'), 'gpt-4o')
+    await user.clear(screen.getByLabelText('Price item'))
+    await user.type(screen.getByLabelText('Price item'), 'c')
+    await user.type(
+      screen.getByLabelText('Min price (CNY / 1M tokens)'),
+      '2.000000'
+    )
+    await user.type(
+      screen.getByLabelText('Max price (CNY / 1M tokens)'),
+      '80.000000'
+    )
+    await user.click(screen.getByRole('button', { name: 'Save bound' }))
+
+    await waitFor(() =>
+      expect(putSpy).toHaveBeenCalledWith('/api/option/model_price_policies', {
+        model_name: 'gpt-4o',
+        price_item: 'c',
+        min_price: '2.000000',
+        max_price: '80.000000',
+        status: 'active',
+      })
+    )
+
+    // Filter by model
+    await user.type(screen.getByLabelText('Filter by model'), 'gpt-4o')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    await waitFor(() =>
+      expect(getSpy).toHaveBeenCalledWith('/api/option/model_price_policies', {
+        params: { model_name: 'gpt-4o' },
+      })
+    )
+
+    // Delete existing policy
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() =>
+      expect(deleteSpy).toHaveBeenCalledWith(
+        '/api/option/model_price_policies',
+        {
+          params: { model_name: 'gpt-4o', price_item: 'p' },
+        }
+      )
+    )
+  })
+
+  it('surfaces backend validation errors when saving invalid or out-of-bounds values', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: { items: [], token_price_policy_version: '' },
+      },
+    })
+    vi.spyOn(api, 'put').mockRejectedValue({
+      response: {
+        data: {
+          success: false,
+          message:
+            'model gpt-4o price item p: price must be non-negative (actual -1..-1, allowed 0..10)',
+        },
+      },
+    })
+
+    renderPanel()
+    expect(
+      await screen.findByText('No token price bounds configured')
+    ).toBeVisible()
+
+    await user.type(screen.getByLabelText('Model name'), 'gpt-4o')
+    await user.type(screen.getByLabelText('Min price (CNY / 1M tokens)'), '-1')
+    await user.type(screen.getByLabelText('Max price (CNY / 1M tokens)'), '10')
+    await user.click(screen.getByRole('button', { name: 'Save bound' }))
+
+    expect(
+      await screen.findByText(
+        /model gpt-4o price item p: price must be non-negative/
+      )
+    ).toBeVisible()
+  })
+})
