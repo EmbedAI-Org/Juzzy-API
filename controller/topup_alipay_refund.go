@@ -15,7 +15,6 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-pay/gopay"
@@ -60,14 +59,6 @@ type alipayRefundDecision struct {
 type alipayRefundProcessResult struct {
 	Status      string
 	RefundQuota int
-}
-
-func getAlipayRefundBalanceThresholdPercent() int {
-	percent := setting.AlipayRefundBalanceThresholdPercent
-	if percent < 1 || percent > 100 {
-		return 98
-	}
-	return percent
 }
 
 func ApplyAlipayTopUpRefund(c *gin.Context) {
@@ -227,7 +218,7 @@ func ApproveAlipayTopUpRefund(c *gin.Context) {
 		return
 	}
 
-	start, err := model.StartAlipayTopUpRefund(req.TradeNo, req.Force, getAlipayRefundBalanceThresholdPercent())
+	start, err := model.StartAlipayTopUpRefund(req.TradeNo, req.Force)
 	if err != nil {
 		if errors.Is(err, model.ErrTopUpRefundAlreadyRefunded) {
 			common.ApiSuccessT(c, "Order has already been refunded", gin.H{

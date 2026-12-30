@@ -220,10 +220,11 @@ it('shows backend approval errors and retries refunding queries', async () => {
     .mockResolvedValueOnce({
       data: {
         success: false,
-        message: 'User balance is below the refund threshold.',
+        message:
+          'Insufficient balance. Current balance: $48, required quota: $49',
         message_key:
-          'User balance is below the refund threshold. Current balance: {{current_balance}}, required threshold: {{threshold}}',
-        message_params: { current_balance: '$48', threshold: '$49' },
+          'Insufficient balance. Current balance: {{current_balance}}, required quota: {{required_quota}}',
+        message_params: { current_balance: '$48', required_quota: '$49' },
       },
     })
     .mockResolvedValueOnce({

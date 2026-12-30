@@ -105,7 +105,6 @@ func InitOptionMap() {
 	common.OptionMap["AlipayNotifyURL"] = setting.AlipayNotifyURL
 	common.OptionMap["AlipayMinTopUp"] = strconv.Itoa(setting.AlipayMinTopUp)
 	common.OptionMap["AlipayLatePaymentGraceHours"] = strconv.Itoa(setting.AlipayLatePaymentGraceHours)
-	common.OptionMap["AlipayRefundBalanceThresholdPercent"] = strconv.Itoa(setting.AlipayRefundBalanceThresholdPercent)
 	common.OptionMap["StripeMinTopUp"] = strconv.Itoa(setting.StripeMinTopUp)
 	common.OptionMap["StripeApiSecret"] = setting.StripeApiSecret
 	common.OptionMap["StripeWebhookSecret"] = setting.StripeWebhookSecret
@@ -648,8 +647,6 @@ func updateOptionMap(key string, value string) (err error) {
 		setting.AlipayMinTopUp, _ = strconv.Atoi(value)
 	case "AlipayLatePaymentGraceHours":
 		setting.AlipayLatePaymentGraceHours, _ = strconv.Atoi(value)
-	case "AlipayRefundBalanceThresholdPercent":
-		setting.AlipayRefundBalanceThresholdPercent, _ = strconv.Atoi(value)
 	case "StripeApiSecret":
 		setting.StripeApiSecret = value
 	case "StripeWebhookSecret":

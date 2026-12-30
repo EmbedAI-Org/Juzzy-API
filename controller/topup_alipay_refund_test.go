@@ -447,13 +447,13 @@ func TestAlipayRefundApproveRejectListAndAudit(t *testing.T) {
 		return buildAlipayTestClient(t, alipayServer.URL)
 	}
 
-	// 普通同意：余额 49 >= 判定值 49，扣 50 后为 -1。
-	insertAlipayRefundControllerUser(t, 611, 49, common.RoleCommonUser, "refund-approve-user")
+	// 普通同意：余额 50 >= 应扣额度 50，扣 50 后为 0。
+	insertAlipayRefundControllerUser(t, 611, 50, common.RoleCommonUser, "refund-approve-user")
 	insertAlipayRefundControllerOrder(t, "refund-approve-ok", 611, 50, 50, model.RefundStatusPending)
 	response := callApproveAlipayRefund(t, "refund-approve-ok", false)
 	require.True(t, response.Success)
 	assert.Equal(t, "Refund completed", response.MessageKey)
-	assert.Equal(t, -1, getUserQuotaInControllerTest(t, 611))
+	assert.Equal(t, 0, getUserQuotaInControllerTest(t, 611))
 	topUp := model.GetTopUpByTradeNo("refund-approve-ok")
 	assert.Equal(t, model.RefundStatusRefunded, topUp.RefundStatus)
 	assert.NotZero(t, topUp.RefundTime)
@@ -471,21 +471,21 @@ func TestAlipayRefundApproveRejectListAndAudit(t *testing.T) {
 	require.True(t, response.Success)
 	assert.Equal(t, "Order has already been refunded", response.MessageKey)
 	assert.Equal(t, true, response.Data["already_refunded"])
-	assert.Equal(t, -1, getUserQuotaInControllerTest(t, 611))
+	assert.Equal(t, 0, getUserQuotaInControllerTest(t, 611))
 	assert.Len(t, refundRequests, 1)
 	assert.EqualValues(t, 1, countAuditAction(t, "user.topup_refund_approve"))
 	require.NoError(t, model.LOG_DB.Where("user_id = ? AND type = ?", 611, model.LogTypeTopup).Find(&refundLogs).Error)
 	assert.Len(t, refundLogs, 1)
 
-	// 判定值不足：保持待审核，不调用支付宝。
-	insertAlipayRefundControllerUser(t, 612, 48, common.RoleCommonUser, "refund-low-user")
+	// 余额不足：余额 49 小于应扣额度 50，保持待审核且不调用支付宝。
+	insertAlipayRefundControllerUser(t, 612, 49, common.RoleCommonUser, "refund-low-user")
 	insertAlipayRefundControllerOrder(t, "refund-approve-low", 612, 50, 50, model.RefundStatusPending)
 	response = callApproveAlipayRefund(t, "refund-approve-low", false)
 	require.False(t, response.Success)
-	assert.Equal(t, "User balance is below the refund threshold. Current balance: {{current_balance}}, required threshold: {{threshold}}", response.MessageKey)
+	assert.Equal(t, "Insufficient balance. Current balance: {{current_balance}}, required quota: {{required_quota}}", response.MessageKey)
 	assert.Contains(t, response.MessageParams, "current_balance")
-	assert.Contains(t, response.MessageParams, "threshold")
-	assert.Equal(t, 48, getUserQuotaInControllerTest(t, 612))
+	assert.Contains(t, response.MessageParams, "required_quota")
+	assert.Equal(t, 49, getUserQuotaInControllerTest(t, 612))
 	assert.Equal(t, model.RefundStatusPending, model.GetTopUpByTradeNo("refund-approve-low").RefundStatus)
 	assert.Len(t, refundRequests, 1)
 
@@ -541,7 +541,7 @@ func TestAlipayRefundApproveRejectListAndAudit(t *testing.T) {
 	assert.Equal(t, "refund-approve-low", listBody.Data.Items[0].TradeNo)
 	assert.Equal(t, "refund-low-user", listBody.Data.Items[0].Username)
 	assert.Equal(t, "refund-low-user@example.com", listBody.Data.Items[0].Email)
-	assert.Equal(t, 48, listBody.Data.Items[0].UserQuota)
+	assert.Equal(t, 49, listBody.Data.Items[0].UserQuota)
 
 	recorder = httptest.NewRecorder()
 	ctx, _ = gin.CreateTestContext(recorder)

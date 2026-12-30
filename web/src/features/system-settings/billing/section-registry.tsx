@@ -159,8 +159,6 @@ const BILLING_SECTIONS = [
           AlipayMinTopUp: settings.AlipayMinTopUp ?? 1,
           AlipayLatePaymentGraceHours:
             settings.AlipayLatePaymentGraceHours ?? 24,
-          AlipayRefundBalanceThresholdPercent:
-            settings.AlipayRefundBalanceThresholdPercent ?? 98,
           StripeApiSecret: settings.StripeApiSecret,
           StripeWebhookSecret: settings.StripeWebhookSecret,
           StripePriceId: settings.StripePriceId,

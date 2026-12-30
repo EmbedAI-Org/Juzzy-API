@@ -38,7 +38,6 @@ type TopUpRefundRequest struct {
 type TopUpRefundStartResult struct {
 	TopUp           *TopUp
 	RefundQuota     int
-	ThresholdQuota  int
 	UserQuotaBefore int
 	UserQuotaAfter  int
 }
@@ -68,37 +67,10 @@ func CalculateAlipayTopUpRefundQuota(topUp *TopUp) (int, error) {
 	return quota, nil
 }
 
-// CalculateAlipayRefundThresholdQuota 计算普通同意退款所需的判定额度：
-// 向上取整(refundQuota × percent / 100)，全程使用十进制避免溢出和舍入误差。
-func CalculateAlipayRefundThresholdQuota(refundQuota int, percent int) (int, error) {
-	if refundQuota <= 0 {
-		return 0, ErrInvalidTopUpQuota
-	}
-	if percent < 1 || percent > 100 {
-		return 0, common.NewMessage("Alipay refund balance threshold percent must be an integer between 1 and 100")
-	}
-	threshold := decimal.NewFromInt(int64(refundQuota)).
-		Mul(decimal.NewFromInt(int64(percent))).
-		Div(decimal.NewFromInt(100)).
-		Ceil()
-	quota, err := common.WalletQuotaFromDecimalStrict(threshold)
-	if err != nil {
-		return 0, ErrWalletQuotaLimitExceeded
-	}
-	return quota, nil
-}
-
-func refundApplyBalanceInsufficientError(currentQuota int, requiredQuota int) error {
+func refundBalanceInsufficientError(currentQuota int, requiredQuota int) error {
 	return common.NewMessage("Insufficient balance. Current balance: {{current_balance}}, required quota: {{required_quota}}", map[string]any{
 		"current_balance": logger.FormatQuota(currentQuota),
 		"required_quota":  logger.FormatQuota(requiredQuota),
-	})
-}
-
-func refundApproveBalanceInsufficientError(currentQuota int, thresholdQuota int) error {
-	return common.NewMessage("User balance is below the refund threshold. Current balance: {{current_balance}}, required threshold: {{threshold}}", map[string]any{
-		"current_balance": logger.FormatQuota(currentQuota),
-		"threshold":       logger.FormatQuota(thresholdQuota),
 	})
 }
 
@@ -146,7 +118,7 @@ func ApplyAlipayTopUpRefund(userId int, tradeNo string) (*TopUp, int, error) {
 			return err
 		}
 		if user.Quota < refundQuota {
-			return refundApplyBalanceInsufficientError(user.Quota, refundQuota)
+			return refundBalanceInsufficientError(user.Quota, refundQuota)
 		}
 
 		now := common.GetTimestamp()
@@ -232,9 +204,9 @@ func RejectAlipayTopUpRefund(tradeNo string, reason string) (*TopUp, error) {
 	return updatedTopUp, nil
 }
 
-// StartAlipayTopUpRefund 管理员同意（或强制）退款时，在事务内校验判定值、
+// StartAlipayTopUpRefund 管理员同意（或强制）退款时，在事务内校验余额、
 // 加锁扣减用户额度并把订单推进到 refunding，随后由调用方调用支付宝退款。
-func StartAlipayTopUpRefund(tradeNo string, force bool, thresholdPercent int) (*TopUpRefundStartResult, error) {
+func StartAlipayTopUpRefund(tradeNo string, force bool) (*TopUpRefundStartResult, error) {
 	tradeNo = strings.TrimSpace(tradeNo)
 	if tradeNo == "" {
 		return nil, common.NewMessage("Top-up order does not exist")
@@ -266,10 +238,6 @@ func StartAlipayTopUpRefund(tradeNo string, force bool, thresholdPercent int) (*
 		if err != nil {
 			return err
 		}
-		thresholdQuota, err := CalculateAlipayRefundThresholdQuota(refundQuota, thresholdPercent)
-		if err != nil {
-			return err
-		}
 
 		var user User
 		if err := lockForUpdate(tx).Select("id", "quota").First(&user, topUp.UserId).Error; err != nil {
@@ -278,8 +246,8 @@ func StartAlipayTopUpRefund(tradeNo string, force bool, thresholdPercent int) (*
 		if user.Quota > common.MaxWalletQuota || user.Quota < -common.MaxWalletQuota {
 			return ErrWalletQuotaLimitExceeded
 		}
-		if !force && user.Quota < thresholdQuota {
-			return refundApproveBalanceInsufficientError(user.Quota, thresholdQuota)
+		if !force && user.Quota < refundQuota {
+			return refundBalanceInsufficientError(user.Quota, refundQuota)
 		}
 
 		userQuotaAfter, err := common.WalletQuotaFromDecimalStrict(
@@ -289,9 +257,9 @@ func StartAlipayTopUpRefund(tradeNo string, force bool, thresholdPercent int) (*
 			return ErrWalletQuotaLimitExceeded
 		}
 
-		updateUser := tx.Model(&User{}).Where("id = ? AND quota >= ?", topUp.UserId, thresholdQuota)
+		updateUser := tx.Model(&User{}).Where("id = ? AND quota >= ?", topUp.UserId, refundQuota)
 		if force {
-			// 强制退款跳过余额判定，只保留避免扣减后低于安全下限的条件。
+			// 强制退款跳过余额校验，只保留避免扣减后低于安全下限的条件。
 			updateUser = tx.Model(&User{}).Where("id = ? AND quota >= ?", topUp.UserId, refundQuota-common.MaxWalletQuota)
 		}
 		userUpdateResult := updateUser.UpdateColumn("quota", gorm.Expr("quota - ?", refundQuota))
@@ -304,9 +272,9 @@ func StartAlipayTopUpRefund(tradeNo string, force bool, thresholdPercent int) (*
 			}
 			var latest User
 			if latestErr := tx.Select("quota").First(&latest, topUp.UserId).Error; latestErr == nil {
-				return refundApproveBalanceInsufficientError(latest.Quota, thresholdQuota)
+				return refundBalanceInsufficientError(latest.Quota, refundQuota)
 			}
-			return refundApproveBalanceInsufficientError(user.Quota, thresholdQuota)
+			return refundBalanceInsufficientError(user.Quota, refundQuota)
 		}
 
 		topUpUpdateResult := tx.Model(&TopUp{}).
@@ -325,7 +293,6 @@ func StartAlipayTopUpRefund(tradeNo string, force bool, thresholdPercent int) (*
 		startResult = &TopUpRefundStartResult{
 			TopUp:           topUp,
 			RefundQuota:     refundQuota,
-			ThresholdQuota:  thresholdQuota,
 			UserQuotaBefore: user.Quota,
 			UserQuotaAfter:  userQuotaAfter,
 		}

@@ -51,7 +51,7 @@ func assertMessageKey(t *testing.T, err error, key string) *common.Message {
 	return message
 }
 
-func TestAlipayRefundQuotaAndThreshold(t *testing.T) {
+func TestAlipayRefundQuota(t *testing.T) {
 	oldQuotaPerUnit := common.QuotaPerUnit
 	common.QuotaPerUnit = 500000
 	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
@@ -61,22 +61,6 @@ func TestAlipayRefundQuotaAndThreshold(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1000000, quota)
 
-	threshold, err := CalculateAlipayRefundThresholdQuota(1000000, 98)
-	require.NoError(t, err)
-	assert.Equal(t, 980000, threshold)
-
-	// 模拟退 50 元、98% 判定值为 49 元；50 × 99% 向上取整为 50。
-	threshold, err = CalculateAlipayRefundThresholdQuota(50, 98)
-	require.NoError(t, err)
-	assert.Equal(t, 49, threshold)
-	threshold, err = CalculateAlipayRefundThresholdQuota(50, 99)
-	require.NoError(t, err)
-	assert.Equal(t, 50, threshold)
-
-	for _, percent := range []int{0, -1, 101} {
-		_, err = CalculateAlipayRefundThresholdQuota(50, percent)
-		require.Error(t, err, "percent=%d", percent)
-	}
 	_, err = CalculateAlipayTopUpRefundQuota(&TopUp{})
 	require.ErrorIs(t, err, ErrInvalidTopUpQuota)
 }
@@ -146,48 +130,47 @@ func TestApplyAlipayTopUpRefundValidationAndReapply(t *testing.T) {
 	assert.Equal(t, "", GetTopUpByTradeNo(topUp.TradeNo).RefundStatus)
 }
 
-func TestStartAlipayTopUpRefundThresholdForceAndRestore(t *testing.T) {
+func TestStartAlipayTopUpRefundBalanceForceAndRestore(t *testing.T) {
 	truncateTables(t)
 	oldQuotaPerUnit := common.QuotaPerUnit
 	common.QuotaPerUnit = 1
 	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
 
-	user := insertAlipayRefundTestUser(t, 511, 48, "refund_user_511", "user511@example.com")
+	user := insertAlipayRefundTestUser(t, 511, 49, "refund_user_511", "user511@example.com")
 	insertAlipayRefundTopUp(t, "refund-start-low", 511, 50, 50, RefundStatusPending, "")
 
-	_, err := StartAlipayTopUpRefund("refund-start-low", false, 98)
-	message := assertMessageKey(t, err, "User balance is below the refund threshold. Current balance: {{current_balance}}, required threshold: {{threshold}}")
+	_, err := StartAlipayTopUpRefund("refund-start-low", false)
+	message := assertMessageKey(t, err, "Insufficient balance. Current balance: {{current_balance}}, required quota: {{required_quota}}")
 	assert.Contains(t, message.Params, "current_balance")
-	assert.Contains(t, message.Params, "threshold")
-	assert.Equal(t, 48, getUserQuotaForPaymentGuardTest(t, 511))
+	assert.Contains(t, message.Params, "required_quota")
+	assert.Equal(t, 49, getUserQuotaForPaymentGuardTest(t, 511))
 	assert.Equal(t, RefundStatusPending, GetTopUpByTradeNo("refund-start-low").RefundStatus)
 
-	require.NoError(t, DB.Model(&User{}).Where("id = ?", user.Id).Update("quota", 49).Error)
-	start, err := StartAlipayTopUpRefund("refund-start-low", false, 98)
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", user.Id).Update("quota", 50).Error)
+	start, err := StartAlipayTopUpRefund("refund-start-low", false)
 	require.NoError(t, err)
 	assert.Equal(t, 50, start.RefundQuota)
-	assert.Equal(t, 49, start.ThresholdQuota)
-	assert.Equal(t, 49, start.UserQuotaBefore)
-	assert.Equal(t, -1, start.UserQuotaAfter)
-	assert.Equal(t, -1, getUserQuotaForPaymentGuardTest(t, 511))
+	assert.Equal(t, 50, start.UserQuotaBefore)
+	assert.Equal(t, 0, start.UserQuotaAfter)
+	assert.Equal(t, 0, getUserQuotaForPaymentGuardTest(t, 511))
 	assert.Equal(t, RefundStatusRefunding, GetTopUpByTradeNo("refund-start-low").RefundStatus)
 
-	_, err = StartAlipayTopUpRefund("refund-start-low", false, 98)
+	_, err = StartAlipayTopUpRefund("refund-start-low", false)
 	assert.ErrorIs(t, err, ErrTopUpRefundRefunding)
 
 	restoredTopUp, restoredQuota, err := RestoreAlipayTopUpRefund("refund-start-low")
 	require.NoError(t, err)
 	assert.Equal(t, 50, restoredQuota)
 	assert.Equal(t, RefundStatusPending, restoredTopUp.RefundStatus)
-	assert.Equal(t, 49, getUserQuotaForPaymentGuardTest(t, 511))
+	assert.Equal(t, 50, getUserQuotaForPaymentGuardTest(t, 511))
 	_, restoredQuota, err = RestoreAlipayTopUpRefund("refund-start-low")
 	require.NoError(t, err)
 	assert.Zero(t, restoredQuota)
-	assert.Equal(t, 49, getUserQuotaForPaymentGuardTest(t, 511))
+	assert.Equal(t, 50, getUserQuotaForPaymentGuardTest(t, 511))
 
-	start, err = StartAlipayTopUpRefund("refund-start-low", false, 98)
+	start, err = StartAlipayTopUpRefund("refund-start-low", false)
 	require.NoError(t, err)
-	assert.Equal(t, -1, start.UserQuotaAfter)
+	assert.Equal(t, 0, start.UserQuotaAfter)
 	marked, changed, err := MarkAlipayTopUpRefunded("refund-start-low")
 	require.NoError(t, err)
 	assert.True(t, changed)
@@ -196,19 +179,18 @@ func TestStartAlipayTopUpRefundThresholdForceAndRestore(t *testing.T) {
 	_, changed, err = MarkAlipayTopUpRefunded("refund-start-low")
 	require.NoError(t, err)
 	assert.False(t, changed)
-	assert.Equal(t, -1, getUserQuotaForPaymentGuardTest(t, 511))
+	assert.Equal(t, 0, getUserQuotaForPaymentGuardTest(t, 511))
 
 	insertAlipayRefundTestUser(t, 512, 10, "refund_user_512", "user512@example.com")
 	insertAlipayRefundTopUp(t, "refund-start-force", 512, 50, 50, RefundStatusPending, "")
-	start, err = StartAlipayTopUpRefund("refund-start-force", true, 98)
+	start, err = StartAlipayTopUpRefund("refund-start-force", true)
 	require.NoError(t, err)
-	assert.Equal(t, 49, start.ThresholdQuota)
 	assert.Equal(t, -40, start.UserQuotaAfter)
 	assert.Equal(t, -40, getUserQuotaForPaymentGuardTest(t, 512))
 
 	insertAlipayRefundTestUser(t, 513, -common.MaxWalletQuota, "refund_user_513", "user513@example.com")
 	insertAlipayRefundTopUp(t, "refund-start-overflow", 513, 50, 50, RefundStatusPending, "")
-	_, err = StartAlipayTopUpRefund("refund-start-overflow", true, 98)
+	_, err = StartAlipayTopUpRefund("refund-start-overflow", true)
 	assert.ErrorIs(t, err, ErrWalletQuotaLimitExceeded)
 	assert.Equal(t, -common.MaxWalletQuota, getUserQuotaForPaymentGuardTest(t, 513))
 	assert.Equal(t, RefundStatusPending, GetTopUpByTradeNo("refund-start-overflow").RefundStatus)
