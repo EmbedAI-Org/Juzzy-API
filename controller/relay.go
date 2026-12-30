@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -69,7 +70,67 @@ func geminiRelayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewA
 	return err
 }
 
+const retryChannelInFlightKey = "retry_channel_in_flight_releases"
+
+// retryChannelInFlightReleases owns leases registered for channels selected on
+// a retry attempt. The first channel's lease belongs to the distributor
+// middleware; retry selections are held until the request finishes.
+type retryChannelInFlightReleases struct {
+	mu       sync.Mutex
+	released bool
+	fns      []func()
+}
+
+func registerRetryChannelInFlight(c *gin.Context, channelID int) {
+	if c == nil || channelID <= 0 {
+		return
+	}
+	release := model.RegisterChannelInFlight(channelID)
+	if release == nil {
+		return
+	}
+	value, _ := c.Get(retryChannelInFlightKey)
+	tracker, _ := value.(*retryChannelInFlightReleases)
+	if tracker == nil {
+		tracker = &retryChannelInFlightReleases{}
+		c.Set(retryChannelInFlightKey, tracker)
+	}
+	tracker.mu.Lock()
+	if tracker.released {
+		tracker.mu.Unlock()
+		release()
+		return
+	}
+	tracker.fns = append(tracker.fns, release)
+	tracker.mu.Unlock()
+}
+
+// ReleaseRetryChannelInFlight releases every retry-selected channel lease
+// registered for this request. Safe to call more than once.
+func ReleaseRetryChannelInFlight(c *gin.Context) {
+	if c == nil {
+		return
+	}
+	value, ok := c.Get(retryChannelInFlightKey)
+	if !ok {
+		return
+	}
+	tracker, _ := value.(*retryChannelInFlightReleases)
+	if tracker == nil {
+		return
+	}
+	tracker.mu.Lock()
+	tracker.released = true
+	fns := tracker.fns
+	tracker.fns = nil
+	tracker.mu.Unlock()
+	for _, fn := range fns {
+		fn()
+	}
+}
+
 func Relay(c *gin.Context, relayFormat types.RelayFormat) {
+	defer ReleaseRetryChannelInFlight(c)
 
 	requestId := c.GetString(common.RequestIdKey)
 	//group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
@@ -333,6 +394,9 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	if channel == nil {
 		return nil, types.NewError(errors.New(i18n.T(c, i18n.MsgRelayRetryNoAvailableChannel, map[string]any{"Group": selectGroup, "Model": info.OriginModelName})), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
+	if retryParam != nil && retryParam.GetRetry() > 0 {
+		registerRetryChannelInFlight(c, channel.Id)
+	}
 
 	info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
 
@@ -589,6 +653,7 @@ func executeTaskSubmissionWith(
 	relayInfo *relaycommon.RelayInfo,
 	submit taskSubmitAttempt,
 ) (*taskSubmissionOutcome, *taskdto.TaskError) {
+	defer ReleaseRetryChannelInFlight(c)
 	policy := service.RequestPolicy(c)
 	diagnostics := newTaskPluginSubmitDiagnostics(c)
 	diagnostics.start(relayInfo)
