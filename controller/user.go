@@ -988,6 +988,15 @@ func DeleteSelf(c *gin.Context) {
 	if entryTenant <= 0 {
 		entryTenant = model.ResolvePlatformTenantId()
 	}
+	var confirmReq struct {
+		ConfirmForfeitUnpaidBalance bool `json:"confirm_forfeit_unpaid_balance"`
+	}
+	if c.Request.Body != nil && c.Request.ContentLength > 0 {
+		_ = c.ShouldBindJSON(&confirmReq)
+	}
+	forfeitUnpaid := confirmReq.ConfirmForfeitUnpaidBalance ||
+		c.Query("confirm_forfeit_unpaid_balance") == "true" ||
+		c.Query("confirm_forfeit_unpaid_balance") == "1"
 	caller := model.AccountDeletionCaller{
 		TenantID:                entryTenant,
 		UserID:                  identity.UserID,
@@ -996,6 +1005,7 @@ func DeleteSelf(c *gin.Context) {
 		AuthProofRef:            fmt.Sprintf("security_proof:%d", authorization.ProofID),
 		AuthProofExpiresAt:      common.GetTimestamp() + int64(service.SecurityProofTTL.Seconds()),
 		RecentlyReauthenticated: true,
+		ForfeitUnpaidBalance:    forfeitUnpaid,
 	}
 	request, err := model.RequestAccountDeletion(caller)
 	if err != nil {
@@ -1007,13 +1017,24 @@ func DeleteSelf(c *gin.Context) {
 		return
 	}
 	var finalized *model.AccountDeletionRequest
+	var finalizeErr error
+	txErr := model.DB.Transaction(func(tx *gorm.DB) error {
+		finalized, finalizeErr = model.FinalizeAccountDeletionTx(tx, request.Id, caller)
+		if errors.Is(finalizeErr, model.ErrAccountDeletionHasFunds) {
+			// The request was moved to clearing; commit that state so pending
+			// refunds/write-offs remain visible for follow-up handling.
+			return nil
+		}
+		return finalizeErr
+	})
 	var deleteErr error
-	if err := model.DB.Transaction(func(tx *gorm.DB) error {
-		var txErr error
-		finalized, txErr = model.FinalizeAccountDeletionTx(tx, request.Id, caller)
-		return txErr
-	}); err != nil {
-		deleteErr = err
+	switch {
+	case txErr != nil:
+		deleteErr = txErr
+	case finalizeErr != nil:
+		deleteErr = finalizeErr
+	case finalized != nil && finalized.Status == model.AccountDeletionStatusClearing:
+		deleteErr = model.ErrAccountDeletionHasFunds
 	}
 	if errors.Is(deleteErr, model.ErrAccountDeletionHasFunds) {
 		c.JSON(http.StatusConflict, gin.H{

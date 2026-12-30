@@ -29,6 +29,12 @@ type TopUp struct {
 	Status          string  `json:"status"`
 }
 
+// PaymentAmountSkipVerification marks callers whose payment amount has no
+// provider money string to compare (manual admin completion, signed Waffo
+// callbacks that do not carry a minor-unit amount). A zero amount is NOT a
+// skip sentinel: zero or negative verified amounts fail amount validation.
+const PaymentAmountSkipVerification int64 = -1
+
 const (
 	PaymentMethodWaffo        = "waffo"
 	PaymentMethodWaffoPancake = "waffo_pancake"
@@ -400,7 +406,7 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 	if tradeNo == "" {
 		return common.NewMessage("Order number not provided")
 	}
-	res, err := CompletePaidTopUp(PaymentOrderTypeTopUp, tradeNo, "", "", 0)
+	res, err := CompletePaidTopUp(PaymentOrderTypeTopUp, tradeNo, "", "", PaymentAmountSkipVerification)
 	if err != nil {
 		if errors.Is(err, ErrTopUpNotFound) || errors.Is(err, ErrPaymentOrderKeyNotFound) {
 			return common.NewMessage("Top-up order does not exist")
@@ -428,7 +434,7 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 	if tradeNo == "" {
 		return errors.New("payment order number not provided")
 	}
-	res, err := CompletePaidTopUp(PaymentOrderTypeTopUp, tradeNo, PaymentProviderWaffo, "", 0)
+	res, err := CompletePaidTopUp(PaymentOrderTypeTopUp, tradeNo, PaymentProviderWaffo, "", PaymentAmountSkipVerification)
 	if err != nil {
 		common.SysError(common.LogText("waffo topup failed: %s", err.Error()))
 		return errors.New("top-up failed")
@@ -451,7 +457,7 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 	if tradeNo == "" {
 		return errors.New("payment order number not provided")
 	}
-	res, err := CompletePaidTopUp(PaymentOrderTypeTopUp, tradeNo, PaymentProviderWaffoPancake, "", 0)
+	res, err := CompletePaidTopUp(PaymentOrderTypeTopUp, tradeNo, PaymentProviderWaffoPancake, "", PaymentAmountSkipVerification)
 	if err != nil {
 		common.SysError(common.LogText("waffo pancake topup failed: %s", err.Error()))
 		return errors.New("top-up failed")

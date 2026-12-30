@@ -124,7 +124,8 @@ func CompletePaidTopUp(orderType, tradeNo, expectedProvider, actualPaymentMethod
 	orderType, tradeNo = strings.TrimSpace(orderType), strings.TrimSpace(tradeNo)
 	topUp := &TopUp{}
 	alreadyDone := false
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	var credit *CreditWalletLotResult
+	creditErr := DB.Transaction(func(tx *gorm.DB) error {
 		key, err := FindPaymentOrderKeyTx(tx, orderType, tradeNo)
 		if err != nil {
 			return err
@@ -151,8 +152,10 @@ func CompletePaidTopUp(orderType, tradeNo, expectedProvider, actualPaymentMethod
 		if topUp.Status != common.TopUpStatusPending {
 			return ErrTopUpStatusInvalid
 		}
-		if topUp.PaidMinor > 0 && verifiedMinor > 0 && verifiedMinor != topUp.PaidMinor {
-			return ErrPaymentAmountMismatch
+		if topUp.PaidMinor > 0 && verifiedMinor != PaymentAmountSkipVerification {
+			if verifiedMinor <= 0 || verifiedMinor != topUp.PaidMinor {
+				return ErrPaymentAmountMismatch
+			}
 		}
 		quotaSnapshot, quotaErr := paidTopUpQuotaSnapshot(topUp)
 		if quotaErr != nil {
@@ -169,29 +172,31 @@ func CompletePaidTopUp(orderType, tradeNo, expectedProvider, actualPaymentMethod
 		if walletUser.Quota > maxCurrentQuota {
 			return ErrTopUpQuotaLimitExceeded
 		}
-		if actualPaymentMethod != "" {
+		if actualPaymentMethod != "" && actualPaymentMethod != topUp.PaymentMethod {
 			topUp.PaymentMethod = actualPaymentMethod
 		}
-		topUp.CompleteTime = common.GetTimestamp()
+		req := paidTopUpCreditRequest(topUp, quotaSnapshot)
+		res, creditTxErr := CreditWalletWithLotTx(tx, req)
+		if creditTxErr != nil {
+			return creditTxErr
+		}
+		now := common.GetTimestamp()
+		if err := tx.Model(&TopUp{}).Where("id = ?", topUp.Id).Updates(map[string]any{
+			"status":         common.TopUpStatusSuccess,
+			"complete_time":  now,
+			"payment_method": topUp.PaymentMethod,
+		}).Error; err != nil {
+			return err
+		}
+		topUp.CompleteTime = now
 		topUp.Status = common.TopUpStatusSuccess
-		return tx.Save(topUp).Error
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	quotaToCredit, err := paidTopUpQuotaSnapshot(topUp)
-	if err != nil {
-		return nil, err
-	}
-	req := paidTopUpCreditRequest(topUp, quotaToCredit)
-	var credit *CreditWalletLotResult
-	creditErr := DB.Transaction(func(tx *gorm.DB) error {
-		var txErr error
-		credit, txErr = CreditWalletWithLotTx(tx, req)
-		return txErr
+		credit = res
+		return nil
 	})
 	if creditErr == nil {
+		if alreadyDone {
+			return &CompletedPaidTopUp{TopUp: topUp, AlreadyDone: true}, nil
+		}
 		if credit != nil && !credit.IdempotentReplay && credit.WalletQuotaAdded > 0 {
 			SyncUserQuotaCacheDelta(topUp.UserId, credit.WalletQuotaAdded, "paid topup")
 		}
@@ -203,6 +208,11 @@ func CompletePaidTopUp(orderType, tradeNo, expectedProvider, actualPaymentMethod
 	if errors.Is(creditErr, ErrWalletProjectionMismatch) {
 		_, _ = ReconcileWalletProjection(topUp.TenantId, topUp.UserId)
 	}
+	quotaToCredit, err := paidTopUpQuotaSnapshot(topUp)
+	if err != nil {
+		return nil, err
+	}
+	req := paidTopUpCreditRequest(topUp, quotaToCredit)
 	payloadBytes, _ := json.Marshal(WalletPendingReplayPayload{
 		SourceKey:   req.SourceKey,
 		OperationId: req.OperationId,

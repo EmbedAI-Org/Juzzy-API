@@ -519,7 +519,14 @@ func EpayNotify(c *gin.Context) {
 		// 数据库行锁 + 事务内状态校验保证（多实例部署下同样安全）。
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
-		verifiedMinor := epayMoneyToMinor(verifyInfo.Money)
+		verifiedMinor, amountErr := epayMoneyToMinor(verifyInfo.Money)
+		if amountErr != nil {
+			logger.LogWarn(c.Request.Context(), common.LogText("Epay callback money invalid trade_no=%s callback_type=%s money=%q error=%q", verifyInfo.ServiceTradeNo, verifyInfo.Type, verifyInfo.Money, amountErr.Error()))
+			if _, writeErr := c.Writer.Write([]byte("fail")); writeErr != nil {
+				logger.LogError(c.Request.Context(), common.LogText("Epay webhook failed to write response trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), writeErr.Error()))
+			}
+			return
+		}
 		alreadyDone, err := model.RechargeEpay(verifyInfo.ServiceTradeNo, verifyInfo.Type, c.ClientIP(), verifiedMinor)
 		if err != nil {
 			switch {
@@ -529,6 +536,8 @@ func EpayNotify(c *gin.Context) {
 				logger.LogWarn(c.Request.Context(), common.LogText("Epay order payment gateway mismatch trade_no=%s callback_type=%s client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Type, c.ClientIP()))
 			case errors.Is(err, model.ErrTopUpStatusInvalid):
 				logger.LogWarn(c.Request.Context(), common.LogText("Epay order status invalid trade_no=%s callback_type=%s client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Type, c.ClientIP()))
+			case errors.Is(err, model.ErrPaymentAmountMismatch):
+				logger.LogWarn(c.Request.Context(), common.LogText("Epay order amount mismatch trade_no=%s callback_type=%s client_ip=%s verified_minor=%d", verifyInfo.ServiceTradeNo, verifyInfo.Type, c.ClientIP(), verifiedMinor))
 			default:
 				logger.LogError(c.Request.Context(), common.LogText("Epay top-up processing failed trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), err.Error()))
 			}
@@ -652,20 +661,27 @@ func AdminCompleteTopUp(c *gin.Context) {
 }
 
 // epayMoneyToMinor parses the verified decimal money string into exact CNY fen.
-func epayMoneyToMinor(money string) int64 {
+// A missing, malformed, non-positive, over-precision or out-of-range amount is
+// rejected instead of silently becoming zero: a zero verified amount must
+// never bypass the order snapshot check in CompletePaidTopUp.
+func epayMoneyToMinor(money string) (int64, error) {
 	text := strings.TrimSpace(money)
 	if text == "" {
-		return 0
+		return 0, errors.New("payment amount is empty")
 	}
 	amount, err := decimal.NewFromString(text)
 	if err != nil || !amount.IsPositive() {
-		return 0
+		return 0, errors.New("payment amount is invalid")
 	}
 	minor := amount.Mul(decimal.NewFromInt(100))
 	if !minor.IsInteger() {
-		return 0
+		return 0, errors.New("payment amount precision exceeds 2 decimals")
 	}
-	return minor.IntPart()
+	value := minor.IntPart()
+	if value <= 0 {
+		return 0, errors.New("payment amount is invalid")
+	}
+	return value, nil
 }
 
 // EpayPrepaidNotify is the dedicated signed callback for merchant prepaid
@@ -710,7 +726,12 @@ func EpayPrepaidNotify(c *gin.Context) {
 		_, _ = c.Writer.Write([]byte("success"))
 		return
 	}
-	verifiedMinor := epayMoneyToMinor(verifyInfo.Money)
+	verifiedMinor, amountErr := epayMoneyToMinor(verifyInfo.Money)
+	if amountErr != nil {
+		logger.LogWarn(c.Request.Context(), common.LogText("Epay prepaid callback money invalid trade_no=%s money=%q error=%q", verifyInfo.ServiceTradeNo, verifyInfo.Money, amountErr.Error()))
+		_, _ = c.Writer.Write([]byte("fail"))
+		return
+	}
 	if _, err := model.CompleteMerchantPrepaidOrder(model.PaymentOrderTypeMerchantPrepaid, verifyInfo.ServiceTradeNo, model.PaymentProviderEpay, verifiedMinor, verifyInfo.Type); err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("Epay prepaid callback failed trade_no=%s error=%q", verifyInfo.ServiceTradeNo, err.Error()))
 		_, _ = c.Writer.Write([]byte("fail"))

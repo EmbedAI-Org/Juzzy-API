@@ -1,7 +1,11 @@
 package service
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/QuantumNous/new-api/model"
 	"gorm.io/gorm"
@@ -124,7 +128,14 @@ func (w *WalletFunding) Settle(delta int64) error {
 		return nil
 	}
 	if w.usesFundingLots() {
+		deferred, err := w.walletNeedsInFlightDeferral()
+		if err != nil {
+			return err
+		}
 		if delta > 0 {
+			if deferred {
+				return w.deferInFlightSettle(delta, nil, 0, true, fmt.Sprintf("debit:%d", delta))
+			}
 			res, err := DebitWalletLots(model.DebitWalletLotsRequest{
 				TenantId:    w.tenantId,
 				UserId:      w.userId,
@@ -134,6 +145,9 @@ func (w *WalletFunding) Settle(delta int64) error {
 				AllowDebt:   true,
 			})
 			if err != nil {
+				if errors.Is(err, model.ErrWalletFrozen) || errors.Is(err, model.ErrWalletProjectionMismatch) {
+					return w.deferInFlightSettle(delta, nil, 0, true, fmt.Sprintf("debit:%d", delta))
+				}
 				return err
 			}
 			w.allocations = append(w.allocations, res.Allocations...)
@@ -144,8 +158,16 @@ func (w *WalletFunding) Settle(delta int64) error {
 		// delta < 0: refund -delta back to original lots in reverse allocation order (paid/prepaid last-used first or matching allocations).
 		refund := -delta
 		allocTotal := allocationsTotal(w.allocations)
+		var debtPart int64
 		if refund > allocTotal && w.debtQuota > 0 {
-			debtPart := min(refund-allocTotal, w.debtQuota)
+			debtPart = min(refund-allocTotal, w.debtQuota)
+			refund = allocTotal
+		}
+		refundAllocs := sliceAllocationsForRefund(w.allocations, refund)
+		if deferred {
+			return w.deferInFlightSettle(-refund, refundAllocs, debtPart, false, fmt.Sprintf("settle:%d:debt:%d", refund, debtPart))
+		}
+		if debtPart > 0 {
 			if err := model.DB.Transaction(func(tx *gorm.DB) error {
 				cleared, err := model.ReverseOpenWalletDebt(tx, w.tenantId, w.userId, debtPart, w.operationId)
 				if err != nil {
@@ -156,9 +178,7 @@ func (w *WalletFunding) Settle(delta int64) error {
 			}); err != nil {
 				return err
 			}
-			refund = allocTotal
 		}
-		refundAllocs := sliceAllocationsForRefund(w.allocations, refund)
 		if len(refundAllocs) > 0 {
 			_, err := RefundWalletLots(model.RefundWalletLotsRequest{
 				TenantId:    w.tenantId,
@@ -168,7 +188,13 @@ func (w *WalletFunding) Settle(delta int64) error {
 				ActionType:  model.WalletActionSettleRefund,
 				OperationId: w.operationId,
 			})
-			return err
+			if err != nil {
+				if errors.Is(err, model.ErrWalletFrozen) || errors.Is(err, model.ErrWalletProjectionMismatch) {
+					return w.deferInFlightSettle(-refund, refundAllocs, 0, false, fmt.Sprintf("settle:%d:debt:0", refund))
+				}
+				return err
+			}
+			return nil
 		}
 		if refund > 0 {
 			return nil
@@ -185,20 +211,29 @@ func (w *WalletFunding) Refund() error {
 		return nil
 	}
 	if w.usesFundingLots() && (len(w.allocations) > 0 || w.debtQuota > 0) {
+		deferred, err := w.walletNeedsInFlightDeferral()
+		if err != nil {
+			return err
+		}
+		allocTotal := allocationsTotal(w.allocations)
+		var debtPart int64
 		if w.debtQuota > 0 {
-			excess := w.consumed - allocationsTotal(w.allocations)
-			debtPart := min(excess, w.debtQuota)
-			if debtPart > 0 {
-				if err := model.DB.Transaction(func(tx *gorm.DB) error {
-					cleared, err := model.ReverseOpenWalletDebt(tx, w.tenantId, w.userId, debtPart, w.operationId)
-					if err != nil {
-						return err
-					}
-					w.debtQuota -= cleared
-					return nil
-				}); err != nil {
+			excess := w.consumed - allocTotal
+			debtPart = min(max(excess, int64(0)), w.debtQuota)
+		}
+		if deferred {
+			return w.deferInFlightSettle(-allocTotal, w.allocations, debtPart, false, fmt.Sprintf("refund:debt:%d", debtPart))
+		}
+		if debtPart > 0 {
+			if err := model.DB.Transaction(func(tx *gorm.DB) error {
+				cleared, err := model.ReverseOpenWalletDebt(tx, w.tenantId, w.userId, debtPart, w.operationId)
+				if err != nil {
 					return err
 				}
+				w.debtQuota -= cleared
+				return nil
+			}); err != nil {
+				return err
 			}
 		}
 		if len(w.allocations) > 0 {
@@ -210,13 +245,81 @@ func (w *WalletFunding) Refund() error {
 				ActionType:  model.WalletActionRefund,
 				OperationId: w.operationId,
 			})
-			return err
+			if err != nil {
+				if errors.Is(err, model.ErrWalletFrozen) || errors.Is(err, model.ErrWalletProjectionMismatch) {
+					return w.deferInFlightSettle(-allocTotal, w.allocations, debtPart, false, fmt.Sprintf("refund:debt:%d", debtPart))
+				}
+				return err
+			}
+			return nil
 		}
 		return nil
 	}
 	// IncreaseUserQuota 是 quota += N 的非幂等操作，不能重试，否则会多退额度。
 	// 订阅的 RefundSubscriptionPreConsume 有 requestId 幂等保护所以可以重试。
 	return model.IncreaseUserQuota(w.userId, w.consumed, false)
+}
+
+// walletNeedsInFlightDeferral reports whether the wallet is frozen or has a
+// projection mismatch (triggering a hold) so in-flight settlement must be
+// persisted as a pending event instead of applied now.
+func (w *WalletFunding) walletNeedsInFlightDeferral() (bool, error) {
+	frozen, _, err := model.IsUserWalletFrozen(w.userId)
+	if err != nil {
+		return false, err
+	}
+	if frozen {
+		return true, nil
+	}
+	err = model.DB.Transaction(func(tx *gorm.DB) error {
+		_, _, verifyErr := model.VerifyWalletProjectionTx(tx, w.tenantId, w.userId)
+		return verifyErr
+	})
+	if errors.Is(err, model.ErrWalletProjectionMismatch) {
+		_, _ = model.ReconcileWalletProjection(w.tenantId, w.userId)
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, nil
+}
+
+func (w *WalletFunding) inFlightIdempotencyKey(suffix string) string {
+	operationID := w.operationId
+	if operationID == "" {
+		buf := make([]byte, 8)
+		if _, err := rand.Read(buf); err == nil {
+			operationID = hex.EncodeToString(buf)
+		} else {
+			operationID = "wallet"
+		}
+	}
+	return fmt.Sprintf("in_flight:%s:%s", operationID, suffix)
+}
+
+// deferInFlightSettle durably records an in-flight settlement so
+// ReplayPendingWalletEvents applies it once after unfreezing. quotaAmount
+// follows WalletPendingEvent semantics: positive is an additional debit,
+// negative is a refund amount, zero means only reverseDebt is replayed.
+func (w *WalletFunding) deferInFlightSettle(quotaAmount int64, refundAllocs []model.WalletLotAllocation, reverseDebt int64, allowDebt bool, suffix string) error {
+	payloadBytes, _ := json.Marshal(model.WalletPendingReplayPayload{
+		OperationId:      w.operationId,
+		Allocations:      refundAllocs,
+		RepayDebt:        true,
+		AllowDebt:        allowDebt,
+		ReverseDebtQuota: reverseDebt,
+	})
+	_, _, err := model.RecordWalletPendingEvent(&model.WalletPendingEvent{
+		TenantId:       w.tenantId,
+		UserId:         w.userId,
+		EventType:      model.WalletPendingEventInFlightSettle,
+		IdempotencyKey: w.inFlightIdempotencyKey(suffix),
+		QuotaAmount:    quotaAmount,
+		PayloadJson:    string(payloadBytes),
+		Status:         model.WalletPendingStatusPending,
+	})
+	return err
 }
 
 // sliceAllocationsForRefund trims a reverse slice of consumed allocations totaling refundQuota

@@ -66,6 +66,10 @@ type AccountDeletionCaller struct {
 	AuthProofRef            string
 	AuthProofExpiresAt      int64
 	RecentlyReauthenticated bool
+	// ForfeitUnpaidBalance records the user's explicit confirmation that
+	// non-refundable unpaid balances (manual compensation / redeemed prepaid
+	// quota) are abandoned so they may be written off before deletion.
+	ForfeitUnpaidBalance bool
 }
 
 func (caller AccountDeletionCaller) authorizedFor(req *AccountDeletionRequest) bool {
@@ -177,10 +181,15 @@ func hasBillingHistory(tx *gorm.DB, user *User) (bool, error) {
 	return count > 0, nil
 }
 
-// ClearAccountFundsTx writes off every remaining funding lot (and open debt)
-// for the user so the wallet projection stays consistent and reaches zero
-// before the account is anonymized.
-func ClearAccountFundsTx(tx *gorm.DB, requestID int64, operatorID int) error {
+// ClearAccountFundsTx processes abandonment-eligible funding lots for an
+// account deletion request. Customer-paid balances are never written off: they
+// must be refunded through their original orders first, so they stay untouched
+// and keep the request in clearing. Outstanding debt is never erased by a
+// deletion either. Only unpaid balances (manual compensation and redeemed
+// merchant-prepaid quota) are written off, per original lot, and only after the
+// user explicitly confirmed abandoning them. The user quota projection is
+// reduced by the exact written-off amount so the P0 invariant still holds.
+func ClearAccountFundsTx(tx *gorm.DB, requestID int64, operatorID int, forfeitUnpaid bool) error {
 	if tx == nil || requestID <= 0 {
 		return ErrAccountDeletionNotFound
 	}
@@ -194,105 +203,125 @@ func ClearAccountFundsTx(tx *gorm.DB, requestID int64, operatorID int) error {
 	if _, _, err := VerifyWalletProjectionTx(tx, req.TenantId, req.UserId); err != nil {
 		return err
 	}
-	now := time.Now().Unix()
-	var lots []WalletFundingLot
-	if err := lockForUpdate(tx).
-		Where("tenant_id = ? AND user_id = ? AND remaining_quota > 0", req.TenantId, req.UserId).
-		Order("id asc").Find(&lots).Error; err != nil {
+	if !forfeitUnpaid {
+		return nil
+	}
+	frozen, _, err := IsUserWalletFrozenTx(tx, req.TenantId, req.UserId)
+	if err != nil {
 		return err
 	}
-	for i := range lots {
-		lot := &lots[i]
-		seq := 1
-		var existing int64
-		if err := tx.Model(&AccountDeletionWriteoff{}).
-			Where("user_id = ? AND funding_lot_id = ?", req.UserId, lot.Id).
-			Count(&existing).Error; err != nil {
-			return err
-		}
-		seq += int(existing)
-		writeoff := &AccountDeletionWriteoff{
-			TenantId:        req.TenantId,
-			UserId:          req.UserId,
-			FundingLotId:    lot.Id,
-			ActionSeq:       seq,
-			Quota:           lot.RemainingQuota,
-			CompensationRef: "account_deletion:" + req.AuthProofRef,
-			OperatorId:      operatorID,
-			CreatedAt:       now,
-		}
-		if err := tx.Create(writeoff).Error; err != nil {
-			return err
-		}
-		updates := map[string]any{
-			"remaining_quota":          0,
-			"commissionable_remaining": 0,
-			"status":                   WalletLotStatusWrittenOff,
-			"version":                  lot.Version + 1,
-			"updated_at":               now,
-		}
-		if err := tx.Model(&WalletFundingLot{}).
-			Where("id = ? AND version = ?", lot.Id, lot.Version).Updates(updates).Error; err != nil {
-			return err
-		}
-		actionKey := fmt.Sprintf("account_deletion:%d:lot:%d:seq:%d", req.Id, lot.Id, seq)
-		action := &WalletFundingAction{
-			TenantId:            req.TenantId,
-			UserId:              req.UserId,
-			FundingLotId:        lot.Id,
-			ActionType:          WalletActionWriteoff,
-			ActionKey:           &actionKey,
-			SourceType:          lot.SourceType,
-			QuotaDelta:          -lot.RemainingQuota,
-			CommissionableDelta: -lot.CommissionableRemaining,
-			RefType:             "account_deletion",
-			RefId:               req.Id,
-			OperationId:         fmt.Sprintf("account_deletion:%d", req.Id),
-			Note:                "account deletion write-off",
-			CreatedAt:           now,
-		}
-		if err := tx.Create(action).Error; err != nil {
-			return err
-		}
+	if frozen {
+		return ErrWalletFrozen
 	}
-	var receivables []WalletDebtReceivable
-	if err := lockForUpdate(tx).
-		Where("tenant_id = ? AND user_id = ? AND remaining_quota > 0", req.TenantId, req.UserId).
-		Order("id asc").Find(&receivables).Error; err != nil {
+	var pendingEvents int64
+	if err := tx.Model(&WalletPendingEvent{}).
+		Where("tenant_id = ? AND user_id = ? AND status = ?", req.TenantId, req.UserId, WalletPendingStatusPending).
+		Count(&pendingEvents).Error; err != nil {
 		return err
 	}
-	for i := range receivables {
-		rec := &receivables[i]
-		if err := tx.Model(&WalletDebtReceivable{}).Where("id = ? AND status = ?", rec.Id, WalletDebtStatusOpen).Updates(map[string]any{
-			"remaining_quota": 0,
-			"status":          WalletDebtStatusWrittenOff,
-			"updated_at":      now,
-		}).Error; err != nil {
-			return err
-		}
-		actionKey := fmt.Sprintf("account_deletion:%d:debt:%d", req.Id, rec.Id)
-		action := &WalletFundingAction{
-			TenantId:         req.TenantId,
-			UserId:           req.UserId,
-			ActionType:       WalletActionWriteoff,
-			ActionKey:        &actionKey,
-			QuotaDelta:       0,
-			RefType:          "debt_receivable",
-			RefId:            rec.Id,
-			OperationId:      fmt.Sprintf("account_deletion:%d", req.Id),
-			ProviderTenantId: rec.ProviderTenantId,
-			Note:             "account deletion debt write-off",
-			CreatedAt:        now,
-		}
-		if err := tx.Create(action).Error; err != nil {
-			return err
-		}
+	if pendingEvents > 0 {
+		return ErrWalletPendingEventInvalid
 	}
-	return tx.Model(&User{}).Where("id = ?", req.UserId).Updates(map[string]any{
-		"quota":            0,
-		"aff_quota":        0,
-		"aff_history_quota": 0,
-	}).Error
+
+	// All writes happen inside a savepoint so a mid-flight failure rolls back
+	// cleanly before the caller persists the clearing state.
+	return tx.Transaction(func(sub *gorm.DB) error {
+		now := time.Now().Unix()
+		var lots []WalletFundingLot
+		if err := lockForUpdate(sub).
+			Where("tenant_id = ? AND user_id = ? AND remaining_quota > 0", req.TenantId, req.UserId).
+			Order("id asc").Find(&lots).Error; err != nil {
+			return err
+		}
+		var writtenOff int64
+		for i := range lots {
+			lot := &lots[i]
+			switch lot.SourceType {
+			case WalletLotSourceManualCompensation, WalletLotSourceMerchantPrepaid:
+			default:
+				// Customer-paid quota requires an original-order refund and must
+				// never be confiscated by a write-off.
+				continue
+			}
+			seq := 1
+			var existing int64
+			if err := sub.Model(&AccountDeletionWriteoff{}).
+				Where("user_id = ? AND funding_lot_id = ?", req.UserId, lot.Id).
+				Count(&existing).Error; err != nil {
+				return err
+			}
+			seq += int(existing)
+			if lot.SourceType == WalletLotSourceMerchantPrepaid {
+				seq = int(existing) + 1
+			}
+			compensationRef := lot.SourceKey
+			if lot.SourceType == WalletLotSourceManualCompensation && lot.RefType == "compensation" && lot.RefId > 0 {
+				compensationRef = fmt.Sprintf("compensation:%d", lot.RefId)
+			}
+			writeoff := &AccountDeletionWriteoff{
+				TenantId:        req.TenantId,
+				UserId:          req.UserId,
+				FundingLotId:    lot.Id,
+				ActionSeq:       seq,
+				Quota:           lot.RemainingQuota,
+				CompensationRef: compensationRef,
+				OperatorId:      operatorID,
+				CreatedAt:       now,
+			}
+			if err := sub.Create(writeoff).Error; err != nil {
+				return err
+			}
+			updates := map[string]any{
+				"remaining_quota":          0,
+				"commissionable_remaining": 0,
+				"status":                   WalletLotStatusWrittenOff,
+				"version":                  lot.Version + 1,
+				"updated_at":               now,
+			}
+			res := sub.Model(&WalletFundingLot{}).
+				Where("id = ? AND version = ?", lot.Id, lot.Version).Updates(updates)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return ErrWalletProjectionMismatch
+			}
+			actionKey := fmt.Sprintf("account_deletion:%d:lot:%d:seq:%d", req.Id, lot.Id, seq)
+			action := &WalletFundingAction{
+				TenantId:            req.TenantId,
+				UserId:              req.UserId,
+				FundingLotId:        lot.Id,
+				ActionType:          WalletActionWriteoff,
+				ActionKey:           &actionKey,
+				SourceType:          lot.SourceType,
+				QuotaDelta:          -lot.RemainingQuota,
+				CommissionableDelta: -lot.CommissionableRemaining,
+				RefType:             "account_deletion",
+				RefId:               req.Id,
+				Note:                "account deletion write-off",
+				CreatedAt:           now,
+			}
+			if err := sub.Create(action).Error; err != nil {
+				return err
+			}
+			writtenOff += lot.RemainingQuota
+		}
+
+		userUpdates := map[string]any{
+			"aff_quota":   0,
+			"aff_history": 0,
+		}
+		if writtenOff > 0 {
+			userUpdates["quota"] = gorm.Expr("quota - ?", writtenOff)
+		}
+		if err := sub.Model(&User{}).Where("id = ?", req.UserId).Updates(userUpdates).Error; err != nil {
+			return err
+		}
+		if _, _, err := VerifyWalletProjectionTx(sub, req.TenantId, req.UserId); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // FinalizeAccountDeletionTx locks and consumes a deletion request. Clean
@@ -341,7 +370,7 @@ func FinalizeAccountDeletionTx(tx *gorm.DB, requestID int64, caller AccountDelet
 		return &req, err
 	}
 	if hasHistory {
-		clearErr := ClearAccountFundsTx(tx, req.Id, caller.OperatorID)
+		clearErr := ClearAccountFundsTx(tx, req.Id, caller.OperatorID, caller.ForfeitUnpaidBalance)
 		if clearErr != nil {
 			req.Status = AccountDeletionStatusClearing
 			req.FailureReason = clearErr.Error()

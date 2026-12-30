@@ -828,12 +828,12 @@ func DebitWalletLotsTx(tx *gorm.DB, req DebitWalletLotsRequest) (*DebitWalletLot
 		}
 		debtReceivableID = rec.Id
 		action := WalletFundingAction{
-			TenantId:       user.TenantId,
-			UserId:         user.Id,
-			ActionType:     WalletActionDebtIncurred,
-			QuotaDelta:     0,
-			OperationId:    req.OperationId,
-			Note:           fmt.Sprintf("debt receivable=%d quota=%d", rec.Id, debtQuota),
+			TenantId:    user.TenantId,
+			UserId:      user.Id,
+			ActionType:  WalletActionDebtIncurred,
+			QuotaDelta:  0,
+			OperationId: req.OperationId,
+			Note:        fmt.Sprintf("debt receivable=%d quota=%d", rec.Id, debtQuota),
 		}
 		if req.Note != "" {
 			action.Note += ": " + req.Note
@@ -1330,11 +1330,13 @@ func RecordWalletPendingEvent(event *WalletPendingEvent) (*WalletPendingEvent, b
 }
 
 type WalletPendingReplayPayload struct {
-	SourceKey   string                `json:"source_key,omitempty"`
-	OperationId string                `json:"operation_id,omitempty"`
-	Allocations []WalletLotAllocation `json:"allocations,omitempty"`
-	RepayDebt   bool                  `json:"repay_debt,omitempty"`
-	Note        string                `json:"note,omitempty"`
+	SourceKey        string                `json:"source_key,omitempty"`
+	OperationId      string                `json:"operation_id,omitempty"`
+	Allocations      []WalletLotAllocation `json:"allocations,omitempty"`
+	RepayDebt        bool                  `json:"repay_debt,omitempty"`
+	AllowDebt        bool                  `json:"allow_debt,omitempty"`
+	ReverseDebtQuota int64                 `json:"reverse_debt_quota,omitempty"`
+	Note             string                `json:"note,omitempty"`
 }
 
 // ResolveWalletFundingHold verifies under row lock that the user's P0 projection
@@ -1455,6 +1457,14 @@ func ReplayPendingWalletEvents(tenantID int64, userID int) (int, error) {
 				if !res.IdempotentReplay {
 					delta = res.WalletQuotaAdded
 				}
+				if current.EventType == WalletPendingEventPaymentCredit && current.RefType == "topup" && current.RefId > 0 && tx.Migrator().HasTable(&TopUp{}) {
+					if err := tx.Model(&TopUp{}).Where("id = ?", current.RefId).Updates(map[string]any{
+						"status":        common.TopUpStatusSuccess,
+						"complete_time": time.Now().Unix(),
+					}).Error; err != nil {
+						return err
+					}
+				}
 			case WalletPendingEventRefund:
 				res, err := RefundWalletLotsTx(tx, RefundWalletLotsRequest{
 					TenantId:    current.TenantId,
@@ -1474,6 +1484,11 @@ func ReplayPendingWalletEvents(tenantID int64, userID int) (int, error) {
 					delta = res.WalletQuotaAdded
 				}
 			case WalletPendingEventInFlightSettle:
+				if payload.ReverseDebtQuota > 0 {
+					if _, err := ReverseOpenWalletDebt(tx, current.TenantId, current.UserId, payload.ReverseDebtQuota, payload.OperationId); err != nil {
+						return err
+					}
+				}
 				if current.QuotaAmount > 0 {
 					// Additional debit for in-flight settle.
 					_, err := DebitWalletLotsTx(tx, DebitWalletLotsRequest{
@@ -1482,6 +1497,7 @@ func ReplayPendingWalletEvents(tenantID int64, userID int) (int, error) {
 						Amount:      current.QuotaAmount,
 						ActionType:  WalletActionSettleDebit,
 						OperationId: payload.OperationId,
+						AllowDebt:   payload.AllowDebt,
 						Note:        payload.Note,
 					})
 					if err != nil {
