@@ -29,7 +29,6 @@ import {
 import type {
   TopupInfo,
   PresetAmount,
-  CreemProduct,
   PaymentMethod,
   WaffoPayMethod,
 } from '../types'
@@ -55,10 +54,7 @@ function parseJsonArray(data: unknown): unknown[] {
   return []
 }
 
-function parsePaymentMethods(
-  data: unknown,
-  stripeMinTopup: number
-): PaymentMethod[] {
+function parsePaymentMethods(data: unknown): PaymentMethod[] {
   return parseJsonArray(data)
     .filter(
       (item): item is Record<string, unknown> =>
@@ -74,13 +70,17 @@ function parsePaymentMethods(
         type,
         color: typeof item.color === 'string' ? item.color : undefined,
         icon: typeof item.icon === 'string' ? item.icon : undefined,
-        min_topup:
-          type === 'stripe' && normalizedMinTopup <= 0
-            ? stripeMinTopup
-            : normalizedMinTopup,
+        min_topup: normalizedMinTopup,
       }
     })
-    .filter((item) => item.name && item.type && item.type !== 'waffo')
+    .filter(
+      (item) =>
+        item.name &&
+        item.type &&
+        item.type !== 'waffo' &&
+        item.type !== 'stripe' &&
+        item.type !== 'creem'
+    )
 }
 
 function parseWaffoPayMethods(data: unknown): WaffoPayMethod[] {
@@ -100,69 +100,10 @@ function parseWaffoPayMethods(data: unknown): WaffoPayMethod[] {
     .filter((item) => item.name)
 }
 
-function parseCreemProducts(data: unknown): CreemProduct[] {
-  return parseJsonArray(data)
-    .filter(
-      (item): item is Record<string, unknown> =>
-        !!item && typeof item === 'object'
-    )
-    .map((item) => {
-      const currency: CreemProduct['currency'] =
-        item.currency === 'EUR' ? 'EUR' : 'USD'
-
-      return {
-        name: typeof item.name === 'string' ? item.name : '',
-        productId: typeof item.productId === 'string' ? item.productId : '',
-        price: Number(item.price) || 0,
-        quota: Number(item.quota) || 0,
-        currency,
-      }
-    })
-    .filter((item) => item.name && item.productId)
-}
-
 function parseAmountOptions(data: unknown): number[] {
   return parseJsonArray(data)
     .map((item) => Number(item))
     .filter((item) => Number.isFinite(item) && item > 0)
-}
-
-function parseDiscountMap(data: unknown): Record<number, number> {
-  if (!data) {
-    return {}
-  }
-
-  let parsedData = data
-
-  if (typeof data === 'string') {
-    try {
-      parsedData = JSON.parse(data)
-    } catch {
-      return {}
-    }
-  }
-
-  if (
-    !parsedData ||
-    typeof parsedData !== 'object' ||
-    Array.isArray(parsedData)
-  ) {
-    return {}
-  }
-
-  return Object.entries(parsedData).reduce<Record<number, number>>(
-    (result, [key, value]) => {
-      const numericKey = Number(key)
-      const numericValue = Number(value)
-
-      if (Number.isFinite(numericKey) && Number.isFinite(numericValue)) {
-        result[numericKey] = numericValue
-      }
-
-      return result
-    },
-    {}
-  )
 }
 
 export function useTopupInfo() {
@@ -183,13 +124,8 @@ export function useTopupInfo() {
 
       const processedData: TopupInfo = {
         ...response.data,
-        pay_methods: parsePaymentMethods(
-          response.data.pay_methods,
-          response.data.stripe_min_topup
-        ),
+        pay_methods: parsePaymentMethods(response.data.pay_methods),
         amount_options: parseAmountOptions(response.data.amount_options),
-        discount: parseDiscountMap(response.data.discount),
-        creem_products: parseCreemProducts(response.data.creem_products),
         waffo_pay_methods: parseWaffoPayMethods(
           response.data.waffo_pay_methods
         ),
@@ -198,10 +134,7 @@ export function useTopupInfo() {
       setTopupInfo(processedData)
 
       if (processedData.amount_options.length > 0) {
-        const customPresets = mergePresetAmounts(
-          processedData.amount_options,
-          processedData.discount || {}
-        )
+        const customPresets = mergePresetAmounts(processedData.amount_options)
         setPresetAmounts(customPresets)
       } else {
         const minTopup = getMinTopupAmount(processedData)

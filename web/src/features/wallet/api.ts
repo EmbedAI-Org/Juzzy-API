@@ -27,15 +27,14 @@ import type {
   RedemptionResponse,
   AmountResponse,
   PaymentResponse,
-  StripePaymentResponse,
   BillingHistoryResponse,
   CompleteOrderRequest,
-  CreemPaymentRequest,
-  CreemPaymentResponse,
   WaffoPaymentRequest,
   WaffoPaymentResponse,
   WaffoPancakePaymentRequest,
   WaffoPancakePaymentResponse,
+  WalletSummaryResponse,
+  WalletLedgerResponse,
 } from './types'
 
 // ============================================================================
@@ -68,24 +67,33 @@ export async function redeemTopupCode(
 }
 
 /**
+ * Get wallet summary (source breakdown, debt, frozen state, lots)
+ */
+export async function getWalletSummary(): Promise<WalletSummaryResponse> {
+  const res = await api.get('/api/user/wallet/summary')
+  return res.data
+}
+
+/**
+ * Get wallet ledger records (real-paid, prepaid redemption, compensation, auto-offset, refunds)
+ */
+export async function getWalletLedger(
+  page = 1,
+  pageSize = 20
+): Promise<ApiResponse<WalletLedgerResponse>> {
+  const res = await api.get('/api/user/wallet/ledger', {
+    params: { p: page, page_size: pageSize },
+  })
+  return res.data
+}
+
+/**
  * Calculate payment amount for regular payment
  */
 export async function calculateAmount(
   request: AmountRequest
 ): Promise<AmountResponse> {
   const res = await api.post('/api/user/amount', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
-  return res.data
-}
-
-/**
- * Calculate payment amount for Stripe payment
- */
-export async function calculateStripeAmount(
-  request: AmountRequest
-): Promise<AmountResponse> {
-  const res = await api.post('/api/user/stripe/amount', request, {
     skipBusinessError: true,
   } as Record<string, unknown>)
   return res.data
@@ -116,30 +124,6 @@ export async function requestPayment(
     ...res.data,
     url: res.data.url || (res as unknown as { url?: string }).url,
   }
-}
-
-/**
- * Request Stripe payment
- */
-export async function requestStripePayment(
-  request: PaymentRequest
-): Promise<StripePaymentResponse> {
-  const res = await api.post('/api/user/stripe/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
-  return res.data
-}
-
-/**
- * Request Creem payment
- */
-export async function requestCreemPayment(
-  request: CreemPaymentRequest
-): Promise<CreemPaymentResponse> {
-  const res = await api.post('/api/user/creem/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
-  return res.data
 }
 
 /**

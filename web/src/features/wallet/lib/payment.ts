@@ -87,13 +87,6 @@ export function submitPaymentForm(
 }
 
 /**
- * Check if payment method is Stripe
- */
-export function isStripePayment(paymentType: string): boolean {
-  return paymentType === PAYMENT_TYPES.STRIPE
-}
-
-/**
  * Check if payment method is Waffo
  */
 export function isWaffoPayment(paymentType: string): boolean {
@@ -150,10 +143,6 @@ export function getDefaultPaymentType(topupInfo: TopupInfo | null): string {
     return topupInfo.pay_methods[0].type
   }
 
-  if (topupInfo.enable_stripe_topup) {
-    return PAYMENT_TYPES.STRIPE
-  }
-
   if (topupInfo.enable_waffo_topup) {
     return PAYMENT_TYPES.WAFFO
   }
@@ -177,10 +166,6 @@ export function getMinTopupAmount(topupInfo: TopupInfo | null): number {
     return topupInfo.min_topup
   }
 
-  if (topupInfo.enable_stripe_topup) {
-    return topupInfo.stripe_min_topup
-  }
-
   if (topupInfo.enable_waffo_topup) {
     return topupInfo.waffo_min_topup || DEFAULT_MIN_TOPUP
   }
@@ -202,18 +187,14 @@ export function generatePresetAmounts(minAmount: number): PresetAmount[] {
 }
 
 /**
- * Merge custom preset amounts with discounts
+ * Convert custom preset amounts into PresetAmount items (no discounts).
  */
-export function mergePresetAmounts(
-  amountOptions: number[],
-  discounts: Record<number, number>
-): PresetAmount[] {
+export function mergePresetAmounts(amountOptions: number[]): PresetAmount[] {
   if (!amountOptions || amountOptions.length === 0) {
     return []
   }
 
   return amountOptions.map((amount) => ({
     value: amount,
-    discount: discounts[amount] || 1.0,
   }))
 }

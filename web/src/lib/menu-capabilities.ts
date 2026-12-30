@@ -76,7 +76,6 @@ const ROUTE_ACCESS_RULES: RouteAccessRule[] = [
   { prefix: '/models', rootOnly: true },
   { prefix: '/users', platformAdminOnly: true },
   { prefix: '/redemption-codes', platformAdminOnly: true },
-  { prefix: '/subscriptions', platformAdminOnly: true },
   { prefix: '/system-info', rootOnly: true },
   { prefix: '/task-plugins', rootOnly: true },
   { prefix: '/request-processing', rootOnly: true },

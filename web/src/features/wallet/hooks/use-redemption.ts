@@ -43,13 +43,36 @@ export function useRedemption() {
       setRedeeming(true)
       const response = await redeemTopupCode({ key: code })
 
-      if (response.success && response.data) {
-        const quotaAdded = response.data
-        toast.success(
-          i18next.t('Redemption successful! Added: {{quota}}', {
-            quota: formatQuota(quotaAdded),
-          })
-        )
+      if (response.success && response.data != null) {
+        const data = response.data
+        if (typeof data === 'number') {
+          toast.success(
+            i18next.t('Redemption successful! Added: {{quota}}', {
+              quota: formatQuota(data),
+            })
+          )
+        } else {
+          const credited = data.credited_quota ?? 0
+          const repaid = data.repaid_quota ?? 0
+          const walletQuota = data.wallet_quota ?? credited
+          if (repaid > 0) {
+            toast.success(
+              i18next.t(
+                'Redemption successful! Repaid debt: {{repaid}}, credited to wallet: {{wallet}}',
+                {
+                  repaid: formatQuota(repaid),
+                  wallet: formatQuota(walletQuota),
+                }
+              )
+            )
+          } else {
+            toast.success(
+              i18next.t('Redemption successful! Added: {{quota}}', {
+                quota: formatQuota(walletQuota),
+              })
+            )
+          }
+        }
         await getSelf()
         return true
       }

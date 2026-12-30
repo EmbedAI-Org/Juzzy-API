@@ -32,14 +32,19 @@ export interface ApiResponse<T = unknown> {
 /**
  * Standard API response types
  */
+export interface RedemptionResult {
+  credited_quota: number
+  repaid_quota: number
+  wallet_quota: number
+  redemption_id?: number
+}
+
 export type TopupInfoResponse = ApiResponse<TopupInfo>
-export type RedemptionResponse = ApiResponse<number>
+export type RedemptionResponse = ApiResponse<number | RedemptionResult>
 export type AmountResponse = ApiResponse<string>
 export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
   url?: string
 }
-export type StripePaymentResponse = ApiResponse<{ pay_link: string }>
-export type CreemPaymentResponse = ApiResponse<{ checkout_url: string }>
 export type WaffoPaymentResponse = ApiResponse<
   { payment_url?: string } | string
 >
@@ -58,30 +63,58 @@ export type WaffoPancakePaymentResponse = ApiResponse<
   | string
 >
 
-/**
- * Creem product configuration
- */
-export interface CreemProduct {
-  /** Product display name */
-  name: string
-  /** Creem product ID */
-  productId: string
-  /** Product price */
-  price: number
-  /** Quota amount to credit */
-  quota: number
-  /** Currency (USD or EUR) */
-  currency: 'USD' | 'EUR'
+export type WalletFundingSourceType =
+  | 'customer_paid'
+  | 'merchant_prepaid'
+  | 'manual_compensation'
+
+export interface WalletFundingLot {
+  id: number
+  source_type: WalletFundingSourceType | string
+  source_key?: string
+  ref_type?: string
+  ref_id?: number
+  net_collected_minor?: number
+  issued_quota: number
+  remaining_quota: number
+  commissionable_remaining?: number
+  status?: string
+  created_at?: number
 }
 
-/**
- * Creem payment request
- */
-export interface CreemPaymentRequest {
-  /** Creem product ID */
-  product_id: string
-  /** Payment method identifier */
-  payment_method: 'creem'
+export interface WalletSummary {
+  quota: number
+  customer_paid_quota: number
+  merchant_prepaid_quota: number
+  manual_compensation_quota: number
+  outstanding_debt_quota: number
+  frozen: boolean
+  hold_reason?: string
+  lots?: WalletFundingLot[]
+}
+
+export type WalletSummaryResponse = ApiResponse<WalletSummary>
+
+export interface WalletLedgerItem {
+  id: number | string
+  action_type?: string
+  source_type?: string
+  amount_quota?: number
+  quota?: number
+  credited_quota?: number
+  repaid_quota?: number
+  wallet_quota?: number
+  ref_type?: string
+  ref_id?: number | string
+  trade_no?: string
+  remark?: string
+  reason?: string
+  created_at?: number
+}
+
+export interface WalletLedgerResponse {
+  items: WalletLedgerItem[]
+  total: number
 }
 
 /**
@@ -120,24 +153,18 @@ export interface WaffoPayMethod {
 export interface TopupInfo {
   /** Whether online topup is enabled */
   enable_online_topup: boolean
-  /** Whether Stripe topup is enabled */
-  enable_stripe_topup: boolean
   /** Available payment methods */
   pay_methods: PaymentMethod[]
   /** Minimum topup amount for online topup */
   min_topup: number
-  /** Minimum topup amount for Stripe */
-  stripe_min_topup: number
   /** Preset amount options */
   amount_options: number[]
-  /** Discount rates by amount */
-  discount: Record<number, number>
+  /** Fixed quota per 1 CNY (500000) */
+  quota_per_unit?: number
+  /** Unit CNY minor (100 fen) */
+  unit_cny_minor?: number
   /** Optional topup link for purchasing codes */
   topup_link?: string
-  /** Whether Creem topup is enabled */
-  enable_creem_topup?: boolean
-  /** Available Creem products */
-  creem_products?: CreemProduct[]
   /** Whether Waffo topup is enabled */
   enable_waffo_topup?: boolean
   /** Available Waffo payment methods */
@@ -157,13 +184,11 @@ export interface TopupInfo {
 }
 
 /**
- * Preset amount option with optional discount
+ * Preset amount option
  */
 export interface PresetAmount {
   /** Preset amount value */
   value: number
-  /** Optional discount rate (0-1) */
-  discount?: number
 }
 
 /**
