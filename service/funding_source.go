@@ -36,12 +36,13 @@ type FundingSource interface {
 var ErrInsufficientWalletQuota = errors.New("wallet quota insufficient")
 
 type WalletFunding struct {
-	tenantId         int64
-	userId           int
-	operationId      string
-	consumed         int64                       // 实际预扣的用户额度
-	debtQuota        int64                       // 本次会话允许欠费时记下的未偿部分
-	allocations      []model.WalletLotAllocation // 按批次记录的预扣明细，用于精确退款与结算
+	tenantId      int64
+	userId        int
+	operationId   string
+	consumed      int64                       // 实际预扣的用户额度
+	tokenConsumed int64                       // 令牌额度实际预扣量
+	debtQuota     int64                       // 本次会话允许欠费时记下的未偿部分
+	allocations   []model.WalletLotAllocation // 按批次记录的预扣明细，用于精确退款与结算
 }
 
 func (w *WalletFunding) Source() string { return BillingSourceWallet }

@@ -1005,6 +1005,18 @@ func channelInFlightCountTx(tx *gorm.DB, channelID int) (int64, error) {
 	if err := tx.Model(&Task{}).Where("channel_id = ? AND status IN ?", channelID, []TaskStatus{TaskStatusNotStart, TaskStatusQueued, TaskStatusSubmitted, TaskStatusInProgress}).Count(&count).Error; err != nil {
 		return 0, err
 	}
+	if tx.Migrator() != nil && tx.Migrator().HasTable(&BillingOperation{}) {
+		var billingCount int64
+		if err := tx.Model(&BillingOperation{}).
+			Where("channel_id = ? AND status IN ?", channelID, []string{
+				BillingOperationStatusOpen,
+				BillingOperationStatusSettling,
+				BillingOperationStatusRefunding,
+			}).Count(&billingCount).Error; err != nil {
+			return 0, err
+		}
+		count += billingCount
+	}
 	if tx.Migrator() == nil || !tx.Migrator().HasTable(&ChannelInFlight{}) {
 		return count + ChannelInFlightRequestCount(channelID), nil
 	}

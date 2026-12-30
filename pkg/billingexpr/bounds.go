@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/pluginkit"
 	"github.com/expr-lang/expr/ast"
 )
 
@@ -32,7 +32,7 @@ var chatTokenVarItems = map[string]string{
 // false when any reachable branch is not provably linear and finite over the
 // supported token variables. Request-priced (fixed) branches are not subject to
 // token bounds and contribute no items.
-func AnalyzeTokenPriceRanges(exprStr string, usageSchema map[string]jsplugin.UsageFieldSchema) (map[string]TokenPriceRange, bool) {
+func AnalyzeTokenPriceRanges(exprStr string, usageSchema map[string]pluginkit.UsageFieldSchema) (map[string]TokenPriceRange, bool) {
 	prog, err := CompileFromCache(exprStr)
 	if err != nil {
 		return nil, false
@@ -133,7 +133,7 @@ func AnalyzeTokenPriceRanges(exprStr string, usageSchema map[string]jsplugin.Usa
 	return items, true
 }
 
-func coeffForItem(form linearForm, item string, usageSchema map[string]jsplugin.UsageFieldSchema) (float64, bool) {
+func coeffForItem(form linearForm, item string, usageSchema map[string]pluginkit.UsageFieldSchema) (float64, bool) {
 	for name, coeff := range form.coeff {
 		if mapped, ok := chatTokenVarItems[name]; ok && mapped == item {
 			return coeff, true
@@ -147,7 +147,7 @@ func coeffForItem(form linearForm, item string, usageSchema map[string]jsplugin.
 	return 0, false
 }
 
-func evalLinearForms(node ast.Node, usageSchema map[string]jsplugin.UsageFieldSchema) ([]linearForm, bool) {
+func evalLinearForms(node ast.Node, usageSchema map[string]pluginkit.UsageFieldSchema) ([]linearForm, bool) {
 	if node == nil {
 		return nil, false
 	}
@@ -200,7 +200,7 @@ func evalLinearForms(node ast.Node, usageSchema map[string]jsplugin.UsageFieldSc
 	}
 }
 
-func evalBinaryForms(n *ast.BinaryNode, usageSchema map[string]jsplugin.UsageFieldSchema) ([]linearForm, bool) {
+func evalBinaryForms(n *ast.BinaryNode, usageSchema map[string]pluginkit.UsageFieldSchema) ([]linearForm, bool) {
 	switch n.Operator {
 	case "+", "-":
 		left, ok := evalLinearForms(n.Left, usageSchema)
@@ -261,7 +261,7 @@ func evalBinaryForms(n *ast.BinaryNode, usageSchema map[string]jsplugin.UsageFie
 	}
 }
 
-func evalCallForms(callee ast.Node, args []ast.Node, usageSchema map[string]jsplugin.UsageFieldSchema) ([]linearForm, bool) {
+func evalCallForms(callee ast.Node, args []ast.Node, usageSchema map[string]pluginkit.UsageFieldSchema) ([]linearForm, bool) {
 	name := ""
 	switch c := callee.(type) {
 	case *ast.IdentifierNode:
@@ -343,7 +343,7 @@ func evalCallForms(callee ast.Node, args []ast.Node, usageSchema map[string]jspl
 	}
 }
 
-func evalConstant(node ast.Node, usageSchema map[string]jsplugin.UsageFieldSchema) (float64, bool) {
+func evalConstant(node ast.Node, usageSchema map[string]pluginkit.UsageFieldSchema) (float64, bool) {
 	forms, ok := evalLinearForms(node, usageSchema)
 	if !ok || len(forms) != 1 {
 		return 0, false

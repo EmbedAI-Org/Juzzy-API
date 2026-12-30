@@ -925,6 +925,9 @@ func executeTaskSubmissionWith(
 		return nil, taskErr
 	}
 	durable = true
+	if task.ID > 0 && relayInfo.OperationId != "" {
+		service.LinkBillingOperationTask(relayInfo.OperationId, int64(task.ID))
+	}
 	requestplugin.TaskCreated(c)
 	if immediateTerminal {
 		// Reported once settled, whatever the settlement did.

@@ -800,6 +800,49 @@ func TestInputPreConsumeMultiplierLegacyAndRequestPrices(t *testing.T) {
 	}
 }
 
+func TestModelPriceHelperBoundsRequireInputEstimate(t *testing.T) {
+	previous := config.GlobalConfig.ExportAllConfigs()
+	previousRatios := ratio_setting.ModelRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(previous))
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(previousRatios))
+	})
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"bounds-legacy":1.5}`))
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode":    `{"bounds-tiered":"tiered_expr"}`,
+		"billing_setting.billing_expr":    `{"bounds-tiered":"tier(\"base\", p * 3 + c * 15)"}`,
+		"group_ratio_setting.group_ratio": `{"default":1}`,
+	}))
+	for _, tc := range []struct {
+		name      string
+		model     string
+		prompt    int
+		maxTokens int
+		wantMax   bool
+	}{
+		{"tiered unknown input skips cap", "bounds-tiered", 0, 100, false},
+		{"tiered known input caps at output limit", "bounds-tiered", 1000, 100, true},
+		{"legacy unknown input skips cap", "bounds-legacy", 0, 100, false},
+		{"legacy known input caps at output limit", "bounds-legacy", 1000, 100, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			info := &relaycommon.RelayInfo{OriginModelName: tc.model, UserGroup: "default", UsingGroup: "default", BillingRequestInput: &billingexpr.RequestInput{}}
+			_, err := ModelPriceHelper(ctx, info, tc.prompt, &types.TokenCountMeta{MaxTokens: tc.maxTokens})
+			require.NoError(t, err)
+			require.NotNil(t, info.BillingOutputLimit)
+			assert.EqualValues(t, tc.maxTokens, *info.BillingOutputLimit)
+			if tc.wantMax {
+				require.NotNil(t, info.BillingMaxChargeQuota)
+				assert.GreaterOrEqual(t, *info.BillingMaxChargeQuota, int64(0))
+			} else {
+				assert.Nil(t, info.BillingMaxChargeQuota)
+			}
+		})
+	}
+}
+
 // priceTestReservation observes the reservation requested before image submission.
 type priceTestReservation struct{ held int64 }
 

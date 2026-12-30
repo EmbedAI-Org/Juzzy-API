@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -344,12 +345,16 @@ func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) 
 		providerTenantID = ResolvePlatformTenantId()
 	}
 	now := time.Now().Unix()
+	operationID := strings.TrimSpace(relayInfo.OperationId)
+	if operationID == "" {
+		operationID = "task:" + taskID
+	}
 	privateData.SettlementSnapshot = &TaskSettlementSnapshot{
 		QuotaPerUnit:            int64(common.QuotaPerUnit),
 		OriginalCreatedAt:       now,
 		PricingEvaluatedAt:      relayInfo.PriceData.PricingEvaluatedAt,
 		TokenPricePolicyVersion: relayInfo.PriceData.TokenPricePolicyVersion,
-		OperationId:             "task:" + taskID,
+		OperationId:             operationID,
 	}
 	if privateData.SettlementSnapshot.PricingEvaluatedAt <= 0 {
 		privateData.SettlementSnapshot.PricingEvaluatedAt = now

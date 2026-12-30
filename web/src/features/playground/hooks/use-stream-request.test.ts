@@ -55,9 +55,9 @@ class FakeStreamSource {
     this.streamed = true
   }
 
-  emit(type: string, data?: string) {
+  emit(type: string, data?: string, extra?: Record<string, unknown>) {
     for (const listener of this.listeners.get(type) ?? []) {
-      listener({ data, readyState: this.readyState } as Event & {
+      listener({ ...extra, data, readyState: this.readyState } as Event & {
         data?: string
         readyState?: number
       })
@@ -195,5 +195,39 @@ describe('latest-wins stream request coordination', () => {
     )
 
     expect(updates).toEqual(['current'])
+  })
+
+  test('sends the compute center header and reports the operation id from response headers', async () => {
+    let receivedHeaders: Record<string, string> = {}
+    const sources: FakeStreamSource[] = []
+    const operationIds: string[] = []
+    const controller = createStreamRequestController({
+      getHeaders: () => Promise.resolve({ Authorization: 'Bearer token' }),
+      createSource: (_payload, headers) => {
+        receivedHeaders = headers
+        const source = new FakeStreamSource()
+        sources.push(source)
+        return source
+      },
+      setStreaming: () => undefined,
+    })
+
+    await controller.send(
+      payload,
+      {
+        ...noopCallbacks,
+        onOperationId: (operationId) => operationIds.push(operationId),
+      },
+      { 'X-Compute-Center': 'center-a' }
+    )
+
+    expect(receivedHeaders).toEqual({
+      Authorization: 'Bearer token',
+      'X-Compute-Center': 'center-a',
+    })
+    sources[0]?.emit('open', undefined, {
+      headers: { 'x-operation-id': ['op-stream-1'] },
+    })
+    expect(operationIds).toEqual(['op-stream-1'])
   })
 })

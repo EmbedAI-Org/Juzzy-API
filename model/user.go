@@ -287,20 +287,20 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 	if userRole == common.RoleAdminUser {
 		// 管理员可以访问管理员区域，但不能访问系统设置
 		defaultConfig["admin"] = map[string]any{
-			"enabled":    true,
-			"channel":    true,
-			"models":     true,
-			"user":       true,
-			"setting":    false, // 管理员不能访问系统设置
+			"enabled": true,
+			"channel": true,
+			"models":  true,
+			"user":    true,
+			"setting": false, // 管理员不能访问系统设置
 		}
 	} else if userRole == common.RoleRootUser {
 		// 超级管理员可以访问所有功能
 		defaultConfig["admin"] = map[string]any{
-			"enabled":    true,
-			"channel":    true,
-			"models":     true,
-			"user":       true,
-			"setting":    true,
+			"enabled": true,
+			"channel": true,
+			"models":  true,
+			"user":    true,
+			"setting": true,
 		}
 	}
 	// 普通用户不包含admin区域
@@ -1556,17 +1556,9 @@ func IncreaseUserQuota(id int, quota int64, db bool) (err error) {
 	if err := common.ValidateWalletQuota(quota); err != nil {
 		return err
 	}
-	if !db && common.BatchUpdateEnabled {
-		if err := enqueueUserQuotaDelta(id, quota); err != nil {
-			return err
-		}
-		gopool.Go(func() {
-			if err := cacheIncrUserQuota(id, int64(quota)); err != nil {
-				common.SysLog(common.LogText("failed to increase user quota: %s", err.Error()))
-			}
-		})
-		return nil
-	}
+	_ = db
+	// Wallet quota is authoritative in the database; batch updates never carry
+	// wallet or token funding.
 	if err := increaseUserQuota(id, quota); err != nil {
 		return err
 	}
@@ -1605,17 +1597,7 @@ func DecreaseUserQuota(id int, quota int64, db bool) (err error) {
 	if err := common.ValidateWalletQuota(quota); err != nil {
 		return err
 	}
-	if !db && common.BatchUpdateEnabled {
-		if err := enqueueUserQuotaDelta(id, -quota); err != nil {
-			return err
-		}
-		gopool.Go(func() {
-			if err := cacheDecrUserQuota(id, quota); err != nil {
-				common.SysLog(common.LogText("failed to decrease user quota: %s", err.Error()))
-			}
-		})
-		return nil
-	}
+	_ = db
 	if err := decreaseUserQuota(id, quota); err != nil {
 		return err
 	}

@@ -31,14 +31,37 @@ import type {
 /**
  * Send chat completion request (non-streaming)
  */
+export interface ChatCompletionRequestOptions {
+  center?: string
+  onOperationId?: (operationId: string) => void
+}
+
+function readOperationId(headers: unknown): string | undefined {
+  if (!headers || typeof headers !== 'object') return undefined
+  const record = headers as Record<string, unknown>
+  const raw = record['x-operation-id'] ?? record['X-Operation-Id']
+  const value = Array.isArray(raw) ? raw[0] : raw
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed || undefined
+}
+
 export async function sendChatCompletion(
   payload: ChatCompletionRequest,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: ChatCompletionRequestOptions
 ): Promise<ChatCompletionResponse> {
+  const center = options?.center?.trim()
+  const headers = center ? { 'X-Compute-Center': center } : undefined
   const res = await api.post(API_ENDPOINTS.CHAT_COMPLETIONS, payload, {
     signal,
     skipErrorHandler: true,
+    ...(headers ? { headers } : {}),
   } as Record<string, unknown>)
+  const operationId = readOperationId(
+    (res as { headers?: unknown }).headers
+  )
+  if (operationId) options?.onOperationId?.(operationId)
   return res.data
 }
 

@@ -498,6 +498,17 @@ func repayOutstandingDebtTx(
 			}).Error; err != nil {
 			return 0, nil, err
 		}
+		if rec.OperationId != "" && tx.Migrator().HasTable(&BillingReceivable{}) {
+			if err := tx.Model(&BillingReceivable{}).
+				Where("operation_id = ? AND outstanding_quota >= ?", rec.OperationId, pay).
+				Updates(map[string]any{
+					"repaid_quota":      gorm.Expr("repaid_quota + ?", pay),
+					"outstanding_quota": gorm.Expr("outstanding_quota - ?", pay),
+					"version":           gorm.Expr("version + 1"),
+				}).Error; err != nil {
+				return 0, nil, err
+			}
+		}
 		repayment := WalletDebtRepayment{
 			TenantId:         tenantID,
 			UserId:           userID,

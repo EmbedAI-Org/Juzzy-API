@@ -60,16 +60,16 @@ Powered by [expr-lang/expr](https://github.com/expr-lang/expr). Expressions are 
 
 | 表达式 | `p` 的值 | 说明 |
 |--------|---------|------|
-| `p * 3 + c * 15` | 1000 | 没用 `cr`/`img`，所以缓存和图片都包含在 `p` 里，全按 $3 计费 |
-| `p * 3 + c * 15 + cr * 0.3` | 800 | 用了 `cr`，缓存 200 从 `p` 中扣除，按 $0.3 单独计费；图片仍在 `p` 里按 $3 计费 |
+| `p * 3 + c * 15` | 1000 | 没用 `cr`/`img`，所以缓存和图片都包含在 `p` 里，全按 ¥3 计费 |
+| `p * 3 + c * 15 + cr * 0.3` | 800 | 用了 `cr`，缓存 200 从 `p` 中扣除，按 ¥0.3 单独计费；图片仍在 `p` 里按 ¥3 计费 |
 | `p * 3 + c * 15 + cr * 0.3 + img * 2` | 700 | 用了 `cr` 和 `img`，都从 `p` 中扣除，各自按自己的价格计费 |
 
 输出侧同理（假设 completion_tokens=500，其中包含 100 audio output）：
 
 | 表达式 | `c` 的值 | 说明 |
 |--------|---------|------|
-| `p * 3 + c * 15` | 500 | 没用 `ao`，音频输出包含在 `c` 里按 $15 计费 |
-| `p * 3 + c * 15 + ao * 50` | 400 | 用了 `ao`，音频 100 从 `c` 中扣除按 $50 计费 |
+| `p * 3 + c * 15` | 500 | 没用 `ao`，音频输出包含在 `c` 里按 ¥15 计费 |
+| `p * 3 + c * 15 + ao * 50` | 400 | 用了 `ao`，音频 100 从 `c` 中扣除按 ¥50 计费 |
 
 长效缓存写入（Claude `cc1h`、OpenAI `cc12h`）没有单独计价时，按短效写入价格的固定倍数计费：
 OpenAI 12 小时为 2 倍，Claude 1 小时为 6÷3.75 倍。短效写入价格是 `cc`，`cc` 也未计价时是 `p`。
@@ -85,7 +85,7 @@ OpenAI 兼容图片接口可报告
 再按表达式引用的变量从 `p` 中扣除各互不重叠的类别。`len` 保持原始输入总长度。
 例如总输入 1000、图片输入 600、缓存总量 300、图片缓存 200：
 `p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30` 对应
-`p=300, cr=100, img=400, img_cr=200`；输出 100 时费用为 $0.008225。
+`p=300, cr=100, img=400, img_cr=200`；输出 100 时费用为 ¥0.008225。
 
 缺少图片缓存明细时，`img_cr=0`，缓存总量继续进入 `cr`，沿用原有通用缓存计费，
 不推测图片缓存比例。不引用 `img_cr` 的既有表达式保持原有归一化行为。
@@ -484,7 +484,7 @@ When a request arrives and the model uses `tiered_expr` billing:
 4. Converts output to quota: `rawCost / 1,000,000 * QuotaPerUnit`. For token-priced leaves, multiplies this reservation by `quota_setting.pre_consume_multiplier` (default 1; any finite positive decimal). The multiplier does not change context-length tier selection, actual settlement, or request-priced leaves. The snapshot freezes the multiplier for image quantity retries; group retries reuse the multiplied reservation. Older snapshots with no multiplier retain a factor of 1.
 5. Creates `BillingSnapshot` and stores it on `RelayInfo`. Expression and request state stay frozen for settlement. An auto-group retry refreshes group-dependent fields from the selected group before the next upstream attempt. If a free initial group skipped pre-consume and the retry selects a paid group, the billing session is created before that attempt. If an existing session moves to a more expensive group, its reservation is raised to that group's estimate before sending; cheaper groups are refunded only after actual usage is settled.
 
-Wallet trust bypass uses `quota_setting.trust_quota_usd` (default 10 USD; 0 disables bypass). Both the wallet and any limited API token must exceed the threshold. The wallet must still cover the estimated reservation before bypass is considered. Subscriptions and asynchronous tasks do not use this bypass. Legacy token-ratio pricing also reserves estimated input cost times the multiplier, without the former `PreConsumedQuota` floor or output-token estimate. Task usage pricing is unchanged.
+The database is the only wallet/Token funding authority. There is no trust-quota bypass: every operation reserves from the wallet synchronously. Legacy token-ratio pricing reserves estimated input cost times the multiplier, without the former `PreConsumedQuota` floor or output-token estimate. Task usage pricing is unchanged.
 
 ### 4. Settlement (Actual Billing)
 
@@ -525,7 +525,7 @@ The system normalizes `p` to mean "tokens not separately priced" by subtracting 
 
 Example: `p * 2.5 + c * 15 + cr * 0.25`
 - Expression uses `cr` → cache read tokens subtracted from `p`
-- Expression doesn't use `img` → image tokens stay in `p`, priced at $2.50
+- Expression doesn't use `img` → image tokens stay in `p`, priced at ¥2.50
 
 ### `len` — Context Length Variable
 

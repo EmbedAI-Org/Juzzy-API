@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -20,6 +21,42 @@ import (
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
+
+// taskOperationID resolves the single billing operation created when the task
+// was admitted. Polling settlements and failure refunds reuse it instead of
+// creating a second operation.
+func taskOperationID(task *model.Task) string {
+	if task == nil {
+		return ""
+	}
+	if snap := task.PrivateData.SettlementSnapshot; snap != nil && snap.OperationId != "" {
+		return snap.OperationId
+	}
+	return "task:" + task.TaskID
+}
+
+// adjustTaskBillingOperation routes a late task quota change through the
+// persisted billing operation. It reports whether the operation handled the
+// change so callers fall back to the legacy path only when no operation exists.
+func adjustTaskBillingOperation(task *model.Task, actualQuota int64, reason string) (bool, error) {
+	if task == nil || !model.BillingOperationsAvailable() {
+		return false, nil
+	}
+	operationID := taskOperationID(task)
+	if operationID == "" {
+		return false, nil
+	}
+	if _, err := model.FindBillingOperation(operationID); err != nil {
+		if errors.Is(err, model.ErrBillingOperationNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if _, err := AdjustFinalizedBillingOperation(operationID, actualQuota, reason); err != nil {
+		return true, err
+	}
+	return true, nil
+}
 
 // LogTaskConsumption 记录任务消费日志和统计信息（仅记录，不涉及实际扣费）。
 // 实际扣费已由 BillingSession（PreConsumeBilling + SettleBilling）完成。
@@ -92,8 +129,8 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		Group:     info.UsingGroup,
 		Other:     other,
 	})
-	model.UpdateUserUsedQuotaAndRequestCount(info.UserId, info.PriceData.Quota)
-	model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.Quota)
+	RecordBillingStats(info.OperationId, info.UserId, info.ChannelId, info.PriceData.Quota, true)
+	ConfirmBillingConsumeLog(info.OperationId)
 }
 
 // ---------------------------------------------------------------------------
@@ -296,18 +333,23 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		return true
 	}
 
-	// 1. 退还资金来源（钱包或订阅）
-	if err := taskAdjustFunding(task, -quota); err != nil {
-		logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, err.Error()))
+	// 1. 通过计费操作退还资金；无操作时退回旧钱包调整路径
+	handled, adjustErr := adjustTaskBillingOperation(task, 0, reason)
+	if adjustErr != nil {
+		logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, adjustErr.Error()))
 		return false
 	}
-
-	// 2. 退还令牌额度
-	taskAdjustTokenQuota(ctx, task, -quota)
+	if !handled {
+		if err := taskAdjustFunding(task, -quota); err != nil {
+			logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, err.Error()))
+			return false
+		}
+		// 2. 退还令牌额度
+		taskAdjustTokenQuota(ctx, task, -quota)
+	}
 
 	// 3. 回减预扣时累计的用户和渠道用量，请求次数保持不变
-	model.UpdateUserUsedQuota(task.UserId, -quota)
-	model.UpdateChannelUsedQuota(task.ChannelId, -quota)
+	RecordBillingStats(taskOperationID(task), task.UserId, task.ChannelId, -quota, false)
 
 	// 4. 记录日志
 	other := taskBillingOther(task)
@@ -358,14 +400,20 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		reason.Error(),
 	))
 
-	// 调整资金来源
-	if err := taskAdjustFunding(task, quotaDelta); err != nil {
-		logger.LogError(ctx, common.LogText("failed to adjust funding for the difference, task %s: %s", task.TaskID, err.Error()))
+	// 调整资金来源：任务受理时创建的计费操作承载迟到调整
+	handled, adjustErr := adjustTaskBillingOperation(task, actualQuota, reason.Error())
+	if adjustErr != nil {
+		logger.LogError(ctx, common.LogText("failed to adjust funding for the difference, task %s: %s", task.TaskID, adjustErr.Error()))
 		return
 	}
-
-	// 调整令牌额度
-	taskAdjustTokenQuota(ctx, task, quotaDelta)
+	if !handled {
+		if err := taskAdjustFunding(task, quotaDelta); err != nil {
+			logger.LogError(ctx, common.LogText("failed to adjust funding for the difference, task %s: %s", task.TaskID, err.Error()))
+			return
+		}
+		// 调整令牌额度
+		taskAdjustTokenQuota(ctx, task, quotaDelta)
+	}
 
 	task.Quota = actualQuota
 	if err := task.UpdateQuota(); err != nil {
@@ -373,8 +421,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	}
 
 	// 提交阶段已经累计过一次请求；结算阶段只调整最终用量。
-	model.UpdateUserUsedQuota(task.UserId, quotaDelta)
-	model.UpdateChannelUsedQuota(task.ChannelId, quotaDelta)
+	RecordBillingStats(taskOperationID(task), task.UserId, task.ChannelId, quotaDelta, false)
 
 	var logType int
 	var logQuota int64

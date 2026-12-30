@@ -3,21 +3,18 @@ package service
 import (
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
@@ -35,11 +32,12 @@ type BillingSession struct {
 	preConsumedQuota int64  // 实际预扣额度（信任用户可能为 0）
 	tokenConsumed    int64  // 令牌额度实际扣减量
 	extraReserved    int64  // 发送前补充预扣的额度（订阅退款时需要单独回滚）
-	trusted          bool   // 是否命中信任额度旁路
 	fundingSettled   bool   // funding.Settle 已成功，资金来源已提交
 	settled          bool   // Settle 全部完成（资金 + 令牌）
 	refunded         bool   // Refund 已调用
 	lang             string // 请求声明的语言，为空表示未声明
+	useOperation     bool   // 是否使用阶段 07 BillingOperation 状态机
+	opId             string // 阶段 07 operation_id
 	mu               sync.Mutex
 }
 
@@ -50,6 +48,17 @@ func (s *BillingSession) Settle(actualQuota int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.settled {
+		return nil
+	}
+	if s.useOperation {
+		if _, err := PrepareBillingOperationWithProvider(s.opId, actualQuota, "", s.relayInfo.ProviderTenantId); err != nil {
+			return err
+		}
+		if _, err := FinalizeBillingOperation(s.opId); err != nil {
+			return err
+		}
+		s.settled = true
+		s.fundingSettled = true
 		return nil
 	}
 	delta := actualQuota - s.preConsumedQuota
@@ -85,6 +94,19 @@ func (s *BillingSession) Settle(actualQuota int64) error {
 // Refund 退还所有预扣费，幂等安全，异步执行。
 func (s *BillingSession) Refund(c *gin.Context) {
 	s.mu.Lock()
+	if s.useOperation {
+		if s.settled || s.refunded {
+			s.mu.Unlock()
+			return
+		}
+		s.refunded = true
+		opID := s.opId
+		s.mu.Unlock()
+		if _, err := CancelBillingOperation(opID, "request failed"); err != nil {
+			common.SysLog(common.LogText("error cancelling billing operation %s: %s", opID, err.Error()))
+		}
+		return
+	}
 	if s.settled || s.refunded || !s.needsRefundLocked() {
 		s.mu.Unlock()
 		return
@@ -127,6 +149,9 @@ func (s *BillingSession) NeedsRefund() bool {
 }
 
 func (s *BillingSession) needsRefundLocked() bool {
+	if s.useOperation {
+		return !s.settled && !s.refunded
+	}
 	if s.settled || s.refunded || s.fundingSettled {
 		// fundingSettled 时资金来源已提交结算，不能再退预扣费
 		return false
@@ -155,11 +180,35 @@ func (s *BillingSession) reserve(targetQuota int64, requireAvailableQuota bool) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.useOperation {
+		if s.settled || s.refunded || targetQuota <= s.preConsumedQuota {
+			return nil
+		}
+		applied, tokenApplied, err := ReserveBillingOperation(s.opId, s.relayInfo, targetQuota, requireAvailableQuota)
+		if err != nil {
+			if errors.Is(err, ErrBillingOperationInsufficient) || errors.Is(err, model.ErrWalletInsufficientBalance) {
+				return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+			}
+			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+		}
+		if applied > 0 {
+			s.preConsumedQuota += applied
+			s.extraReserved += applied
+			if wf, ok := s.funding.(*WalletFunding); ok {
+				wf.consumed += applied
+				wf.tokenConsumed += tokenApplied
+			}
+			s.tokenConsumed += tokenApplied
+		}
+		s.syncRelayInfo()
+		return nil
+	}
+
 	if s.relayInfo != nil {
 		_, imageRequest := s.relayInfo.Request.(*dto.ImageRequest)
 		requireAvailableQuota = requireAvailableQuota || imageRequest || s.relayInfo.ImageRequestCount > 0
 	}
-	if s.settled || s.refunded || s.trusted && !requireAvailableQuota || targetQuota <= s.preConsumedQuota {
+	if s.settled || s.refunded || targetQuota <= s.preConsumedQuota {
 		return nil
 	}
 
@@ -188,28 +237,19 @@ func (s *BillingSession) reserve(targetQuota int64, requireAvailableQuota bool) 
 	s.preConsumedQuota += delta
 	s.tokenConsumed += delta
 	s.extraReserved += delta
-	if requireAvailableQuota {
-		s.trusted = false
-	}
 	s.syncRelayInfo()
 	return nil
 }
 
 // ---------------------------------------------------------------------------
-// PreConsume — 统一预扣费入口（含信任额度旁路）
+// PreConsume — 统一预扣费入口
 // ---------------------------------------------------------------------------
 
-// preConsume 执行预扣费：信任检查 -> 令牌预扣 -> 资金来源预扣。
+// preConsume 执行预扣费：令牌预扣 -> 资金来源预扣。
 // 任一步骤失败时原子回滚已完成的步骤。
 func (s *BillingSession) preConsume(c *gin.Context, quota int64) *types.NewAPIError {
 	effectiveQuota := quota
-
-	// ---- 信任额度旁路 ----
-	if s.shouldTrust(c) {
-		s.trusted = true
-		effectiveQuota = 0
-		logger.LogInfo(c, common.LogText("user %d has enough quota, trusted without pre-consume (funding=%s)", s.relayInfo.UserId, s.funding.Source()))
-	} else if effectiveQuota > 0 {
+	if effectiveQuota > 0 {
 		logger.LogInfo(c, common.LogText("user %d needs pre-consume %s (funding=%s)", s.relayInfo.UserId, logger.FormatQuota(effectiveQuota), s.funding.Source()))
 	}
 
@@ -306,31 +346,6 @@ func (s *BillingSession) reserveToken(delta int64) error {
 	return nil
 }
 
-// shouldTrust 统一信任额度检查（仅钱包）。
-func (s *BillingSession) shouldTrust(c *gin.Context) bool {
-	// 异步任务（ForcePreConsume=true）必须预扣全额，不允许信任旁路
-	if s.relayInfo.ForcePreConsume {
-		return false
-	}
-
-	trustQuota := operation_setting.GetQuotaSetting().TrustQuotaUSD * float64(common.QuotaPerUnit)
-	if trustQuota <= 0 || math.IsNaN(trustQuota) || math.IsInf(trustQuota, 0) {
-		return false
-	}
-
-	// 检查令牌是否充足
-	tokenTrusted := s.relayInfo.TokenUnlimited
-	if !tokenTrusted {
-		tokenQuota := common.GetContextKeyInt64(c, constant.ContextKeyTokenQuota)
-		tokenTrusted = float64(tokenQuota) > trustQuota
-	}
-	if !tokenTrusted {
-		return false
-	}
-
-	return s.funding.Source() == BillingSourceWallet && float64(s.relayInfo.UserQuota) > trustQuota
-}
-
 // syncRelayInfo 将 BillingSession 的状态同步到 RelayInfo 的兼容字段上。
 func (s *BillingSession) syncRelayInfo() {
 	info := s.relayInfo
@@ -349,6 +364,10 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	}
 	if relayInfo.UserId <= 0 {
 		return nil, types.NewError(fmt.Errorf("relayInfo user id is required"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+	}
+
+	if model.BillingOperationsAvailable() {
+		return newBillingSessionWithOperation(c, relayInfo, preConsumedQuota)
 	}
 
 	userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
@@ -389,5 +408,47 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	if apiErr := session.preConsume(c, preConsumedQuota); apiErr != nil {
 		return nil, apiErr
 	}
+	return session, nil
+}
+
+// newBillingSessionWithOperation creates the phase 07 database operation and
+// performs admission, wallet-lot reservation and token reservation in one
+// transaction. It replaces the legacy pre-check + preConsume path when the
+// billing operation tables exist.
+func newBillingSessionWithOperation(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int64) (*BillingSession, *types.NewAPIError) {
+	op, funding, err := StartBillingOperation(relayInfo, preConsumedQuota)
+	if err != nil {
+		if errors.Is(err, ErrBillingOperationInsufficient) || errors.Is(err, model.ErrWalletInsufficientBalance) || errors.Is(err, model.ErrWalletFrozen) {
+			userQuota, quotaErr := model.GetUserQuota(relayInfo.UserId, false)
+			if quotaErr != nil {
+				userQuota = 0
+			}
+			return nil, types.NewErrorWithStatusCode(
+				errors.New(i18n.T(c, i18n.MsgQuotaUserInsufficient, map[string]any{"Remaining": logger.FormatQuota(userQuota)})),
+				types.ErrorCodeInsufficientUserQuota, http.StatusForbidden,
+				types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+		}
+		if errors.Is(err, ErrBillingOperationOutstandingDebt) || errors.Is(err, ErrBillingOperationLastOrderActive) {
+			return nil, types.NewErrorWithStatusCode(
+				fmt.Errorf("user has an unfinished billing order or outstanding debt: %w", err),
+				types.ErrorCodeInsufficientUserQuota, http.StatusForbidden,
+				types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+		}
+		return nil, types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+	}
+	if userQuota, qerr := model.GetUserQuota(relayInfo.UserId, false); qerr == nil {
+		relayInfo.UserQuota = userQuota
+	}
+	relayInfo.OperationId = op.OperationId
+	session := &BillingSession{
+		relayInfo:        relayInfo,
+		funding:          funding,
+		preConsumedQuota: op.PreConsumedQuota,
+		tokenConsumed:    funding.tokenConsumed,
+		useOperation:     true,
+		opId:             op.OperationId,
+		lang:             i18n.StatedLang(c),
+	}
+	session.syncRelayInfo()
 	return session, nil
 }

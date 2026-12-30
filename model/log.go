@@ -85,6 +85,7 @@ type Log struct {
 	RequestedProviderTenantId int64  `json:"requested_provider_tenant_id" gorm:"type:bigint;not null;default:0;index"`
 	ChannelNameSnapshot       string `json:"channel_name_snapshot" gorm:"type:varchar(128);default:''"`
 	ChannelTypeSnapshot       int    `json:"channel_type_snapshot" gorm:"default:0"`
+	ClientSource              string `json:"client_source,omitempty" gorm:"type:varchar(32);index;default:''"`
 }
 
 // don't use iota, avoid change log type value
@@ -398,6 +399,22 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
 	createdAt := common.GetTimestamp()
 	other := params.Other
+	clientSource := ""
+	if c != nil {
+		clientSource = c.GetString("client_source")
+		if clientSource != "" {
+			if other == nil {
+				other = NewLogOther()
+			}
+			other.SetPublic("client_source", clientSource)
+		}
+		if operationID := c.GetString("billing_operation_id"); operationID != "" {
+			if other == nil {
+				other = NewLogOther()
+			}
+			other.SetPublic("operation_id", operationID)
+		}
+	}
 	content := other.setContent(params.Content)
 	otherStr := other.JSONString()
 	// 判断是否需要记录 IP
@@ -436,6 +453,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		ProviderTenantId:          params.ProviderTenantId,
 		RequestedProviderTenantId: params.RequestedProviderTenantId,
 		ChannelNameSnapshot:       params.ChannelNameSnapshot,
+		ClientSource:              clientSource,
 	}
 	if log.CustomerTenantId == 0 {
 		log.CustomerTenantId = int64(common.GetContextKeyInt(c, constant.ContextKeyTenantId))
@@ -565,6 +583,7 @@ type LogFilter struct {
 	Group             string
 	RequestId         string
 	UpstreamRequestId string
+	ClientSource      string
 }
 
 func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
@@ -598,6 +617,9 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	}
 	if f.Group != "" {
 		tx = tx.Where("logs."+logGroupCol+" = ?", f.Group)
+	}
+	if f.ClientSource != "" {
+		tx = tx.Where("logs.client_source = ?", f.ClientSource)
 	}
 	return tx, nil
 }
@@ -827,6 +849,40 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	return stat, nil
 }
 
+// SumUsedQuotaByFilter applies the same usage-log filters as the log list,
+// including client_source, to the consume-quota and RPM/TPM counters.
+func SumUsedQuotaByFilter(filter LogFilter) (stat Stat, err error) {
+	filter.Type = LogTypeConsume
+	tx, err := filter.apply(LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota"))
+	if err != nil {
+		return stat, err
+	}
+	rpmTpmQuery, err := filter.apply(
+		LOG_DB.Table("logs").Select(
+			"count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm",
+		),
+	)
+	if err != nil {
+		return stat, err
+	}
+	rpmTpmQuery = rpmTpmQuery.Where("logs.created_at >= ?", time.Now().Add(-60*time.Second).Unix())
+	if err := tx.Scan(&stat).Error; err != nil {
+		common.SysError(common.LogText("failed to query log stat: %s", err.Error()))
+		return stat, common.NewMessage("Failed to query statistics")
+	}
+	var rateStat struct {
+		Rpm int
+		Tpm int
+	}
+	if err := rpmTpmQuery.Scan(&rateStat).Error; err != nil {
+		common.SysError(common.LogText("failed to query rpm/tpm stat: %s", err.Error()))
+		return stat, common.NewMessage("Failed to query statistics")
+	}
+	stat.Rpm = rateStat.Rpm
+	stat.Tpm = rateStat.Tpm
+	return stat, nil
+}
+
 func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string) (token int) {
 	tx := LOG_DB.Table("logs").Select("COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0)")
 	if username != "" {
@@ -890,4 +946,52 @@ func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (i
 		return 0, result.Error
 	}
 	return result.RowsAffected, nil
+}
+
+// RecordBillingCompensationConsumeLog writes a minimal consume log for a
+// billing operation whose request path crashed before persisting its rich log.
+// It is idempotent: an existing consume log for the same operation/request is
+// left untouched.
+func RecordBillingCompensationConsumeLog(op *BillingOperation) error {
+	if op == nil || op.UserId <= 0 {
+		return nil
+	}
+	if !common.LogConsumeEnabled || LOG_DB == nil {
+		return nil
+	}
+	query := LOG_DB.Model(&Log{}).Where("user_id = ? AND type = ?", op.UserId, LogTypeConsume)
+	if op.RequestId != "" {
+		query = query.Where("request_id = ?", op.RequestId)
+	} else if op.OperationId != "" {
+		query = query.Where("other LIKE ?", "%\"operation_id\":\""+op.OperationId+"\"%")
+	}
+	var existing int64
+	if err := query.Count(&existing).Error; err == nil && existing > 0 {
+		return nil
+	}
+	other := NewLogOther()
+	other.SetPublic("operation_id", op.OperationId)
+	other.SetPublic("compensated", true)
+	username, _ := GetUsernameById(op.UserId, false)
+	providerTenantID := int64(0)
+	if op.ProviderTenantId != nil {
+		providerTenantID = *op.ProviderTenantId
+	}
+	log := &Log{
+		UserId:           op.UserId,
+		Username:         username,
+		CreatedAt:        op.CreatedAt,
+		Type:             LogTypeConsume,
+		Content:          other.setContent(nil),
+		ModelName:        op.ModelName,
+		Quota:            op.ActualQuota,
+		ChannelId:        op.ChannelId,
+		TokenId:          op.TokenId,
+		RequestId:        op.RequestId,
+		Other:            other.JSONString(),
+		ClientSource:     op.ClientSource,
+		CustomerTenantId: op.CustomerTenantId,
+		ProviderTenantId: providerTenantID,
+	}
+	return createLog(log)
 }

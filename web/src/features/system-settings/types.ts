@@ -259,7 +259,6 @@ export type ModelSettings = {
 export type BillingSettings = {
   TopUpLink: string
   'quota_setting.enable_free_model_pre_consume': boolean
-  'quota_setting.trust_quota_usd': number
   'quota_setting.pre_consume_multiplier': number
   QuotaPerUnit: number
   USDExchangeRate: number

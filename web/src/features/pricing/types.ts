@@ -56,6 +56,7 @@ export type BillingPluginVariant = {
 }
 
 export type PricingModel = {
+  provider_variants?: PricingProviderVariant[]
   billing_plugin_variants?: BillingPluginVariant[]
   // Requests outside the plugin variants still pay the model-level price.
   ordinary_pricing?: boolean
@@ -103,6 +104,16 @@ export type PricingModel = {
   input_modalities?: Modality[]
   output_modalities?: Modality[]
   capabilities?: ModelCapability[]
+}
+
+export type PricingProviderVariant = {
+  provider_tenant_id: number
+  provider_name?: string
+  model_price?: number
+  model_ratio?: number
+  completion_ratio?: number
+  billing_mode?: string
+  billing_expr?: string
 }
 
 /** Input/output modalities supported by a model. */

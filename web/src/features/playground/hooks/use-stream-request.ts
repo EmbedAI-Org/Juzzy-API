@@ -35,7 +35,13 @@ interface StreamEventSource {
   readyState?: number
   addEventListener: (
     type: string,
-    listener: (event: Event & { data?: string; readyState?: number }) => void
+    listener: (
+      event: Event & {
+        data?: string
+        readyState?: number
+        headers?: Record<string, string | string[]>
+      }
+    ) => void
   ) => void
   close: () => void
   stream: () => void
@@ -45,6 +51,7 @@ interface StreamRequestCallbacks {
   onUpdate: (type: 'reasoning' | 'content', chunk: string) => void
   onComplete: () => void
   onError: (error: string, errorCode?: string) => void
+  onOperationId?: (operationId: string) => void
 }
 
 interface StreamRequestControllerRuntime {
@@ -54,6 +61,17 @@ interface StreamRequestControllerRuntime {
     headers: Record<string, string>
   ) => StreamEventSource
   setStreaming: (streaming: boolean) => void
+}
+
+function readOperationIdFromHeaders(
+  headers?: Record<string, string | string[]>
+): string | undefined {
+  if (!headers) return undefined
+  const raw = headers['x-operation-id'] ?? headers['X-Operation-Id']
+  const value = Array.isArray(raw) ? raw[0] : raw
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed || undefined
 }
 
 export function createStreamRequestController(
@@ -72,7 +90,8 @@ export function createStreamRequestController(
 
   const send = async (
     payload: ChatCompletionRequest,
-    callbacks: StreamRequestCallbacks
+    callbacks: StreamRequestCallbacks,
+    extraHeaders?: Record<string, string>
   ) => {
     const requestGeneration = generation + 1
     generation = requestGeneration
@@ -84,6 +103,9 @@ export function createStreamRequestController(
     let headers: Record<string, string>
     try {
       headers = await runtime.getHeaders()
+      if (extraHeaders) {
+        headers = { ...headers, ...extraHeaders }
+      }
     } catch (error: unknown) {
       if (generation !== requestGeneration) return
       callbacks.onError(
@@ -109,6 +131,12 @@ export function createStreamRequestController(
       callbacks.onError(errorMessage, errorCode)
       closeActiveSource(nextSource)
     }
+
+    nextSource.addEventListener('open', (event) => {
+      if (!isCurrent() || completed) return
+      const operationId = readOperationIdFromHeaders(event.headers)
+      if (operationId) callbacks.onOperationId?.(operationId)
+    })
 
     nextSource.addEventListener('message', (event) => {
       if (!isCurrent() || completed) return
@@ -206,13 +234,24 @@ export function useStreamRequest() {
       payload: ChatCompletionRequest,
       onUpdate: (type: 'reasoning' | 'content', chunk: string) => void,
       onComplete: () => void,
-      onError: (error: string, errorCode?: string) => void
-    ) =>
-      controllerRef.current?.send(payload, {
-        onUpdate,
-        onComplete,
-        onError,
-      }),
+      onError: (error: string, errorCode?: string) => void,
+      options?: {
+        center?: string
+        onOperationId?: (operationId: string) => void
+      }
+    ) => {
+      const center = options?.center?.trim()
+      return controllerRef.current?.send(
+        payload,
+        {
+          onUpdate,
+          onComplete,
+          onError,
+          onOperationId: options?.onOperationId,
+        },
+        center ? { 'X-Compute-Center': center } : undefined
+      )
+    },
     []
   )
 

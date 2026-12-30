@@ -110,7 +110,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	groupRatioInfo := service.ResolveGroupRatioInfo(info.UserGroup, info.UsingGroup)
 
 	if resolved.BillingMode == "tiered_expr" {
-		return modelPriceHelperTiered(c, info, resolved, promptTokens, groupRatioInfo)
+		return modelPriceHelperTiered(c, info, resolved, promptTokens, meta.MaxTokens, groupRatioInfo)
 	}
 
 	if err := validateResolvedTokenPrice(c, info, resolved); err != nil {
@@ -129,10 +129,11 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	var audioRatio float64
 	var audioCompletionRatio float64
 	var freeModel bool
+	preConsumeMultiplier := float64(1)
 	modelPrice := resolved.ModelPrice
 	usePrice := resolved.UsePrice
 	if !usePrice {
-		preConsumeMultiplier := resolved.PreConsumeMultiplier
+		preConsumeMultiplier = resolved.PreConsumeMultiplier
 		preConsumedTokens := float64(promptTokens) * preConsumeMultiplier
 		modelRatio = resolved.ModelRatio
 		if !resolved.ModelRatioFound {
@@ -237,11 +238,59 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		priceData.QuotaToPreConsume = quota
 	}
 
+	applyRequestBillingBounds(info, meta, priceData, promptTokens, modelRatio, completionRatio, preConsumeMultiplier, groupRatioInfo.GroupRatio)
+
 	if common.DebugEnabled {
 		logger.LogDebug(c, "model_price_helper result: %s", priceData.ToSetting())
 	}
 	info.PriceData = priceData
 	return priceData, nil
+}
+
+// applyRequestBillingBounds freezes the request's output limit and the
+// maximum charge derived from the resolved CNY price. Unknown bounds stay nil
+// so the billing operation falls back to last-order admission.
+func applyRequestBillingBounds(info *relaycommon.RelayInfo, meta *types.TokenCountMeta, priceData hosttypes.PriceData, promptTokens int, modelRatio, completionRatio, preConsumeMultiplier, groupRatio float64) {
+	if info == nil {
+		return
+	}
+	if priceData.FreeModel {
+		zero := int64(0)
+		info.BillingMaxChargeQuota = &zero
+		return
+	}
+	if priceData.UsePrice {
+		maxCharge := priceData.QuotaToPreConsume
+		info.BillingMaxChargeQuota = &maxCharge
+		if meta != nil && meta.MaxTokens > 0 {
+			limit := int64(meta.MaxTokens)
+			info.BillingOutputLimit = &limit
+		}
+		return
+	}
+	if meta == nil || meta.MaxTokens <= 0 {
+		return
+	}
+	maxTokens := int64(meta.MaxTokens)
+	info.BillingOutputLimit = &maxTokens
+	if promptTokens <= 0 || modelRatio <= 0 || groupRatio <= 0 {
+		return
+	}
+	multiplier := preConsumeMultiplier
+	if multiplier < 1 {
+		multiplier = 1
+	}
+	ratio := modelRatio * groupRatio
+	inputQuota, inputErr := common.QuotaFromFloatStrict(float64(promptTokens) * multiplier * ratio)
+	outputQuota, outputErr := common.QuotaFromFloatStrict(float64(meta.MaxTokens) * completionRatio * ratio)
+	if inputErr != nil || outputErr != nil {
+		return
+	}
+	maxCharge := inputQuota + outputQuota
+	if maxCharge < priceData.QuotaToPreConsume {
+		maxCharge = priceData.QuotaToPreConsume
+	}
+	info.BillingMaxChargeQuota = &maxCharge
 }
 
 // ModelPriceHelperPerCall 按次/按量计费的 PriceHelper (MJ、Task)
@@ -306,6 +355,10 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 	priceData.UsePrice = usePrice
 	priceData.Quota = quota
 	priceData.GroupRatioInfo = groupRatioInfo
+	if usePrice || freeModel {
+		maxCharge := quota
+		info.BillingMaxChargeQuota = &maxCharge
+	}
 	return priceData, nil
 }
 
@@ -343,7 +396,7 @@ func HasPriceOrRatioEntry(name string) bool {
 	return resolved.BillingMode == "tiered_expr"
 }
 
-func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, resolved *service.ResolvedTenantPrice, promptTokens int, groupRatioInfo hosttypes.GroupRatioInfo) (hosttypes.PriceData, error) {
+func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, resolved *service.ResolvedTenantPrice, promptTokens int, maxTokens int, groupRatioInfo hosttypes.GroupRatioInfo) (hosttypes.PriceData, error) {
 	billingModelName := resolved.BillingModelName
 	exprStr := resolved.BillingExpr
 	if strings.TrimSpace(exprStr) == "" {
@@ -434,6 +487,41 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, resolve
 		if groupRatioInfo.GroupRatio == 0 {
 			preConsumedQuota = 0
 			freeModel = true
+		}
+	}
+	if freeModel {
+		zero := int64(0)
+		info.BillingMaxChargeQuota = &zero
+	} else if fixedPricing {
+		// Pure request pricing does not depend on output tokens, so the
+		// estimate is also the exact maximum charge.
+		maxQuota := preConsumedQuota
+		info.BillingMaxChargeQuota = &maxQuota
+		if maxTokens > 0 {
+			limit := int64(maxTokens)
+			info.BillingOutputLimit = &limit
+		}
+	} else if maxTokens > 0 {
+		limit := int64(maxTokens)
+		info.BillingOutputLimit = &limit
+		// Without an input-token estimate the max charge cannot be bounded;
+		// leave it nil so admission falls back to last-order instead of
+		// capping real usage at an estimate that only covers output tokens.
+		if promptTokens > 0 && trace.BillingUnit != billingexpr.BillingUnitRequest {
+			maxRaw, _, maxErr := billingexpr.RunExprByHashWithRequest(exprStr, exprHash, billingexpr.TokenParams{
+				P:   float64(promptTokens),
+				C:   float64(maxTokens),
+				Len: float64(promptTokens + maxTokens),
+			}, billingexpr.RestoreRequestInput(frozenContext, requestInput.Usage))
+			if maxErr == nil {
+				maxQuotaBeforeGroup := maxRaw / 1_000_000 * float64(common.QuotaPerUnit)
+				if maxQuota, qerr := billingexpr.QuotaRoundStrict(maxQuotaBeforeGroup * groupRatioInfo.GroupRatio); qerr == nil {
+					if maxQuota < preConsumedQuota {
+						maxQuota = preConsumedQuota
+					}
+					info.BillingMaxChargeQuota = &maxQuota
+				}
+			}
 		}
 	}
 

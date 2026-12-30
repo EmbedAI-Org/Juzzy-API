@@ -199,6 +199,9 @@ export function buildApiParams(config: {
     ...(searchParams.upstreamRequestId
       ? { upstream_request_id: String(searchParams.upstreamRequestId) }
       : {}),
+    ...(searchParams.clientSource
+      ? { client_source: String(searchParams.clientSource) }
+      : {}),
     ...buildTimeRangeParams(searchParams, false),
   }
 
@@ -225,6 +228,9 @@ export function buildApiParams(config: {
           break
         case 'username':
           if (isAdmin) params.username = String(value)
+          break
+        case 'client_source':
+          params.client_source = String(value)
           break
       }
     })

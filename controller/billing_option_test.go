@@ -206,7 +206,6 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
 			require.NoError(t, db.AutoMigrate(&model.Token{}))
 			for key, value := range map[string]string{
-				"quota_setting.trust_quota_usd":        "10.5",
 				"quota_setting.pre_consume_multiplier": "1.5",
 			} {
 				var response struct{ Success bool }
@@ -223,14 +222,11 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 				stored[option.Key] = option.Value
 			}
 			for range 2 {
-				operation_setting.GetQuotaSetting().TrustQuotaUSD = 10
 				operation_setting.GetQuotaSetting().PreConsumeMultiplier = 1
 				require.NoError(t, config.GlobalConfig.LoadFromDB(stored))
-				assert.EqualValues(t, 10.5, operation_setting.GetQuotaSetting().TrustQuotaUSD)
 				assert.EqualValues(t, 1.5, operation_setting.GetQuotaSetting().PreConsumeMultiplier)
 			}
 			for _, tc := range []struct{ key, value string }{
-				{"trust_quota_usd", "-1"}, {"trust_quota_usd", "NaN"}, {"trust_quota_usd", "+Inf"},
 				{"pre_consume_multiplier", "0"}, {"pre_consume_multiplier", "-0.5"},
 				{"pre_consume_multiplier", "NaN"}, {"pre_consume_multiplier", "Inf"},
 				{"pre_consume_multiplier", "1e309"}, {"pre_consume_multiplier", ""},
@@ -249,26 +245,23 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 				"group_ratio_setting.group_ratio": `{"default":1}`,
 			}))
 			cases := []struct {
-				name                  string
-				threshold, multiplier float64
-				wallet, token         int64
-				force, unlimited      bool
-				wantHeld              int64
+				name             string
+				multiplier       float64
+				wallet, token    int64
+				force, unlimited bool
+				wantHeld         int64
 			}{
-				{"above threshold", 10, 1, 5500000, 5500000, false, false, 0},
-				{"custom threshold", 20, 1, 5500000, 5500000, false, false, 1500},
-				{"zero disables bypass", 0, 1, 5500000, 5500000, false, false, 1500},
-				{"wallet equals threshold", 10, 1, 5000000, 5500000, false, false, 1500},
-				{"token equals threshold", 10, 1, 5500000, 5000000, false, false, 1500},
-				{"fractional threshold", 10.5, 1, 5250001, 5250001, false, false, 0},
-				{"unlimited token", 10, 1, 5500000, 0, false, true, 0},
-				{"forced reservation", 10, 1, 5500000, 5500000, true, false, 1500},
-				{"half input cost", 0, 0.5, 100000, 100000, false, false, 750},
-				{"fractional multiple refunds excess", 0, 2.5, 100000, 100000, false, false, 3750},
+				// A known maximum charge (p*3 + c*15 at 1000 input / 10000
+				// output tokens) is reserved up front when the wallet covers
+				// it, regardless of the estimated input multiplier.
+				{"standard reservation", 1, 5500000, 5500000, false, false, 76500},
+				{"unlimited token still pre-consumes wallet", 1, 5500000, 0, false, true, 76500},
+				{"forced reservation", 1, 5500000, 5500000, true, false, 76500},
+				{"half input cost", 0.5, 100000, 100000, false, false, 76500},
+				{"fractional multiple refunds excess", 2.5, 100000, 100000, false, false, 76500},
 			}
 			for i, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
-					require.NoError(t, model.UpdateOption("quota_setting.trust_quota_usd", strconv.FormatFloat(tc.threshold, 'f', -1, 64)))
 					require.NoError(t, model.UpdateOption("quota_setting.pre_consume_multiplier", strconv.FormatFloat(tc.multiplier, 'f', -1, 64)))
 					tenantID := model.ResolvePlatformTenantId()
 					require.Positive(t, tenantID)
