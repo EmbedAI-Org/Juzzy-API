@@ -17,7 +17,6 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
@@ -454,61 +453,77 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 }
 
 // RecalculateTaskQuotaByTokens 根据实际 token 消耗重新计费（异步差额结算）。
-// 当任务成功且返回了 totalTokens 时，根据模型倍率和分组倍率重新计算实际扣费额度，
-// 与预扣费的差额进行补扣或退还。支持钱包和订阅计费来源。
+// 当任务提交时已冻结计费上下文，必须只使用冻结的模型/分组倍率与附加倍率；
+// 只有缺少冻结上下文的历史任务才回退到统一价格解析器，绝不直接读取全局单例。
 func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTokens int) bool {
 	if totalTokens <= 0 {
 		return false
 	}
 
 	modelName := taskModelName(task)
-
-	// 获取模型价格和倍率
-	modelRatio, hasRatioSetting, _ := ratio_setting.GetModelRatio(modelName)
-	// 只有配置了倍率(非固定价格)时才按 token 重新计费
-	if !hasRatioSetting || modelRatio <= 0 {
-		return false
-	}
-
-	// 获取用户和组的倍率信息
-	group := task.Group
-	if group == "" {
-		user, err := model.GetUserById(task.UserId, false)
-		if err == nil {
-			group = user.Group
+	bc := task.PrivateData.BillingContext
+	var modelRatio, groupRatio, otherMultiplier float64
+	if bc != nil {
+		// Task usage expressions settle from the frozen tiered snapshot, and
+		// per-call tasks keep their submit-time charge. A frozen zero ratio is
+		// a free model and must not be re-priced from current configuration.
+		if bc.TieredSnapshot != nil || bc.PerCallBilling || bc.ModelRatio <= 0 {
+			return false
 		}
-	}
-	if group == "" {
-		return false
-	}
-
-	groupRatio := ratio_setting.GetGroupRatio(group)
-	userGroupRatio, hasUserGroupRatio := ratio_setting.GetGroupGroupRatio(group, group)
-
-	var finalGroupRatio float64
-	if hasUserGroupRatio {
-		finalGroupRatio = userGroupRatio
+		modelRatio = bc.ModelRatio
+		groupRatio = bc.GroupRatio
+		if !validFrozenRatio(groupRatio) {
+			groupRatio = 1
+		}
+		otherMultiplier = 1
+		for _, ratio := range bc.OtherRatios {
+			if ratio > 0 && !math.IsNaN(ratio) && !math.IsInf(ratio, 0) && ratio != 1 {
+				otherMultiplier *= ratio
+			}
+		}
 	} else {
-		finalGroupRatio = groupRatio
-	}
-
-	// 计算 OtherRatios 乘积（视频折扣、时长等）
-	otherMultiplier := 1.0
-	if priceData := taskBillingContextPriceData(task.PrivateData.BillingContext); priceData != nil {
-		otherMultiplier = priceData.OtherRatioMultiplier()
+		group := task.Group
+		if group == "" {
+			if user, err := model.GetUserById(task.UserId, false); err == nil {
+				group = user.Group
+			}
+		}
+		if group == "" {
+			return false
+		}
+		tenantID := task.CustomerTenantId
+		if tenantID <= 0 {
+			tenantID = model.ResolvePlatformTenantId()
+		}
+		resolved, err := ResolveTenantPrice(ctx, TenantPriceRequest{
+			TenantID: tenantID, ModelName: modelName, UserGroup: group, UsingGroup: group,
+		})
+		if err != nil || resolved.UsePrice || resolved.ModelRatio <= 0 {
+			return false
+		}
+		modelRatio = resolved.ModelRatio
+		groupRatio = resolved.GroupRatioInfo.GroupRatio
+		if !validFrozenRatio(groupRatio) {
+			groupRatio = 1
+		}
+		otherMultiplier = 1
 	}
 
 	// 计算实际应扣费额度: totalTokens * modelRatio * groupRatio * otherMultiplier（饱和转换，防止溢出成负数）
-	actualQuota, clamp := common.QuotaFromFloatChecked(float64(totalTokens) * modelRatio * finalGroupRatio * otherMultiplier)
+	actualQuota, clamp := common.QuotaFromFloatChecked(float64(totalTokens) * modelRatio * groupRatio * otherMultiplier)
 
 	reason := common.NewMessage("Recalculated from tokens: tokens {{tokens}}, model ratio {{model_ratio}}, group ratio {{group_ratio}}, other multiplier {{other_multiplier}}", map[string]any{
 		"tokens":           totalTokens,
 		"model_ratio":      fmt.Sprintf("%.2f", modelRatio),
-		"group_ratio":      fmt.Sprintf("%.2f", finalGroupRatio),
+		"group_ratio":      fmt.Sprintf("%.2f", groupRatio),
 		"other_multiplier": fmt.Sprintf("%.4f", otherMultiplier),
 	})
 	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
 	return true
+}
+
+func validFrozenRatio(ratio float64) bool {
+	return ratio > 0 && !math.IsNaN(ratio) && !math.IsInf(ratio, 0)
 }
 
 // EvaluateTaskCompletionUsage evaluates actual facts against the frozen task

@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"strconv"
 
@@ -41,6 +43,55 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 	return filtered
 }
 
+func applyResolvedPluginVariants(item *model.Pricing, resolved *service.ResolvedTenantPrice) {
+	if resolved == nil {
+		return
+	}
+	for i := range item.BillingPluginVariants {
+		variant := &item.BillingPluginVariants[i]
+		if expr, ok := resolved.PluginBillingExpr(variant.PluginKey); ok {
+			variant.BillingExpr = expr
+		}
+	}
+}
+
+func applyResolvedPricingFields(item *model.Pricing, resolved *service.ResolvedTenantPrice) {
+	if resolved == nil {
+		return
+	}
+	item.PricingVersion = resolved.PricingVersion
+	item.ModelPrice = resolved.ModelPrice
+	item.ModelRatio = resolved.ModelRatio
+	item.CompletionRatio = resolved.CompletionRatio
+	if resolved.UsePrice {
+		item.QuotaType = 1
+	} else {
+		item.QuotaType = 0
+	}
+	if resolved.CacheRatio > 0 {
+		ratio := resolved.CacheRatio
+		item.CacheRatio = &ratio
+	}
+	if resolved.CreateCacheRatio > 0 {
+		ratio := resolved.CreateCacheRatio
+		item.CreateCacheRatio = &ratio
+	}
+	if resolved.ImageRatio > 0 {
+		ratio := resolved.ImageRatio
+		item.ImageRatio = &ratio
+	}
+	if resolved.AudioRatio > 0 {
+		ratio := resolved.AudioRatio
+		item.AudioRatio = &ratio
+	}
+	if resolved.AudioCompletionRatio > 0 {
+		ratio := resolved.AudioCompletionRatio
+		item.AudioCompletionRatio = &ratio
+	}
+	item.BillingMode = resolved.BillingMode
+	item.BillingExpr = resolved.BillingExpr
+}
+
 func applyTenantPricing(c *gin.Context, pricing []model.Pricing) []model.Pricing {
 	tenantID := middleware.EntryTenantID(c)
 	if tenantID <= 0 {
@@ -51,92 +102,60 @@ func applyTenantPricing(c *gin.Context, pricing []model.Pricing) []model.Pricing
 		return pricing
 	}
 	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	ctx := c.Request.Context()
 	switch tenant.Type {
 	case model.TenantTypeDistributor:
-		out := make([]model.Pricing, len(pricing))
-		copy(out, pricing)
-		for i := range out {
-			resolved, resolveErr := service.ResolveTenantPrice(c.Request.Context(), service.TenantPriceRequest{
-				TenantID: tenantID, ModelName: out[i].ModelName, UserGroup: userGroup,
+		out := make([]model.Pricing, 0, len(pricing))
+		for i := range pricing {
+			resolved, resolveErr := service.ResolveTenantPrice(ctx, service.TenantPriceRequest{
+				TenantID: tenantID, ModelName: pricing[i].ModelName, UserGroup: userGroup, UsingGroup: userGroup,
 			})
 			if resolveErr != nil {
 				continue
 			}
-			out[i].ProviderVariants = nil
-			out[i].BillingPluginVariants = nil
-			out[i].PricingVersion = resolved.PricingVersion
-			out[i].ModelPrice = resolved.ModelPrice
-			out[i].ModelRatio = resolved.ModelRatio
-			out[i].CompletionRatio = resolved.CompletionRatio
-			if resolved.UsePrice {
-				out[i].QuotaType = 1
-			}
-			if resolved.CacheRatio > 0 {
-				ratio := resolved.CacheRatio
-				out[i].CacheRatio = &ratio
-			}
-			if resolved.CreateCacheRatio > 0 {
-				ratio := resolved.CreateCacheRatio
-				out[i].CreateCacheRatio = &ratio
-			}
-			if resolved.ImageRatio > 0 {
-				ratio := resolved.ImageRatio
-				out[i].ImageRatio = &ratio
-			}
-			if resolved.AudioRatio > 0 {
-				ratio := resolved.AudioRatio
-				out[i].AudioRatio = &ratio
-			}
-			if resolved.AudioCompletionRatio > 0 {
-				ratio := resolved.AudioCompletionRatio
-				out[i].AudioCompletionRatio = &ratio
-			}
-			out[i].BillingMode = resolved.BillingMode
-			out[i].BillingExpr = resolved.BillingExpr
+			item := pricing[i]
+			applyResolvedPricingFields(&item, resolved)
+			item.ProviderVariants = nil
+			item.BillingPluginVariants = nil
+			out = append(out, item)
 		}
 		return out
 	case model.TenantTypePlatform:
-		out := make([]model.Pricing, len(pricing))
-		copy(out, pricing)
-		for i := range out {
-			decision, decisionErr := model.ResolveModelAccess(tenantID, out[i].ModelName)
-			if decisionErr != nil || decision == nil || len(decision.ProviderTenantIds) == 0 {
+		out := make([]model.Pricing, 0, len(pricing))
+		for i := range pricing {
+			item := pricing[i]
+			resolved, resolveErr := service.ResolveTenantPrice(ctx, service.TenantPriceRequest{
+				TenantID: tenantID, ModelName: item.ModelName, UserGroup: userGroup, UsingGroup: userGroup,
+			})
+			if resolveErr != nil {
 				continue
 			}
-			variants := make([]model.PricingProviderVariant, 0, len(decision.ProviderTenantIds))
-			for _, providerID := range decision.ProviderTenantIds {
-				row, rowErr := model.GetTenantModelPricing(providerID, out[i].ModelName)
-				if rowErr != nil {
+			applyResolvedPricingFields(&item, resolved)
+			applyResolvedPluginVariants(&item, resolved)
+			providerIDs, providerErr := model.AuthorizedProviderTenantIdsForModel(tenantID, item.ModelName)
+			if providerErr != nil {
+				return pricing
+			}
+			item.ProviderVariants = nil
+			variants := make([]model.PricingProviderVariant, 0, len(providerIDs))
+			for _, providerID := range providerIDs {
+				if providerID == tenantID {
 					continue
 				}
-				config, configErr := model.ParseTenantPriceConfig(row.PriceConfig)
-				if configErr != nil || len(config) == 0 {
+				variantResolved, variantErr := service.ResolveTenantPrice(ctx, service.TenantPriceRequest{
+					TenantID: tenantID, ModelName: item.ModelName, UserGroup: userGroup, UsingGroup: userGroup,
+					RequestedProviderTenantID: providerID,
+				})
+				if variantErr != nil {
 					continue
 				}
 				variant := model.PricingProviderVariant{
 					ProviderTenantId: providerID,
-					ModelPrice:       out[i].ModelPrice,
-					ModelRatio:       out[i].ModelRatio,
-					CompletionRatio:  out[i].CompletionRatio,
-					BillingMode:      out[i].BillingMode,
-					BillingExpr:      out[i].BillingExpr,
-				}
-				if value, ok := config["ModelPrice"].(float64); ok {
-					variant.ModelPrice = value
-					variant.ModelRatio = 0
-				}
-				if value, ok := config["ModelRatio"].(float64); ok {
-					variant.ModelRatio = value
-					variant.ModelPrice = 0
-				}
-				if value, ok := config["CompletionRatio"].(float64); ok {
-					variant.CompletionRatio = value
-				}
-				if value, ok := config["billing_setting.billing_mode"].(string); ok {
-					variant.BillingMode = value
-				}
-				if value, ok := config["billing_setting.billing_expr"].(string); ok {
-					variant.BillingExpr = value
+					ModelPrice:       variantResolved.ModelPrice,
+					ModelRatio:       variantResolved.ModelRatio,
+					CompletionRatio:  variantResolved.CompletionRatio,
+					BillingMode:      variantResolved.BillingMode,
+					BillingExpr:      variantResolved.BillingExpr,
 				}
 				if provider, providerErr := model.GetTenantById(providerID); providerErr == nil {
 					variant.ProviderName = provider.Name
@@ -144,13 +163,42 @@ func applyTenantPricing(c *gin.Context, pricing []model.Pricing) []model.Pricing
 				variants = append(variants, variant)
 			}
 			if len(variants) > 0 {
-				out[i].ProviderVariants = variants
+				item.ProviderVariants = variants
 			}
+			out = append(out, item)
+		}
+		return out
+	case model.TenantTypeComputeCenter:
+		out := make([]model.Pricing, 0, len(pricing))
+		for i := range pricing {
+			resolved, resolveErr := service.ResolveTenantPrice(ctx, service.TenantPriceRequest{
+				TenantID: tenantID, ModelName: pricing[i].ModelName, UserGroup: userGroup, UsingGroup: userGroup,
+			})
+			if resolveErr != nil {
+				continue
+			}
+			item := pricing[i]
+			applyResolvedPricingFields(&item, resolved)
+			applyResolvedPluginVariants(&item, resolved)
+			item.ProviderVariants = nil
+			out = append(out, item)
 		}
 		return out
 	default:
 		return pricing
 	}
+}
+
+func computePricingVersion(pricing []model.Pricing, groupRatio map[string]float64) string {
+	payload, err := common.Marshal(map[string]any{
+		"pricing":     pricing,
+		"group_ratio": groupRatio,
+	})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
 }
 
 func GetPricing(c *gin.Context) {
@@ -192,7 +240,7 @@ func GetPricing(c *gin.Context) {
 		"supported_endpoint": model.GetSupportedEndpointMap(),
 		"auto_groups":        service.GetUserAutoGroup(userGroup),
 		"model_order":        service.BuildModelSquareOrder(pricing),
-		"pricing_version":    "a42d372ccf0b5dd13ecf71203521f9d2",
+		"pricing_version":    computePricingVersion(pricing, groupRatio),
 	})
 }
 

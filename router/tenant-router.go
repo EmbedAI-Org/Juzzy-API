@@ -32,5 +32,7 @@ func registerTenantAdminRoutes(apiRouter *gin.RouterGroup) {
 		admin.PUT("/:id/models/:modelName", controller.AdminUpdateTenantModel)
 		admin.POST("/:id/models/:modelName/sources/:providerTenantId", controller.AdminUpsertTenantModelSource)
 		admin.DELETE("/:id/models/:modelName/sources/:providerTenantId", controller.AdminDeleteTenantModelSource)
+		admin.GET("/:id/pricing", controller.AdminGetTenantPricing)
+		admin.PUT("/:id/pricing", controller.AdminUpdateTenantPricing)
 	}
 }

@@ -53,14 +53,12 @@ export function formatCurrency(amount: number | string): string {
  */
 export function calculatePresetPricing(
   presetValue: number,
-  priceRatio: number = 1,
-  usdExchangeRate: number = 1
+  priceRatio: number = 1
 ) {
   const actualPrice = presetValue * priceRatio
-  const displayValue = presetValue * usdExchangeRate
 
   return {
-    displayValue,
+    displayValue: presetValue,
     originalPrice: actualPrice,
     actualPrice,
   }

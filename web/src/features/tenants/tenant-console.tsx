@@ -50,6 +50,7 @@ import type {
 
 import { TenantChannelConsole } from './channel-console'
 import { TenantModelCatalog } from './model-catalog'
+import { TenantModelPricingPanel } from './model-pricing-panel'
 import { RevenueReportPanel } from './revenue-report-panel'
 
 function formatValue(value: unknown): string {
@@ -342,7 +343,12 @@ function ReportsSection() {
 }
 
 function ModelsSection() {
-  return <TenantModelCatalog />
+  return (
+    <div className='space-y-4'>
+      <TenantModelCatalog />
+      <TenantModelPricingPanel />
+    </div>
+  )
 }
 
 function ChannelsSection() {

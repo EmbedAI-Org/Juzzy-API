@@ -41,15 +41,9 @@ func GetSubscription(c *gin.Context) {
 	quota := remainQuota + usedQuota
 	amount := float64(quota)
 	// OpenAI 兼容接口中的 *_USD 字段含义保持“额度单位”对应值：
-	// 我们将其解释为以“站点展示类型”为准：
-	// - 原生 CNY: 直接除以 QuotaPerUnit（1 CNY = QuotaPerUnit quota）
+	// - CNY: 直接除以 QuotaPerUnit（1 CNY = QuotaPerUnit quota）
 	// - TOKENS: 直接使用 tokens 数量
-	switch operation_setting.GetQuotaDisplayType() {
-	case operation_setting.QuotaDisplayTypeCNY:
-		amount = amount / float64(common.QuotaPerUnit)
-	case operation_setting.QuotaDisplayTypeTokens:
-		// amount 保持 tokens 数值
-	default:
+	if operation_setting.GetQuotaDisplayType() != operation_setting.QuotaDisplayTypeTokens {
 		amount = amount / float64(common.QuotaPerUnit)
 	}
 	if token != nil && token.UnlimitedQuota {

@@ -85,6 +85,7 @@ type BillingSnapshot struct {
 	EstimatedFixedPrice       *float64              `json:"estimated_fixed_price,omitempty"`
 	QuotaPerUnit              int64                 `json:"quota_per_unit"`
 	ExprVersion               int                   `json:"expr_version"`
+	PricingVersion            string                `json:"pricing_version,omitempty"`
 	PricingEvaluatedAt        int64                 `json:"pricing_evaluated_at,omitempty"`
 	TokenPricePolicyVersion   string                `json:"token_price_policy_version,omitempty"`
 	RequestContext            *FrozenRequestContext `json:"request_context,omitempty"`

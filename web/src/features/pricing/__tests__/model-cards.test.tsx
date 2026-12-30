@@ -71,7 +71,7 @@ beforeEach(() => {
     storage: createJSONStorage(() => localStorage),
   })
   useSystemConfigStore.getState().setConfig({
-    currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'USD' },
+    currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'CNY' },
   })
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -100,10 +100,10 @@ describe('model cards', () => {
       />
     )
     expect(screen.getByText('Cache Read').parentElement).toHaveTextContent(
-      '$1.25'
+      '¥1.25'
     )
     expect(screen.getByText('Image Cache').parentElement).toHaveTextContent(
-      '$0'
+      '¥0'
     )
   })
   it('shows fixed prices per request in both token display units', () => {
@@ -114,10 +114,10 @@ describe('model cards', () => {
     const { rerender } = render(
       <ModelCard model={model} onClick={vi.fn()} tokenUnit='K' />
     )
-    expect(screen.getByText('$0.01')).toBeVisible()
+    expect(screen.getByText('¥0.01')).toBeVisible()
     expect(screen.getByText('/ request')).toBeVisible()
     rerender(<ModelCard model={model} onClick={vi.fn()} tokenUnit='M' />)
-    expect(screen.getByText('$0.01')).toBeVisible()
+    expect(screen.getByText('¥0.01')).toBeVisible()
     expect(screen.queryByText('/ 1M')).not.toBeInTheDocument()
   })
   it('updates the current time tier at a minute boundary and after returning to the page', () => {
@@ -130,14 +130,14 @@ describe('model cards', () => {
     })
     render(<ModelCard model={model} onClick={vi.fn()} tokenUnit='M' />)
     expect(screen.getByText('Current period price')).toBeVisible()
-    expect(screen.getByText('$1.5')).toBeVisible()
+    expect(screen.getByText('¥1.5')).toBeVisible()
     act(() => vi.advanceTimersByTime(1000))
-    expect(screen.getByText('$3')).toBeVisible()
+    expect(screen.getByText('¥3')).toBeVisible()
     act(() => {
       vi.setSystemTime(new Date('2026-09-07T12:00:00+08:00'))
       fireEvent(document, new Event('visibilitychange'))
     })
-    expect(screen.getByText('$1.5')).toBeVisible()
+    expect(screen.getByText('¥1.5')).toBeVisible()
   })
 
   it('copies the complete long model name without opening details', async () => {
@@ -341,50 +341,44 @@ describe('model cards', () => {
     }
   )
 
-  it('keeps group and recharge pricing correct when changing the token unit, including a free cache price', () => {
+  it('keeps group pricing correct when changing the token unit, including a free cache price', () => {
     const props = {
       model: pricingModel({ cache_ratio: 0 }),
       onClick: vi.fn(),
       selectedGroup: 'premium',
-      showRechargePrice: true,
-      priceRate: 3,
-      usdExchangeRate: 6,
     }
     const { rerender } = render(<ModelCard {...props} tokenUnit='M' />)
     expect(screen.getByText('Input').parentElement).toHaveTextContent(
-      /\$3\s*\/\s*1M/
+      /¥6\s*\/\s*1M/
     )
     expect(screen.getByText('Output').parentElement).toHaveTextContent(
-      /\$9\s*\/\s*1M/
+      /¥18\s*\/\s*1M/
     )
     expect(screen.getByText('Cached').parentElement).toHaveTextContent(
-      /\$0\s*\/\s*1M/
+      /¥0\s*\/\s*1M/
     )
     rerender(<ModelCard {...props} tokenUnit='K' />)
     expect(screen.getByText('Input').parentElement).toHaveTextContent(
-      /\$0.003\s*\/\s*1K/
+      /¥0.006\s*\/\s*1K/
     )
     expect(screen.getByText('Output').parentElement).toHaveTextContent(
-      /\$0.009\s*\/\s*1K/
+      /¥0.018\s*\/\s*1K/
     )
     expect(screen.getByText('Cached').parentElement).toHaveTextContent(
-      /\$0\s*\/\s*1K/
+      /¥0\s*\/\s*1K/
     )
   })
 
-  it('shows a per-request price with the selected group and recharge multiplier without a token unit', () => {
+  it('shows a per-request price with the selected group without a token unit', () => {
     render(
       <ModelCard
         model={pricingModel({ quota_type: 1, model_price: 0.4 })}
         onClick={vi.fn()}
         selectedGroup='premium'
-        showRechargePrice
-        priceRate={3}
-        usdExchangeRate={6}
         tokenUnit='K'
       />
     )
-    expect(screen.getByText(/\$0.6/)).toHaveTextContent(/\$0.6\s*\/\s*request/)
+    expect(screen.getByText(/¥1.2/)).toHaveTextContent(/¥1.2\s*\/\s*request/)
     expect(screen.queryByText(/1K|1M/)).not.toBeInTheDocument()
     expect(screen.getAllByText('Per Request')).toHaveLength(1)
     expect(screen.queryByText('Per-request')).not.toBeInTheDocument()
@@ -400,16 +394,13 @@ describe('model cards', () => {
         onClick={vi.fn()}
         tokenUnit='K'
         selectedGroup='premium'
-        showRechargePrice
-        priceRate={3}
-        usdExchangeRate={6}
       />
     )
     expect(screen.getByText('Input').parentElement).toHaveTextContent(
-      /\$0.0045\s*\/\s*1K/
+      /¥0.009\s*\/\s*1K/
     )
     expect(screen.getByText('Output').parentElement).toHaveTextContent(
-      /\$0.0225\s*\/\s*1K/
+      /¥0.045\s*\/\s*1K/
     )
   })
 
@@ -426,13 +417,13 @@ describe('model cards', () => {
       />
     )
     expect(screen.getByText('Input').parentElement).toHaveTextContent(
-      /\$0.15\s*\/\s*1M/
+      /¥0.15\s*\/\s*1M/
     )
     expect(screen.getByText('Output').parentElement).toHaveTextContent(
-      /\$0.6\s*\/\s*1M/
+      /¥0.6\s*\/\s*1M/
     )
     expect(screen.getByText('Cache Read').parentElement).toHaveTextContent(
-      /\$0.003\s*\/\s*1M/
+      /¥0.003\s*\/\s*1M/
     )
   })
 
@@ -471,7 +462,7 @@ describe('model cards', () => {
       />
     )
     expect(screen.getByText('Cache Read').parentElement).toHaveTextContent(
-      /\$0.5\s*\/\s*1M/
+      /¥0.5\s*\/\s*1M/
     )
   })
 
@@ -491,7 +482,7 @@ describe('model cards', () => {
         tokenUnit='K'
       />
     )
-    expect(screen.getByText(/0.4.*0.8/)).toHaveTextContent(/0.4 – \$0.8/)
+    expect(screen.getByText(/0.4.*0.8/)).toHaveTextContent(/0.4 – ¥0.8/)
     expect(screen.getByText(/^\/\s*s$/)).toBeVisible()
     expect(screen.queryByText(/1K|1M/)).not.toBeInTheDocument()
   })
@@ -533,7 +524,7 @@ describe('model cards', () => {
         onClick={vi.fn()}
       />
     )
-    expect(screen.getByText(/^\$0\.4$/)).toBeVisible()
+    expect(screen.getByText(/^¥0\.4$/)).toBeVisible()
     expect(screen.queryByText('(base)')).not.toBeInTheDocument()
   })
 
@@ -571,8 +562,8 @@ describe('model cards', () => {
         tokenUnit='K'
       />
     )
-    expect(screen.getByText('$42 – $70').parentElement).toHaveTextContent(
-      '$42 – $70 / 1M token'
+    expect(screen.getByText('¥42 – ¥70').parentElement).toHaveTextContent(
+      '¥42 – ¥70 / 1M token'
     )
     expect(screen.getByText(/480p · 5s ≈/)).toBeVisible()
   })

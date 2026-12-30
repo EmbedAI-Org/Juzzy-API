@@ -146,7 +146,7 @@ test('estimates GPT cache writes with matching durations and excludes hidden val
       target: { value: '1000' },
     }
   )
-  expect(estimator.getByText(/Estimated cost/)).toHaveTextContent('$0.015')
+  expect(estimator.getByText(/Estimated cost/)).toHaveTextContent('¥0.015')
   expect(estimator.queryByLabelText('Cache Write (1h)')).not.toBeInTheDocument()
 
   view.rerender(<TieredPricingEditor {...props} modelName='claude-model' />)
@@ -160,7 +160,7 @@ test('estimates GPT cache writes with matching durations and excludes hidden val
   expect(
     estimator.queryByLabelText('Cache Write (12h)')
   ).not.toBeInTheDocument()
-  expect(estimator.getByText(/Estimated cost/)).toHaveTextContent('$0.005')
+  expect(estimator.getByText(/Estimated cost/)).toHaveTextContent('¥0.005')
 })
 
 test('selects cache categories with the keyboard without adding prices until enabled', async () => {
@@ -346,7 +346,7 @@ test('shows chained tiers as peer rules and edits a later rule without changing 
   }
   await user.click(expand)
   expect(expand).toHaveAttribute('aria-expanded', 'false')
-  expect(expand).toHaveTextContent('Output: $10')
+  expect(expand).toHaveTextContent('Output: ¥10')
   await user.click(expand)
   expect(short.getByRole('textbox', { name: 'Output price' })).toHaveValue('10')
   expect(short.getByRole('textbox', { name: 'Condition value' })).toHaveValue(
@@ -754,7 +754,7 @@ describe('visual time billing editor', () => {
       expect(onRequestRuleExprChange).not.toHaveBeenCalled()
     }
   )
-  test('converts request price input currency without rewriting untouched USD prices', () => {
+  test('edits request prices directly in CNY without rewriting untouched prices', () => {
     const onBillingExprChange = vi.fn()
     const props = {
       billingExpr: 'tier("request", fixed(0.0100))',
@@ -762,33 +762,18 @@ describe('visual time billing editor', () => {
       onBillingExprChange,
       onRequestRuleExprChange: vi.fn(),
     }
-    const { rerender } = render(
-      <TieredPricingEditor
-        {...props}
-        currency={{ label: 'CNY', symbol: '¥', exchangeRate: 7 }}
-      />
-    )
+    render(<TieredPricingEditor {...props} />)
     expect(
       screen.getByRole('textbox', { name: 'Price per request' })
-    ).toHaveValue('0.07')
+    ).toHaveValue('0.01')
     expect(onBillingExprChange).not.toHaveBeenCalled()
     fireEvent.change(
       screen.getByRole('textbox', { name: 'Price per request' }),
       { target: { value: '0.14' } }
     )
     expect(onBillingExprChange).toHaveBeenLastCalledWith(
-      'tier("request", fixed(0.02))'
+      'tier("request", fixed(0.14))'
     )
-    rerender(
-      <TieredPricingEditor
-        {...props}
-        currency={{ label: 'USD', symbol: '$', exchangeRate: 1 }}
-      />
-    )
-    expect(
-      screen.getByRole('textbox', { name: 'Price per request' })
-    ).toHaveValue('0.02')
-    expect(onBillingExprChange).toHaveBeenCalledTimes(1)
   })
   test('opens mixed request and token prices visually without rewriting the expression', () => {
     const onBillingExprChange = vi.fn()
@@ -933,7 +918,7 @@ describe('visual time billing editor', () => {
   })
 })
 
-test('keeps exact source and independent request rules through mode and currency changes', async () => {
+test('keeps exact source and independent request rules through mode changes', async () => {
   const onBillingExprChange = vi.fn()
   const onRequestRuleExprChange = vi.fn()
   const rule = '(header("x-plan") == "fast" ? 2.00 : 1)'
@@ -943,7 +928,7 @@ test('keeps exact source and independent request rules through mode and currency
     onBillingExprChange,
     onRequestRuleExprChange,
   }
-  const view = render(<TieredPricingEditor {...props} />)
+  render(<TieredPricingEditor {...props} />)
   const user = userEvent.setup()
   await user.click(screen.getByRole('combobox', { name: 'Editor mode' }))
   await user.click(screen.getByRole('option', { name: 'Expression editor' }))
@@ -952,18 +937,12 @@ test('keeps exact source and independent request rules through mode and currency
   ).toHaveValue(combineBillingExpr(expression, rule))
   await user.click(screen.getByRole('combobox', { name: 'Editor mode' }))
   await user.click(screen.getByRole('option', { name: 'Visual editor' }))
-  view.rerender(
-    <TieredPricingEditor
-      {...props}
-      currency={{ label: 'CNY', symbol: '¥', exchangeRate: 7 }}
-    />
-  )
   expect(
     within(screen.getByRole('group', { name: 'Pricing tier peak' })).getByRole(
       'textbox',
       { name: 'Input price' }
     )
-  ).toHaveValue('21')
+  ).toHaveValue('3')
   expect(screen.getAllByRole('textbox', { name: 'Start' })[0]).toHaveValue('9')
   expect(onBillingExprChange).not.toHaveBeenCalled()
   expect(onRequestRuleExprChange).not.toHaveBeenCalled()
@@ -975,7 +954,7 @@ test('keeps exact source and independent request rules through mode and currency
     { target: { value: '28' } }
   )
   expect(onBillingExprChange).toHaveBeenLastCalledWith(
-    expression.replace('p * 3', 'p * 4')
+    expression.replace('p * 3', 'p * 28')
   )
   expect(onRequestRuleExprChange).not.toHaveBeenCalled()
 })

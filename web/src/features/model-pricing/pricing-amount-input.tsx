@@ -23,23 +23,22 @@ import { Input } from '@/components/ui/input'
 import { InputGroupInput } from '@/components/ui/input-group'
 import { formatPricingNumber } from '@/features/system-settings/models/pricing-format'
 
-import { USD_PRICING_CURRENCY, type PricingCurrency } from './currency'
+import type { PricingCurrency } from './currency'
 
 type PricingAmountInputProps = Omit<
   ComponentProps<'input'>,
   'value' | 'onChange' | 'type'
 > & {
   value: string | number
-  onChange: (usd: string) => void
+  onChange: (amount: string) => void
   currency?: PricingCurrency
   grouped?: boolean
 }
 
-/** The parent owns USD; only this input owns the uncommitted display string. */
+/** The parent owns the CNY amount; this input owns the uncommitted text. */
 export function PricingAmountInput({
   value,
   onChange,
-  currency = USD_PRICING_CURRENCY,
   grouped,
   ...props
 }: PricingAmountInputProps) {
@@ -49,35 +48,22 @@ export function PricingAmountInput({
   const [draft, setDraft] = useState<{
     text: string
     source: string
-    rate: number
   } | null>(null)
-  const displayAmount = Number(value) * currency.exchangeRate
   let displayed = ''
   if (value !== '') {
-    displayed = String(displayAmount)
-    if (Number.isFinite(displayAmount)) {
-      displayed = Number(formatPricingNumber(displayAmount)).toLocaleString(
-        'en-US',
-        {
-          useGrouping: false,
-          maximumFractionDigits: 12,
-        }
-      )
+    const amount = Number(value)
+    if (Number.isFinite(amount)) {
+      displayed = Number(formatPricingNumber(amount)).toLocaleString('en-US', {
+        useGrouping: false,
+        maximumFractionDigits: 12,
+      })
     }
   }
-  const text =
-    draft?.source === source && draft.rate === currency.exchangeRate
-      ? draft.text
-      : displayed
+  const text = draft?.source === source ? draft.text : displayed
   const amount = text === '' || text === '.' ? 0 : Number(text)
-  const usd = amount / currency.exchangeRate
-  const invalid =
-    !Number.isFinite(amount) ||
-    amount < 0 ||
-    !Number.isFinite(usd) ||
-    !Number.isFinite(displayAmount)
+  const invalid = !Number.isFinite(amount) || amount < 0
   const error = invalid
-    ? t('The converted price must be a finite, non-negative number.')
+    ? t('The price must be a finite, non-negative number.')
     : ''
   const Control = grouped ? InputGroupInput : Input
 
@@ -104,20 +90,15 @@ export function PricingAmountInput({
           const next = event.target.value
           if (!/^(\d+(\.\d*)?|\.\d*)?$/.test(next)) return
           const nextAmount = next === '.' || next === '' ? 0 : Number(next)
-          const nextUSD = nextAmount / currency.exchangeRate
-          if (!Number.isFinite(nextUSD) || !Number.isFinite(nextAmount)) {
-            setDraft({ text: next, source, rate: currency.exchangeRate })
+          if (!Number.isFinite(nextAmount)) {
+            setDraft({ text: next, source })
             return
           }
           const canonical =
-            next === '' || next === '.' ? '' : formatPricingNumber(nextUSD)
+            next === '' || next === '.' ? '' : formatPricingNumber(nextAmount)
           const nextSource =
             typeof value === 'number' ? String(Number(canonical)) : canonical
-          setDraft({
-            text: next,
-            source: nextSource,
-            rate: currency.exchangeRate,
-          })
+          setDraft({ text: next, source: nextSource })
           if (nextSource !== source) onChange(canonical)
         }}
         onFocus={(event) => {

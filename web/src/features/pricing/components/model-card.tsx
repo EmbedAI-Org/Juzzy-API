@@ -44,14 +44,12 @@ import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, PriceType, TokenUnit } from '../types'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
+import { ProviderVariantPrices } from './provider-variant-prices'
 
 export interface ModelCardProps {
   model: PricingModel
   onClick: (modelName: string) => void
-  priceRate?: number
-  usdExchangeRate?: number
   tokenUnit?: TokenUnit
-  showRechargePrice?: boolean
   selectedGroup?: string
   perf?: ModelPerfBadgeData
 }
@@ -59,9 +57,6 @@ export interface ModelCardProps {
 export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const { t, i18n } = useTranslation()
   const tokenUnit = props.tokenUnit ?? DEFAULT_TOKEN_UNIT
-  const priceRate = props.priceRate ?? 1
-  const usdExchangeRate = props.usdExchangeRate ?? 1
-  const showRechargePrice = props.showRechargePrice ?? false
   // Prices summarise the model-level price when ordinary requests pay it.
   const model = useMemo(() => withBasePricing(props.model), [props.model])
   const isTokenBased = isTokenBasedModel(model)
@@ -79,23 +74,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     () => ({
       now: billingTime === undefined ? undefined : new Date(billingTime),
       tokenUnit,
-      showRechargePrice,
-      priceRate,
-      usdExchangeRate,
       groupRatioMultiplier: getDynamicDisplayGroupRatio(
         model,
         props.selectedGroup
       ),
     }),
-    [
-      model,
-      props.selectedGroup,
-      billingTime,
-      tokenUnit,
-      showRechargePrice,
-      priceRate,
-      usdExchangeRate,
-    ]
+    [model, props.selectedGroup, billingTime, tokenUnit]
   )
   const dynamicSummary = useMemo(
     () => getDynamicPricingSummary(model, dynamicPriceOptions),
@@ -233,15 +217,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       <div key={price.type} className='flex min-w-0 flex-col gap-1'>
         <span className='text-muted-foreground text-xs'>{price.label}</span>
         <span className='font-mono text-sm font-semibold tabular-nums'>
-          {formatPrice(
-            model,
-            price.type,
-            tokenUnit,
-            showRechargePrice,
-            priceRate,
-            usdExchangeRate,
-            props.selectedGroup
-          )}
+          {formatPrice(model, price.type, tokenUnit, props.selectedGroup)}
           <span className='text-muted-foreground text-xs font-normal'>
             {' '}
             / {tokenUnitLabel}
@@ -253,13 +229,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     priceSummary = (
       <div className='col-span-full flex min-w-0 flex-col gap-1'>
         <span className='font-mono text-sm font-semibold tabular-nums'>
-          {formatRequestPrice(
-            model,
-            showRechargePrice,
-            priceRate,
-            usdExchangeRate,
-            props.selectedGroup
-          )}
+          {formatRequestPrice(model, props.selectedGroup)}
           <span className='text-muted-foreground text-xs font-normal'>
             {' '}
             / {t('request')}
@@ -346,6 +316,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           <div className='grid grid-cols-[repeat(auto-fit,minmax(88px,1fr))] gap-x-3 gap-y-2'>
             {priceSummary}
           </div>
+          <ProviderVariantPrices
+            model={props.model}
+            tokenUnit={tokenUnit}
+            compact
+          />
         </div>
         {(groups.length > 0 || endpoints.length > 0) && (
           <dl

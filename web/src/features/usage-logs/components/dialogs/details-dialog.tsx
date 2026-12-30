@@ -68,7 +68,7 @@ import {
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { PolicyDecisionRecord } from '@/features/system-settings/request-policies/decision-record'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { formatBillingCurrencyFromUSD } from '@/lib/currency'
+import { formatBillingAmount } from '@/lib/currency'
 import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
@@ -191,8 +191,8 @@ function BillingBreakdown(props: {
 
   const rows: Array<{ label: string; value: string }> = []
   const priceOpts = { digitsLarge: 4, digitsSmall: 6, abbreviate: false }
-  const fmtPrice = (usd: number) => formatBillingCurrencyFromUSD(usd, priceOpts)
-  const baseInputUSD = other.model_ratio != null ? other.model_ratio * 2.0 : 0
+  const fmtPrice = (cny: number) => formatBillingAmount(cny, priceOpts)
+  const baseInputCny = other.model_ratio != null ? other.model_ratio * 2.0 : 0
 
   if (isTieredExpr) {
     rows.push({
@@ -231,13 +231,13 @@ function BillingBreakdown(props: {
     if (other.model_ratio != null) {
       rows.push({
         label: t('Input'),
-        value: `${fmtPrice(baseInputUSD)}/M`,
+        value: `${fmtPrice(baseInputCny)}/M`,
       })
     }
     if (other.completion_ratio != null && other.model_ratio != null) {
       rows.push({
         label: t('Output'),
-        value: `${fmtPrice(baseInputUSD * other.completion_ratio)}/M`,
+        value: `${fmtPrice(baseInputCny * other.completion_ratio)}/M`,
       })
     }
   }
@@ -260,7 +260,7 @@ function BillingBreakdown(props: {
     if (other.cache_ratio != null && other.cache_ratio !== 1) {
       rows.push({
         label: t('Cache Read'),
-        value: `${fmtPrice(baseInputUSD * other.cache_ratio)}/M`,
+        value: `${fmtPrice(baseInputCny * other.cache_ratio)}/M`,
       })
     }
     if (
@@ -269,7 +269,7 @@ function BillingBreakdown(props: {
     ) {
       rows.push({
         label: hasCacheWrite12h ? t('Cache Write (30m)') : t('Cache Write'),
-        value: `${fmtPrice(baseInputUSD * other.cache_creation_ratio)}/M`,
+        value: `${fmtPrice(baseInputCny * other.cache_creation_ratio)}/M`,
       })
     }
     if (
@@ -278,7 +278,7 @@ function BillingBreakdown(props: {
     ) {
       rows.push({
         label: t('Cache Write (5m)'),
-        value: `${fmtPrice(baseInputUSD * other.cache_creation_ratio_5m)}/M`,
+        value: `${fmtPrice(baseInputCny * other.cache_creation_ratio_5m)}/M`,
       })
     }
     if (
@@ -287,7 +287,7 @@ function BillingBreakdown(props: {
     ) {
       rows.push({
         label: t('Cache Write (1h)'),
-        value: `${fmtPrice(baseInputUSD * other.cache_creation_ratio_1h)}/M`,
+        value: `${fmtPrice(baseInputCny * other.cache_creation_ratio_1h)}/M`,
       })
     }
     if (
@@ -296,7 +296,7 @@ function BillingBreakdown(props: {
     ) {
       rows.push({
         label: t('Cache Write (12h)'),
-        value: `${fmtPrice(baseInputUSD * other.cache_creation_ratio_12h)}/M`,
+        value: `${fmtPrice(baseInputCny * other.cache_creation_ratio_12h)}/M`,
       })
     }
   }
@@ -305,7 +305,7 @@ function BillingBreakdown(props: {
     if (other.audio_ratio != null && other.audio_ratio !== 1) {
       rows.push({
         label: t('Audio input'),
-        value: `${fmtPrice(baseInputUSD * other.audio_ratio)}/M`,
+        value: `${fmtPrice(baseInputCny * other.audio_ratio)}/M`,
       })
     }
 
@@ -315,14 +315,14 @@ function BillingBreakdown(props: {
     ) {
       rows.push({
         label: t('Audio output'),
-        value: `${fmtPrice(baseInputUSD * other.audio_completion_ratio)}/M`,
+        value: `${fmtPrice(baseInputCny * other.audio_completion_ratio)}/M`,
       })
     }
 
     if (other.image_ratio != null && other.image_ratio !== 1) {
       rows.push({
         label: t('Image input'),
-        value: `${fmtPrice(baseInputUSD * other.image_ratio)}/M`,
+        value: `${fmtPrice(baseInputCny * other.image_ratio)}/M`,
       })
     }
   }

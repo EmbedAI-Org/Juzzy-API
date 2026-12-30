@@ -542,6 +542,7 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, resolve
 		EstimatedFixedPrice:       trace.FixedPrice,
 		QuotaPerUnit:              common.QuotaPerUnit,
 		ExprVersion:               billingexpr.ExprVersion(exprStr),
+		PricingVersion:            resolved.PricingVersion,
 		PricingEvaluatedAt:        resolved.PricingEvaluatedAt,
 		RequestContext:            &frozenContext,
 		TokenPricePolicyVersion:   resolved.TokenPricePolicyVersion,

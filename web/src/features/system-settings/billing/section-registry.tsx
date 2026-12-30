@@ -82,10 +82,6 @@ const BILLING_SECTIONS = [
             quota_display_type: parseCurrencyDisplayType(
               settings['general_setting.quota_display_type']
             ),
-            custom_currency_symbol:
-              settings['general_setting.custom_currency_symbol'] ?? '¤',
-            custom_currency_exchange_rate:
-              settings['general_setting.custom_currency_exchange_rate'] ?? 1,
           },
         }}
       />
@@ -137,7 +133,6 @@ const BILLING_SECTIONS = [
             settings['payment_setting.epay_merchant_private_key'],
           EpayPlatformPublicKey:
             settings['payment_setting.epay_platform_public_key'],
-          Price: settings.Price,
           MinTopUp: settings.MinTopUp,
           CustomCallbackAddress: settings.CustomCallbackAddress,
           PayMethods: settings.PayMethods,

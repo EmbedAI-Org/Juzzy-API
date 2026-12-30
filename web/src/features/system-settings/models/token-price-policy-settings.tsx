@@ -33,6 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { formatCnyUnitPrice } from '@/features/model-pricing/token-price'
 import { handleServerError } from '@/lib/handle-server-error'
 import { getServerMessage } from '@/lib/server-error-message'
 
@@ -73,7 +74,8 @@ function extractErrorText(error: unknown, fallback: string): string {
 }
 
 export function TokenPricePolicySettings() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const language = i18n.resolvedLanguage || i18n.language
   const queryClient = useQueryClient()
 
   const [filterModel, setFilterModel] = useState('')
@@ -181,6 +183,11 @@ export function TokenPricePolicySettings() {
         <p className='text-muted-foreground text-sm'>
           {t(
             'Configure CNY per million tokens minimum and maximum price bounds for each model and price item (up to 6 decimal places, 0 <= min <= max).'
+          )}
+        </p>
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            'Ratio-based models require active bounds for every reachable item (p, c, cr, cc, cc1h, cc12h, img, ai, ao) before tenant prices can be saved.'
           )}
         </p>
       </div>
@@ -420,10 +427,10 @@ export function TokenPricePolicySettings() {
                     </td>
                     <td className='px-3 py-2 font-mono'>{row.price_item}</td>
                     <td className='px-3 py-2 text-right font-mono tabular-nums'>
-                      ¥{row.min_price}
+                      {formatCnyUnitPrice(row.min_price, language)}
                     </td>
                     <td className='px-3 py-2 text-right font-mono tabular-nums'>
-                      ¥{row.max_price}
+                      {formatCnyUnitPrice(row.max_price, language)}
                     </td>
                     <td className='px-3 py-2'>
                       <Badge

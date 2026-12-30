@@ -553,6 +553,37 @@ func tenantPricingRawConfig(raw json.RawMessage) (string, error) {
 	return string(encoded), nil
 }
 
+func upsertTenantPricingEntry(targetTenant *model.Tenant, targetTenantID int64, entry tenantPricingEntryPayload, enforceCatalog bool) (gin.H, error) {
+	modelName := strings.TrimSpace(entry.ModelName)
+	if modelName == "" {
+		return nil, model.ErrTenantModelInvalid
+	}
+	if enforceCatalog && targetTenant.Type != model.TenantTypePlatform {
+		if _, rowErr := model.GetTenantModel(targetTenantID, modelName); rowErr != nil {
+			return nil, model.ErrTenantModelNotFound
+		}
+	}
+	configStr, configErr := tenantPricingRawConfig(entry.PriceConfig)
+	if configErr != nil {
+		return nil, model.ErrModelPricePolicyInvalid
+	}
+	if _, configErr = model.ParseTenantPriceConfig(configStr); configErr != nil {
+		return nil, model.ErrModelPricePolicyInvalid
+	}
+	row, upsertErr := model.UpsertTenantModelPricing(targetTenantID, modelName, configStr, "", entry.ConstraintVersion)
+	if upsertErr != nil {
+		return nil, upsertErr
+	}
+	return gin.H{
+		"tenant_id":          row.TenantId,
+		"model_name":         row.ModelName,
+		"version":            row.Version,
+		"price_config":       row.PriceConfig,
+		"price_snapshot":     row.PriceSnapshot,
+		"constraint_version": row.ConstraintVersion,
+	}, nil
+}
+
 func UpdateTenantPricing(c *gin.Context) {
 	entryTenantID := tenantEntryID(c)
 	var payload struct {
@@ -592,39 +623,65 @@ func UpdateTenantPricing(c *gin.Context) {
 			writeTenantOwnerError(c, tenantErr)
 			return
 		}
-		modelName := strings.TrimSpace(entry.ModelName)
-		if modelName == "" {
-			writeTenantOwnerError(c, model.ErrTenantModelInvalid)
+		item, entryErr := upsertTenantPricingEntry(targetTenant, targetTenantID, entry, !actorIsRoot)
+		if entryErr != nil {
+			writeTenantOwnerError(c, entryErr)
 			return
 		}
-		if targetTenant.Type != model.TenantTypePlatform && !actorIsRoot {
-			if _, rowErr := model.GetTenantModel(targetTenantID, modelName); rowErr != nil {
-				writeTenantOwnerError(c, model.ErrTenantModelNotFound)
-				return
-			}
-		}
-		configStr, configErr := tenantPricingRawConfig(entry.PriceConfig)
-		if configErr != nil {
-			writeTenantOwnerError(c, model.ErrModelPricePolicyInvalid)
+		updated = append(updated, item)
+	}
+	service.InvalidateTenantPricingCache()
+	common.ApiSuccess(c, gin.H{"items": updated})
+}
+
+func AdminGetTenantPricing(c *gin.Context) {
+	tenantID, ok := parseTenantIDParam(c)
+	if !ok {
+		return
+	}
+	tenant, err := model.GetTenantById(tenantID)
+	if err != nil {
+		writeTenantAdminError(c, err)
+		return
+	}
+	items, err := tenantPricingItems(c, tenant, tenantID)
+	if err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"items": items, "quota_per_unit": common.QuotaPerUnit})
+}
+
+func AdminUpdateTenantPricing(c *gin.Context) {
+	tenantID, ok := parseTenantIDParam(c)
+	if !ok {
+		return
+	}
+	tenant, err := model.GetTenantById(tenantID)
+	if err != nil {
+		writeTenantAdminError(c, err)
+		return
+	}
+	var payload struct {
+		tenantPricingEntryPayload
+		Items []tenantPricingEntryPayload `json:"items"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &payload); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantSettingsPayloadInvalid.Error()))
+		return
+	}
+	entries := payload.Items
+	if len(entries) == 0 {
+		entries = []tenantPricingEntryPayload{payload.tenantPricingEntryPayload}
+	}
+	updated := make([]gin.H, 0, len(entries))
+	for _, entry := range entries {
+		item, entryErr := upsertTenantPricingEntry(tenant, tenantID, entry, false)
+		if entryErr != nil {
+			writeTenantOwnerError(c, entryErr)
 			return
 		}
-		if _, configErr = model.ParseTenantPriceConfig(configStr); configErr != nil {
-			writeTenantOwnerError(c, model.ErrModelPricePolicyInvalid)
-			return
-		}
-		row, upsertErr := model.UpsertTenantModelPricing(targetTenantID, modelName, configStr, "", entry.ConstraintVersion)
-		if upsertErr != nil {
-			writeTenantOwnerError(c, upsertErr)
-			return
-		}
-		updated = append(updated, gin.H{
-			"tenant_id":          row.TenantId,
-			"model_name":         row.ModelName,
-			"version":            row.Version,
-			"price_config":       row.PriceConfig,
-			"price_snapshot":     row.PriceSnapshot,
-			"constraint_version": row.ConstraintVersion,
-		})
+		updated = append(updated, item)
 	}
 	service.InvalidateTenantPricingCache()
 	common.ApiSuccess(c, gin.H{"items": updated})

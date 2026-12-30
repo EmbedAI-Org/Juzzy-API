@@ -42,6 +42,13 @@ vi.mock('@/features/wallet/hooks', () => ({
   }),
 }))
 
+vi.mock('../pricing-api', () => ({
+  getTenantPricing: vi.fn().mockResolvedValue({ items: [], quota_per_unit: 500000 }),
+  updateTenantPricing: vi.fn(),
+  getAdminTenantPricing: vi.fn(),
+  updateAdminTenantPricing: vi.fn(),
+}))
+
 vi.mock('../api', () => ({
   createTenantChannel: vi.fn(),
   deleteAdminTenantModelSource: vi.fn(),

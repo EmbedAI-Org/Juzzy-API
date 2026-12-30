@@ -26,7 +26,7 @@ const SYSTEM_CONFIG_STORAGE_NAME = tenantScopedKey(`system-config-storage:${
   typeof window === 'undefined' ? 'server' : window.location.host
 }`)
 
-export type CurrencyDisplayType = 'USD' | 'CNY' | 'TOKENS' | 'CUSTOM'
+export type CurrencyDisplayType = 'CNY' | 'TOKENS'
 
 export interface CurrencyConfig {
   /** Whether to render quota values as currency instead of raw units */
@@ -35,12 +35,6 @@ export interface CurrencyConfig {
   quotaDisplayType: CurrencyDisplayType
   /** Number of quota units that equal one CNY */
   quotaPerUnit: number
-  /** Exchange rate from USD to the configured local currency */
-  usdExchangeRate: number
-  /** Custom currency symbol configured by the admin (used when type === CUSTOM) */
-  customCurrencySymbol: string
-  /** Exchange rate from USD to the custom currency (used when type === CUSTOM) */
-  customCurrencyExchangeRate: number
 }
 
 export interface SystemConfig {
@@ -56,9 +50,6 @@ export const DEFAULT_CURRENCY_CONFIG: CurrencyConfig = {
   displayInCurrency: true,
   quotaDisplayType: 'CNY',
   quotaPerUnit: 500000,
-  usdExchangeRate: 1,
-  customCurrencySymbol: '¤',
-  customCurrencyExchangeRate: 1,
 }
 
 interface SystemConfigState {

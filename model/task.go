@@ -226,6 +226,7 @@ type TaskBillingContext struct {
 	BillingExprVersion      int                                  `json:"billing_expr_version,omitempty"`       // 冻结的表达式版本
 	UsageSchema             map[string]jsplugin.UsageFieldSchema `json:"usage_schema,omitempty"`               // 提交时冻结的 usage schema
 	QuotaPerUnit            int64                                `json:"quota_per_unit,omitempty"`             // 冻结的 quota/CNY 换算
+	PricingVersion          string                               `json:"pricing_version,omitempty"`            // 冻结的价格配置版本
 	PricingEvaluatedAt      int64                                `json:"pricing_evaluated_at,omitempty"`       // 冻结的计价时间
 	TokenPricePolicyVersion string                               `json:"token_price_policy_version,omitempty"` // 冻结的约束版本
 	RequestContext          *billingexpr.FrozenRequestContext    `json:"request_context,omitempty"`            // 白名单 header/param 上下文

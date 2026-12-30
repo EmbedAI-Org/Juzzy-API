@@ -30,6 +30,9 @@ func GetQuotaSetting() *QuotaSetting {
 
 // ValidateQuotaOption validates reservation settings before they are persisted.
 func ValidateQuotaOption(key, value string) error {
+	if key == "general_setting.quota_display_type" {
+		return ValidateQuotaDisplayType(value)
+	}
 	if key != "quota_setting.pre_consume_multiplier" {
 		return nil
 	}

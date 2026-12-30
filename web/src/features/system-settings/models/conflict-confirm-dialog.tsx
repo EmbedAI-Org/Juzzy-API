@@ -39,7 +39,6 @@ type ConflictConfirmDialogProps = {
   isLoading?: boolean
   error?: string
   onReload?: () => void
-  exchangeRateSummary?: string
 }
 export function ConflictConfirmDialog(props: ConflictConfirmDialogProps) {
   const { t } = useTranslation()
@@ -56,11 +55,6 @@ export function ConflictConfirmDialog(props: ConflictConfirmDialogProps) {
       handleConfirm={props.onConfirm}
       disabled={Boolean(props.error)}
     >
-      {props.exchangeRateSummary && (
-        <p className='text-muted-foreground text-sm'>
-          {props.exchangeRateSummary}
-        </p>
-      )}
       {props.error && (
         <ErrorState
           description={props.error}

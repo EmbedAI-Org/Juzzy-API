@@ -24,7 +24,6 @@ import { toast } from 'sonner'
 
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
-import { ButtonGroup } from '@/components/ui/button-group'
 import {
   buildPricingChanges,
   getModelPricing,
@@ -33,17 +32,12 @@ import {
   type ModelPricingConfig,
   type ModelPricingChange,
 } from '@/features/model-pricing/api'
-import {
-  getSitePricingCurrency,
-  isValidPricingCurrency,
-} from '@/features/model-pricing/currency'
 import { applyPriceSyncSelections } from '@/features/model-pricing/pricing'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   requireServerSuccess,
   createServerError,
 } from '@/lib/server-error-message'
-import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { fetchUpstreamRatios, getUpstreamChannels } from '../api'
 import type {
@@ -67,14 +61,8 @@ import {
   OPENROUTER_CHANNEL_TYPE,
   OPENROUTER_ENDPOINT,
 } from './constants'
-import { PriceAdjustmentSelect } from './price-adjustment-select'
-import {
-  adjustSyncPrice,
-  type PriceAdjustment,
-} from './upstream-price-adjustment'
 import {
   describeSyncPrice,
-  getSyncExpressionPricing,
   getUpstreamDisplayName,
   type PricingSourceSelection,
 } from './upstream-ratio-sync-helpers'
@@ -91,18 +79,11 @@ type SyncPreview = {
   conflicts: ConflictItem[]
   changes: ModelPricingChange[]
   resolutions: Record<string, PricingSyncValues>
-  exchangeRateSummary?: string
 }
 
 export function UpstreamRatioSync() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const currencyConfig = useSystemConfigStore((state) => state.config.currency)
-  const currency = useMemo(
-    () => getSitePricingCurrency(currencyConfig),
-    [currencyConfig]
-  )
-  const rate = isValidPricingCurrency(currency) ? currency.exchangeRate : null
   const [pricingBaseline, setPricingBaseline] =
     useState<ModelPricingConfig | null>(null)
   const [channelDialogOpen, setChannelDialogOpen] = useState(false)
@@ -113,29 +94,8 @@ export function UpstreamRatioSync() {
   >({})
   const [differences, setDifferences] = useState<DifferencesMap>({})
   const [prices, setPrices] = useState<PricingSyncModels>({})
-  const [selections, setSelections] = useState<
-    Record<string, { source: string; adjustment: PriceAdjustment }>
-  >({})
-  const selectedSources = useMemo(
-    () =>
-      Object.fromEntries(
-        Object.entries(selections).map(([model, entry]) => [
-          model,
-          entry.source,
-        ])
-      ),
-    [selections]
-  )
-  const adjustments = useMemo(
-    () =>
-      Object.fromEntries(
-        Object.entries(selections).map(([model, entry]) => [
-          model,
-          entry.adjustment,
-        ])
-      ),
-    [selections]
-  )
+  const [selections, setSelections] = useState<Record<string, string>>({})
+  const selectedSources = selections
   const [preview, setPreview] = useState<SyncPreview | null>(null)
   const [loadingBaseline, setLoadingBaseline] = useState(false)
   const { data: channelsData } = useQuery({
@@ -154,26 +114,6 @@ export function UpstreamRatioSync() {
       return next
     })
   }, [channels])
-  const adjustedPrices = useMemo(
-    () =>
-      Object.fromEntries(
-        Object.entries(selections).map(([model, entry]) => [
-          model,
-          adjustSyncPrice(
-            prices[model]?.upstreams[entry.source] ?? {},
-            entry.adjustment,
-            rate
-          ),
-        ])
-      ),
-    [selections, prices, rate]
-  )
-  const hasAdjustmentErrors = Object.values(adjustedPrices).some(
-    (result) => result.error
-  )
-  const adjustedCount = Object.values(selections).filter(
-    (entry) => entry.adjustment !== 'keep'
-  ).length
   const fetchMutation = useMutation({
     mutationFn: async (request: Parameters<typeof fetchUpstreamRatios>[0]) => {
       const response = await fetchUpstreamRatios(request)
@@ -291,8 +231,8 @@ export function UpstreamRatioSync() {
         const next = { ...previous }
         for (const entry of selected) {
           if (!prices[entry.model]?.upstreams[entry.source]) continue
-          if (next[entry.model]?.source === entry.source) continue
-          next[entry.model] = { source: entry.source, adjustment: 'keep' }
+          if (next[entry.model] === entry.source) continue
+          next[entry.model] = entry.source
         }
         return next
       })
@@ -306,50 +246,21 @@ export function UpstreamRatioSync() {
       return next
     })
   }, [])
-  const handleAdjustPrices = useCallback(
-    (models: string[], adjustment: PriceAdjustment) => {
-      setSelections((previous) => {
-        const next = { ...previous }
-        for (const model of models) {
-          if (next[model]) next[model] = { ...next[model], adjustment }
-        }
-        return next
-      })
-    },
-    []
-  )
   const handleApplySync = () => {
-    if (!pricingBaseline || hasAdjustmentErrors) return
+    if (!pricingBaseline) return
     const resolutions: Record<string, PricingSyncValues> = {}
     const conflicts: ConflictItem[] = []
-    for (const [model, entry] of Object.entries(selections)) {
-      const selected = adjustedPrices[model]?.values
+    for (const [model, source] of Object.entries(selections)) {
+      const selected = prices[model]?.upstreams[source]
       const row = prices[model]
       if (!row || !selected) return
       resolutions[model] = selected
-      let adjustment = t('Keep source price')
-      if (entry.adjustment === 'divide') {
-        adjustment = t('Divide by exchange rate (÷ {{rate}})', {
-          rate: String(rate),
-        })
-      }
-      if (entry.adjustment === 'multiply') {
-        adjustment = t('Multiply by exchange rate (× {{rate}})', {
-          rate: String(rate),
-        })
-      }
       conflicts.push({
         model,
-        channel: getUpstreamDisplayName(entry.source, t),
+        channel: getUpstreamDisplayName(source, t),
         current: describeSyncPrice(row.current, t),
         newVal: describeSyncPrice(selected, t),
-        adjustment,
-        siteVal:
-          isValidPricingCurrency(currency) &&
-          (selected.billing_mode !== 'tiered_expr' ||
-            getSyncExpressionPricing(String(selected.billing_expr), t))
-            ? describeSyncPrice(selected, t, currency)
-            : undefined,
+        adjustment: t('Keep source price'),
       })
     }
     try {
@@ -357,8 +268,6 @@ export function UpstreamRatioSync() {
         pricingBaseline.options,
         resolutions
       )
-      // Freeze the exact save payload and its preview together. Changes to the
-      // site exchange rate while this dialog is open cannot change the charge.
       setPreview({
         conflicts,
         resolutions,
@@ -367,12 +276,6 @@ export function UpstreamRatioSync() {
           pricingBaseline.options,
           after
         ),
-        exchangeRateSummary: isValidPricingCurrency(currency)
-          ? t('Current exchange rate: 1 USD = {{rate}} {{currency}}', {
-              rate: String(rate),
-              currency: currency.label,
-            })
-          : undefined,
       })
       syncMutation.reset()
       setConflictDialogOpen(true)
@@ -382,28 +285,8 @@ export function UpstreamRatioSync() {
   }
   const isLoading =
     loadingBaseline || fetchMutation.isPending || syncMutation.isPending
-  const selectedModels = Object.keys(selections)
-  const batchAdjustmentDisabled =
-    isLoading || selectedModels.length === 0 || rate === null
   return (
     <div className='flex h-full min-h-0 flex-col gap-3'>
-      <div className='flex shrink-0 flex-wrap items-center gap-2'>
-        <PriceAdjustmentSelect
-          value={null}
-          currency={currency}
-          label={t('Set selected prices')}
-          disabled={isLoading || !Object.keys(selections).length}
-          onChange={(mode) => handleAdjustPrices(Object.keys(selections), mode)}
-        />
-        <span className='text-muted-foreground text-xs'>
-          {isValidPricingCurrency(currency)
-            ? t('Current exchange rate: 1 USD = {{rate}} {{currency}}', {
-                rate: String(rate),
-                currency: currency.label,
-              })
-            : t('A valid site exchange rate is required.')}
-        </span>
-      </div>
       <div className='min-h-0 flex-1'>
         {fetchMutation.isError ? (
           <ErrorState
@@ -434,10 +317,6 @@ export function UpstreamRatioSync() {
             prices={prices}
             differences={differences}
             selectedSources={selectedSources}
-            adjustments={adjustments}
-            adjustedPrices={adjustedPrices}
-            currency={currency}
-            onAdjustPrices={handleAdjustPrices}
             isDisabled={isLoading}
             isSyncing={fetchMutation.isPending || loadingBaseline}
             onSelectPrices={handleSelectPrices}
@@ -452,47 +331,6 @@ export function UpstreamRatioSync() {
               count: Object.keys(selectedSources).length,
             })}
           </span>
-          {adjustedCount > 0 && (
-            <span className='text-muted-foreground text-sm'>
-              {t('Exchange rate adjustments: {{count}}', {
-                count: adjustedCount,
-              })}
-            </span>
-          )}
-          <ButtonGroup aria-label={t('Set selected prices')}>
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              className='tabular-nums'
-              disabled={batchAdjustmentDisabled}
-              aria-label={t('Multiply by exchange rate (× {{rate}})', {
-                rate: String(rate ?? '—'),
-              })}
-              title={t('Multiply by exchange rate (× {{rate}})', {
-                rate: String(rate ?? '—'),
-              })}
-              onClick={() => handleAdjustPrices(selectedModels, 'multiply')}
-            >
-              × {rate ?? '—'}
-            </Button>
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              className='tabular-nums'
-              disabled={batchAdjustmentDisabled}
-              aria-label={t('Divide by exchange rate (÷ {{rate}})', {
-                rate: String(rate ?? '—'),
-              })}
-              title={t('Divide by exchange rate (÷ {{rate}})', {
-                rate: String(rate ?? '—'),
-              })}
-              onClick={() => handleAdjustPrices(selectedModels, 'divide')}
-            >
-              ÷ {rate ?? '—'}
-            </Button>
-          </ButtonGroup>
           {Object.keys(selectedSources).length > 0 && (
             <Button
               variant='ghost'
@@ -509,7 +347,6 @@ export function UpstreamRatioSync() {
           disabled={
             !pricingBaseline ||
             !Object.keys(selectedSources).length ||
-            hasAdjustmentErrors ||
             isLoading
           }
         >
@@ -533,7 +370,6 @@ export function UpstreamRatioSync() {
           if (!syncMutation.isPending) setConflictDialogOpen(open)
         }}
         conflicts={preview?.conflicts ?? []}
-        exchangeRateSummary={preview?.exchangeRateSummary}
         onConfirm={() => {
           if (preview) syncMutation.mutate(preview)
         }}

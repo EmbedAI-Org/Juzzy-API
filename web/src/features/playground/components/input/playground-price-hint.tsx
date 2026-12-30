@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useTranslation } from 'react-i18next'
 
 import {
-  formatBillingCurrencyFromUSD,
+  formatBillingAmount,
   formatQuotaWithCurrency,
 } from '@/lib/currency'
 
@@ -27,7 +27,7 @@ import { usePlaygroundPricing } from '../../hooks/use-playground-pricing'
 import type { ComputeCenterOption } from '../../types'
 
 function formatCNYPrice(value: number): string {
-  return formatBillingCurrencyFromUSD(value, {
+  return formatBillingAmount(value, {
     digitsLarge: 4,
     digitsSmall: 6,
     abbreviate: false,

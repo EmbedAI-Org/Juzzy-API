@@ -138,7 +138,7 @@ describe('price sorting', () => {
 })
 
 test('sorts a plugin model by the token price its ordinary requests pay', () => {
-  // Ratio 0.25 is $0.5 / 1M input tokens; the plugin has no price.
+  // Ratio 0.25 is ¥0.5 / 1M input tokens; the plugin has no price.
   const dualUse = pricingModel('dual-use', {
     model_ratio: 0.25,
     completion_ratio: 4,

@@ -34,11 +34,13 @@ type ModelPricingChange struct {
 
 type ModelPricingEntry struct {
 	ModelPricingDescription
-	PluginVariants []ModelPricingPluginVariant          `json:"plugin_variants,omitempty"`
-	ModelName      string                               `json:"model_name"`
-	Version        string                               `json:"version"`
-	Configured     PricingValues                        `json:"configured"`
-	UsageSchema    map[string]jsplugin.UsageFieldSchema `json:"usage_schema,omitempty"`
+	PluginVariants   []ModelPricingPluginVariant          `json:"plugin_variants,omitempty"`
+	ModelName        string                               `json:"model_name"`
+	Version          string                               `json:"version"`
+	Configured       PricingValues                        `json:"configured"`
+	UsageSchema      map[string]jsplugin.UsageFieldSchema `json:"usage_schema,omitempty"`
+	TokenPriceBounds []ModelTokenPricePolicy              `json:"token_price_bounds,omitempty"`
+	UnifiedSalePrice *ModelUnifiedSalePriceStatus         `json:"unified_sale_price,omitempty"`
 }
 
 type ModelPricingPluginVariant struct {
@@ -294,6 +296,10 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 			ModelPricingDescription: ModelPricingDescription{Effective: effectiveModelPricing(values, name)}}
 		entry.CacheWriteMode = ResolveCacheWriteMode(name, configured)
 		entry.BillingDetails = ResolveLegacyBillingDetails(name, entry.Effective, configured)
+		if policies, policyErr := ListModelTokenPricePolicies(name); policyErr == nil {
+			entry.TokenPriceBounds = policies
+		}
+		entry.UnifiedSalePrice = CheckDistributorUnifiedSalePrice(name)
 		if plugin, ok := generation.GetByModel(name); ok {
 			entry.UsageSchema, _ = plugin.Meta.UsageForModel(name)
 		} else if target, ok := ResolveTaskModelAlias(generation, name); ok {
@@ -655,6 +661,10 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 			return ErrModelPricingConflict
 		}
 	}
+	names := make([]string, 0, len(changes))
+	for _, change := range changes {
+		names = append(names, change.ModelName)
+	}
 	return mutateModelPricingOptions(func(tx *gorm.DB, values map[string]map[string]any) error {
 		defaults := defaultPricingMaps()
 		for _, change := range changes {
@@ -671,10 +681,6 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 			}
 			replaceModelPricing(values, change.ModelName, pricing)
 		}
-		names := make([]string, 0, len(changes))
-		for _, change := range changes {
-			names = append(names, change.ModelName)
-		}
 		if err := lockModelPricingMutationRowsTx(tx, names...); err != nil {
 			return err
 		}
@@ -684,12 +690,15 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 			}
 		}
 		return nil
+	}, func(tx *gorm.DB) error {
+		return RevalidateDistributorUnifiedSalePriceTx(tx, names...)
 	})
 }
 
 // UpdateModelPricingOptions keeps legacy single-option callers on the same
 // locking, validation and transaction path as the model-level API.
 func UpdateModelPricingOptions(updates map[string]string) error {
+	var lockedNames []string
 	return mutateModelPricingOptions(func(tx *gorm.DB, values map[string]map[string]any) error {
 		previous := maps.Clone(values)
 		names := make(map[string]bool)
@@ -723,7 +732,7 @@ func UpdateModelPricingOptions(updates map[string]string) error {
 				return err
 			}
 		}
-		lockedNames := make([]string, 0, len(names))
+		lockedNames = make([]string, 0, len(names))
 		for name := range names {
 			lockedNames = append(lockedNames, name)
 		}
@@ -736,10 +745,12 @@ func UpdateModelPricingOptions(updates map[string]string) error {
 			}
 		}
 		return nil
+	}, func(tx *gorm.DB) error {
+		return RevalidateDistributorUnifiedSalePriceTx(tx, lockedNames...)
 	})
 }
 
-func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any) error) error {
+func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any) error, afterPersist ...func(*gorm.DB) error) error {
 	modelPricingMutationMu.Lock()
 	defer modelPricingMutationMu.Unlock()
 	var committed map[string]map[string]any
@@ -774,6 +785,14 @@ func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any) 
 				return err
 			}
 			if err := tx.Model(&Option{}).Where(optionKeyColWithDB(tx)+" = ?", key).Update("value", string(encoded)).Error; err != nil {
+				return err
+			}
+		}
+		for _, fn := range afterPersist {
+			if fn == nil {
+				continue
+			}
+			if err := fn(tx); err != nil {
 				return err
 			}
 		}

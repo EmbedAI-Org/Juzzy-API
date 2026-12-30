@@ -90,8 +90,8 @@ describe('TokenPricePolicySettings', () => {
     renderPanel()
 
     expect(await screen.findByText('gpt-4o')).toBeVisible()
-    expect(screen.getByText('¥1.000000')).toBeVisible()
-    expect(screen.getByText('¥50.000000')).toBeVisible()
+    expect(screen.getByText('¥1')).toBeVisible()
+    expect(screen.getByText('¥50')).toBeVisible()
     expect(screen.getByText(/abcdef123456/)).toBeVisible()
 
     // Save a new bound

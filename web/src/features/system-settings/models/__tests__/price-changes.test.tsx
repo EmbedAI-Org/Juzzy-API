@@ -40,7 +40,7 @@ afterEach(() => {
   useAuthStore.getState().auth.reset()
 })
 
-// deepseek-v4 input $0.27, output $1.08, cache read $0.027; gpt-image-2 $0.04
+// deepseek-v4 input ¥0.27, output ¥1.08, cache read $0.027; gpt-image-2 $0.04
 // per request.
 const saved = {
   ModelPrice: '{"gpt-image-2":0.04}',
@@ -57,7 +57,7 @@ const saved = {
   ExposeRatioEnabled: false,
 }
 
-// deepseek-v4 input $0.3, output $1.2, cache read $0.03.
+// deepseek-v4 input ¥0.3, output ¥1.2, cache read $0.03.
 const raisedDeepseek = { ModelRatio: '{"deepseek-v4":0.15}' }
 
 function PriceChangesFixture(props: {
@@ -203,8 +203,8 @@ it('shows each changed price of a modified model as a complete old → new line'
   ).getAllByRole('listitem')
 
   expect(changes).toHaveLength(2)
-  expect(changes[0]).toHaveTextContent('Input $0.27 → $0.3')
-  expect(changes[1]).toHaveTextContent('Output $1.08 → $1.2 +1 more')
+  expect(changes[0]).toHaveTextContent('Input ¥0.27 → ¥0.3')
+  expect(changes[1]).toHaveTextContent('Output ¥1.08 → ¥1.2 +1 more')
 })
 
 it('counts unsaved models on the save button and in the page status', async () => {
@@ -289,7 +289,7 @@ it('shows the saved and draft prices above the editor and undoes them from there
   })
   expect(within(card).getByText('Saved price')).toBeVisible()
   expect(within(card).getByText('Price after saving')).toBeVisible()
-  expect(within(card).getByText('$0.3').tagName).toBe('MARK')
+  expect(within(card).getByText('¥0.3').tagName).toBe('MARK')
 
   await user.click(within(card).getByRole('button', { name: 'Undo changes' }))
 

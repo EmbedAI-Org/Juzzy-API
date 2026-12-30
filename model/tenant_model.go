@@ -1,6 +1,8 @@
 package model
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
@@ -547,19 +549,57 @@ type TenantModelInput struct {
 	RootLocked   *bool  `json:"root_locked"`
 }
 
-// providerSalePriceSignature captures the selling price a plugin provider
-// would charge for a model without a tenant-level unified price.
-func providerSalePriceSignature(pluginKey, modelName string) string {
-	if expr, ok := billing_setting.GetPluginBillingExpr(pluginKey, modelName); ok && strings.TrimSpace(expr) != "" {
-		return "expr:" + strings.TrimSpace(expr)
+func pluginUsageSchemaSignature(plugin *jsplugin.LoadedPlugin, modelName string) string {
+	if plugin == nil {
+		return ""
 	}
-	if billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeTieredExpr {
+	schema, _ := plugin.Meta.UsageForModel(modelName)
+	if len(schema) == 0 {
+		return ""
+	}
+	encoded, err := common.Marshal(schema)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
+// providerSalePriceSignatureFromValues captures the selling price a provider
+// would charge for a model from database-visible pricing values, so
+// validation can run inside the mutation transaction before in-memory
+// configuration caches are refreshed. Plugin signatures include the usage
+// schema fingerprint because the same expression can price differently once
+// the schema it reads changes.
+func providerSalePriceSignatureFromValues(plugin *jsplugin.LoadedPlugin, pluginKey, modelName string, values PricingValues) string {
+	if pluginKey != "" {
+		schemaSignature := pluginUsageSchemaSignature(plugin, modelName)
+		if variants, ok := values[billing_setting.PluginBillingExprOption].(map[string]any); ok {
+			if expr, ok := variants[pluginKey].(string); ok && strings.TrimSpace(expr) != "" {
+				return "expr:" + strings.TrimSpace(expr) + "|schema:" + schemaSignature
+			}
+		}
+		if expr, ok := billing_setting.GetPluginBillingExpr(pluginKey, modelName); ok && strings.TrimSpace(expr) != "" {
+			return "expr:" + strings.TrimSpace(expr) + "|schema:" + schemaSignature
+		}
+	}
+	mode, _ := values["billing_setting.billing_mode"].(string)
+	if mode == billing_setting.BillingModeTieredExpr || (mode == "" && billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeTieredExpr) {
+		if expr, ok := values["billing_setting.billing_expr"].(string); ok && strings.TrimSpace(expr) != "" {
+			return "expr:" + strings.TrimSpace(expr)
+		}
 		if expr, ok := billing_setting.GetBillingExpr(modelName); ok && strings.TrimSpace(expr) != "" {
 			return "expr:" + strings.TrimSpace(expr)
 		}
 	}
+	if _, ok := values["ModelPrice"]; ok {
+		return fmt.Sprintf("price:%.6f", pricingValuesFloat(values, "ModelPrice", 0))
+	}
 	if price, ok := ratio_setting.GetModelPrice(modelName, false); ok {
 		return fmt.Sprintf("price:%.6f", price)
+	}
+	if _, ok := values["ModelRatio"]; ok {
+		return fmt.Sprintf("ratio:%.6f", pricingValuesFloat(values, "ModelRatio", 0))
 	}
 	if ratio, found, _ := ratio_setting.GetModelRatio(modelName); found {
 		return fmt.Sprintf("ratio:%.6f", ratio)
@@ -571,6 +611,14 @@ func providerSalePriceSignature(pluginKey, modelName string) string {
 // of a distributor's listed model unless the distributor has its own unified
 // price configuration.
 func distributorUnifiedSalePriceTx(tx *gorm.DB, tenantID int64, modelName string) error {
+	pricingMaps, _, _, err := readModelPricingMaps(tx)
+	if err != nil {
+		return err
+	}
+	return distributorUnifiedSalePriceWithValuesTx(tx, tenantID, modelName, effectiveModelPricing(pricingMaps, modelName))
+}
+
+func distributorUnifiedSalePriceWithValuesTx(tx *gorm.DB, tenantID int64, modelName string, platformValues PricingValues) error {
 	tenant, err := getTenantByIdTx(tx, tenantID)
 	if err != nil {
 		return err
@@ -591,19 +639,132 @@ func distributorUnifiedSalePriceTx(tx *gorm.DB, tenantID int64, modelName string
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
-	generation := jsplugin.DefaultRegistry.Generation()
-	providers := generation.PluginsByModel(modelName)
-	if len(providers) < 2 {
-		return nil
+	// Each authorized supplier center contributes the price it would inherit or
+	// override; every supplier must resolve to the same sale price.
+	providerIDs, err := tenantAuthorizedSources(tx, tenantID, modelName)
+	if err != nil {
+		return err
 	}
-	signatures := make(map[string]struct{}, len(providers))
-	for _, provider := range providers {
-		signatures[providerSalePriceSignature(provider.Meta.Key, modelName)] = struct{}{}
+	if len(providerIDs) >= 2 {
+		signatures := make(map[string]struct{}, len(providerIDs))
+		for _, providerID := range providerIDs {
+			values := platformValues
+			var row TenantModelPricing
+			rowErr := tx.Where("tenant_id = ? AND model_name = ?", providerID, modelName).First(&row).Error
+			if rowErr == nil {
+				override, parseErr := ParseTenantPriceConfig(row.PriceConfig)
+				if parseErr != nil {
+					return parseErr
+				}
+				if len(override) > 0 {
+					values = applyPricingOverrideForBounds(platformValues, override)
+				}
+			} else if !errors.Is(rowErr, gorm.ErrRecordNotFound) {
+				return rowErr
+			}
+			signatures[providerSalePriceSignatureFromValues(nil, "", modelName, values)] = struct{}{}
+		}
+		if len(signatures) > 1 {
+			return ErrTenantUnifiedSalePriceRequired
+		}
 	}
-	if len(signatures) > 1 {
-		return ErrTenantUnifiedSalePriceRequired
+	plugins := jsplugin.DefaultRegistry.Generation().PluginsByModel(modelName)
+	if len(plugins) >= 2 {
+		signatures := make(map[string]struct{}, len(plugins))
+		for _, plugin := range plugins {
+			signatures[providerSalePriceSignatureFromValues(plugin, plugin.Meta.Key, modelName, platformValues)] = struct{}{}
+		}
+		if len(signatures) > 1 {
+			return ErrTenantUnifiedSalePriceRequired
+		}
 	}
 	return nil
+}
+
+// RevalidateDistributorUnifiedSalePriceTx re-checks every published
+// distributor model whose sale-price sources may have changed. Callers run it
+// inside the same transaction as the pricing, bound, plugin or source write.
+func RevalidateDistributorUnifiedSalePriceTx(tx *gorm.DB, modelNames ...string) error {
+	if tx == nil {
+		tx = DB
+	}
+	if tx == nil || !tx.Migrator().HasTable(&TenantModel{}) || !tx.Migrator().HasTable(&Tenant{}) {
+		return nil
+	}
+	var tenantIDs []int64
+	if err := tx.Model(&Tenant{}).Where("type = ?", TenantTypeDistributor).Pluck("id", &tenantIDs).Error; err != nil {
+		return err
+	}
+	if len(tenantIDs) == 0 {
+		return nil
+	}
+	query := tx.Where("tenant_id IN ? AND status IN ?", tenantIDs, []string{TenantModelStatusListed, TenantModelStatusHidden})
+	if len(modelNames) > 0 {
+		query = query.Where("model_name IN ?", modelNames)
+	}
+	var rows []TenantModel
+	if err := query.Order("tenant_id ASC, model_name ASC").Find(&rows).Error; err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	pricingMaps, _, _, err := readModelPricingMaps(tx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		values := effectiveModelPricing(pricingMaps, row.ModelName)
+		if err := distributorUnifiedSalePriceWithValuesTx(tx, row.TenantId, row.ModelName, values); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ModelUnifiedSalePriceStatus reports the distributor cross-source unified
+// sale-price validation result for one model.
+type ModelUnifiedSalePriceStatus struct {
+	Required  bool   `json:"required"`
+	Satisfied bool   `json:"satisfied"`
+	Message   string `json:"message,omitempty"`
+}
+
+// CheckDistributorUnifiedSalePrice reports whether every published
+// distributor model for modelName currently satisfies the unified sale price.
+func CheckDistributorUnifiedSalePrice(modelName string) *ModelUnifiedSalePriceStatus {
+	status := &ModelUnifiedSalePriceStatus{Required: true, Satisfied: true}
+	if DB == nil || !DB.Migrator().HasTable(&TenantModel{}) || !DB.Migrator().HasTable(&Tenant{}) {
+		status.Required = false
+		return status
+	}
+	var tenantIDs []int64
+	if err := DB.Model(&Tenant{}).Where("type = ?", TenantTypeDistributor).Pluck("id", &tenantIDs).Error; err != nil {
+		status.Satisfied = false
+		status.Message = err.Error()
+		return status
+	}
+	var rows []TenantModel
+	if len(tenantIDs) > 0 {
+		if err := DB.Where("tenant_id IN ? AND model_name = ? AND status IN ?", tenantIDs, modelName,
+			[]string{TenantModelStatusListed, TenantModelStatusHidden}).Find(&rows).Error; err != nil {
+			status.Satisfied = false
+			status.Message = err.Error()
+			return status
+		}
+	}
+	if len(rows) == 0 {
+		status.Required = false
+		return status
+	}
+	for _, row := range rows {
+		if err := distributorUnifiedSalePriceTx(DB, row.TenantId, modelName); err != nil {
+			status.Satisfied = false
+			status.Message = err.Error()
+			return status
+		}
+	}
+	return status
 }
 
 func UpsertTenantModel(tenantID int64, modelName string, input TenantModelInput, rootOperator bool) (*TenantModel, error) {
@@ -616,6 +777,9 @@ func UpsertTenantModel(tenantID int64, modelName string, input TenantModelInput,
 	}
 	var result *TenantModel
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockModelPricingMutationRowsTx(tx, modelName); err != nil {
+			return err
+		}
 		tenant, err := getTenantByIdTx(tx, tenantID)
 		if err != nil {
 			return err
@@ -745,12 +909,18 @@ func DeleteTenantModelSource(tenantID int64, modelName string, providerTenantID 
 		return ErrTenantModelSourceInvalid
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockModelPricingMutationRowsTx(tx, modelName); err != nil {
+			return err
+		}
 		result := tx.Where("tenant_id = ? AND model_name = ? AND provider_tenant_id = ?", tenantID, modelName, providerTenantID).Delete(&TenantModelSource{})
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
 			return ErrTenantModelSourceInvalid
+		}
+		if err := RevalidateDistributorUnifiedSalePriceTx(tx, modelName); err != nil {
+			return err
 		}
 		return bumpSyncTopic(tx, SyncTopicTenantPricing)
 	})
@@ -810,16 +980,8 @@ func UpsertTenantModelSource(tenantID int64, modelName string, providerTenantID 
 	}
 	var result TenantModelSource
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		if status == TenantModelSourceActive {
-			var modelRow TenantModel
-			if findErr := tx.Where("tenant_id = ? AND model_name = ? AND status IN ?", tenantID, modelName,
-				[]string{TenantModelStatusListed, TenantModelStatusHidden}).First(&modelRow).Error; findErr == nil {
-				if priceErr := distributorUnifiedSalePriceTx(tx, tenantID, modelName); priceErr != nil {
-					return priceErr
-				}
-			} else if !errors.Is(findErr, gorm.ErrRecordNotFound) {
-				return findErr
-			}
+		if err := lockModelPricingMutationRowsTx(tx, modelName); err != nil {
+			return err
 		}
 		var existing TenantModelSource
 		findErr := lockForUpdate(tx).Where("tenant_id = ? AND model_name = ? AND provider_tenant_id = ?", tenantID, modelName, providerTenantID).First(&existing).Error
@@ -839,6 +1001,9 @@ func UpsertTenantModelSource(tenantID int64, modelName string, providerTenantID 
 				return err
 			}
 			if err := tx.First(&result, existing.Id).Error; err != nil {
+				return err
+			}
+			if err := RevalidateDistributorUnifiedSalePriceTx(tx, modelName); err != nil {
 				return err
 			}
 			return bumpSyncTopic(tx, SyncTopicTenantPricing)
@@ -864,6 +1029,9 @@ func UpsertTenantModelSource(tenantID int64, modelName string, providerTenantID 
 			return err
 		}
 		result = *row
+		if err := RevalidateDistributorUnifiedSalePriceTx(tx, modelName); err != nil {
+			return err
+		}
 		return bumpSyncTopic(tx, SyncTopicTenantPricing)
 	})
 	if err != nil {
@@ -1096,4 +1264,10 @@ func HardDeleteChannel(channelID int) error {
 	}
 	BumpSyncTopic(SyncTopicChannels)
 	return nil
+}
+
+// AuthorizedProviderTenantIdsForModel returns every provider tenant a tenant
+// may route a model through, including explicitly selectable platform sources.
+func AuthorizedProviderTenantIdsForModel(tenantID int64, modelName string) ([]int64, error) {
+	return tenantAuthorizedSources(DB, tenantID, modelName)
 }

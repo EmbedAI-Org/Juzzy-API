@@ -262,8 +262,6 @@ export type BillingSettings = {
   'quota_setting.pre_consume_multiplier': number
   QuotaPerUnit: number
   'general_setting.quota_display_type': string
-  'general_setting.custom_currency_symbol': string
-  'general_setting.custom_currency_exchange_rate': number
   DisplayInCurrencyEnabled: boolean
   DisplayTokenStatEnabled: boolean
   ModelPrice: string
@@ -289,7 +287,6 @@ export type BillingSettings = {
   PayAddress: string
   EpayId: string
   EpayKey: string
-  Price: number
   MinTopUp: number
   CustomCallbackAddress: string
   PayMethods: string

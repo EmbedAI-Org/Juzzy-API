@@ -399,3 +399,27 @@ func listModelTokenPricePoliciesTx(tx *gorm.DB, modelName string) ([]ModelTokenP
 	err := query.Order("model_name ASC, price_item ASC").Find(&rows).Error
 	return rows, err
 }
+
+// ValidateAllSavedPricingAgainstTokenPoliciesTx revalidates the platform
+// default and every tenant pricing row against active policies for every model
+// that has policy rows. Global group-ratio changes scale every reachable price
+// branch, so they must re-run this check.
+func ValidateAllSavedPricingAgainstTokenPoliciesTx(tx *gorm.DB) error {
+	if tx == nil {
+		tx = DB
+	}
+	if tx == nil || !tx.Migrator().HasTable(&ModelTokenPricePolicy{}) {
+		return nil
+	}
+	var modelNames []string
+	if err := tx.Model(&ModelTokenPricePolicy{}).Distinct("model_name").Pluck("model_name", &modelNames).Error; err != nil {
+		return err
+	}
+	sort.Strings(modelNames)
+	for _, name := range modelNames {
+		if err := validateModelTokenPricePoliciesAgainstSavedPrices(tx, name, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -855,6 +855,7 @@ func executeTaskSubmissionWith(
 		PerCallBilling:          common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
 		UsageSchema:             relayInfo.TaskUsageSchema,
 		QuotaPerUnit:            relayInfo.PriceData.QuotaPerUnit,
+		PricingVersion:          relayInfo.PriceData.PricingVersion,
 		PricingEvaluatedAt:      relayInfo.PriceData.PricingEvaluatedAt,
 		TokenPricePolicyVersion: relayInfo.PriceData.TokenPricePolicyVersion,
 		TieredSnapshot:          relayInfo.TieredBillingSnapshot,
@@ -867,6 +868,9 @@ func executeTaskSubmissionWith(
 		taskBillingContext.BillingExprVersion = snap.ExprVersion
 		taskBillingContext.UsageSchema = relayInfo.TaskUsageSchema
 		taskBillingContext.QuotaPerUnit = snap.QuotaPerUnit
+		if snap.PricingVersion != "" {
+			taskBillingContext.PricingVersion = snap.PricingVersion
+		}
 		taskBillingContext.PricingEvaluatedAt = snap.PricingEvaluatedAt
 		taskBillingContext.TokenPricePolicyVersion = snap.TokenPricePolicyVersion
 		taskBillingContext.RequestContext = snap.RequestContext

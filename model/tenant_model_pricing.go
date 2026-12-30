@@ -168,6 +168,9 @@ func UpsertTenantModelPricing(tenantID int64, modelName, priceConfig, priceSnaps
 			if err := tx.Create(&result).Error; err != nil {
 				return err
 			}
+			if err := RevalidateDistributorUnifiedSalePriceTx(tx, modelName); err != nil {
+				return err
+			}
 			return bumpSyncTopic(tx, SyncTopicTenantPricing)
 		}
 		if findErr != nil {
@@ -184,6 +187,9 @@ func UpsertTenantModelPricing(tenantID int64, modelName, priceConfig, priceSnaps
 			"constraint_version": result.ConstraintVersion,
 			"version":            result.Version,
 		}).Error; err != nil {
+			return err
+		}
+		if err := RevalidateDistributorUnifiedSalePriceTx(tx, modelName); err != nil {
 			return err
 		}
 		return bumpSyncTopic(tx, SyncTopicTenantPricing)

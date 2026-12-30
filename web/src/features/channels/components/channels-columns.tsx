@@ -48,7 +48,7 @@ import {
 } from '@/components/ui/tooltip'
 import { toIntlLocale } from '@/i18n/languages'
 import {
-  formatCurrencyFromUSD,
+  formatQuotaAmount,
   formatQuotaWithCurrency,
   getCurrencyLabel,
 } from '@/lib/currency'
@@ -402,12 +402,12 @@ export function BalanceCell({ channel }: { channel: Channel }) {
         )
       : usedFull
   let remainingFull = withSuffix(
-    formatCurrencyFromUSD(balance, balanceFormatOptions)
+    formatQuotaAmount(balance, balanceFormatOptions)
   )
   let remainingDisplay =
     remainingFull.length > MAX_INLINE_BALANCE_CHARS
       ? withSuffix(
-          formatCurrencyFromUSD(balance, {
+          formatQuotaAmount(balance, {
             compact: true,
             locale,
             showSymbol: layout !== 'card',

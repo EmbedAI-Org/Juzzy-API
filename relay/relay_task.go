@@ -411,6 +411,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			EstimatedTier:             trace.MatchedTier,
 			QuotaPerUnit:              quotaPerUnit,
 			ExprVersion:               billingexpr.ExprVersion(exprStr),
+			PricingVersion:            resolvedPrice.PricingVersion,
 			PricingEvaluatedAt:        resolvedPrice.PricingEvaluatedAt,
 			TokenPricePolicyVersion:   resolvedPrice.TokenPricePolicyVersion,
 			RequestContext:            &frozenContext,

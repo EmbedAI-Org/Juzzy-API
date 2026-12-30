@@ -1,35 +1,31 @@
 package operation_setting
 
-import "github.com/QuantumNous/new-api/setting/config"
+import (
+	"fmt"
 
-// 额度展示类型
+	"github.com/QuantumNous/new-api/setting/config"
+)
+
+// 额度展示类型：系统固定以 CNY 记账与展示金额，TOKENS 仅作为用量单位展示。
 const (
-	QuotaDisplayTypeUSD    = "USD"
 	QuotaDisplayTypeCNY    = "CNY"
 	QuotaDisplayTypeTokens = "TOKENS"
-	QuotaDisplayTypeCustom = "CUSTOM"
 )
 
 type GeneralSetting struct {
 	DocsLink            string `json:"docs_link"`
 	PingIntervalEnabled bool   `json:"ping_interval_enabled"`
 	PingIntervalSeconds int    `json:"ping_interval_seconds"`
-	// 当前站点额度展示类型：USD / CNY / TOKENS
+	// 当前站点额度展示类型：CNY / TOKENS。历史 USD/CUSTOM 读取时统一归一为 CNY。
 	QuotaDisplayType string `json:"quota_display_type"`
-	// 自定义货币符号，用于 CUSTOM 展示类型
-	CustomCurrencySymbol string `json:"custom_currency_symbol"`
-	// 自定义货币与美元汇率（1 USD = X Custom）
-	CustomCurrencyExchangeRate float64 `json:"custom_currency_exchange_rate"`
 }
 
 // 默认配置
 var generalSetting = GeneralSetting{
-	DocsLink:                   "https://docs.newapi.pro",
-	PingIntervalEnabled:        false,
-	PingIntervalSeconds:        60,
-	QuotaDisplayType:           QuotaDisplayTypeUSD,
-	CustomCurrencySymbol:       "¤",
-	CustomCurrencyExchangeRate: 1.0,
+	DocsLink:            "https://docs.newapi.pro",
+	PingIntervalEnabled: false,
+	PingIntervalSeconds: 60,
+	QuotaDisplayType:    QuotaDisplayTypeCNY,
 }
 
 func init() {
@@ -41,34 +37,39 @@ func GetGeneralSetting() *GeneralSetting {
 	return &generalSetting
 }
 
-// IsCurrencyDisplay 是否以货币形式展示（美元或人民币）
+func NormalizeQuotaDisplayType(value string) string {
+	if value == QuotaDisplayTypeTokens {
+		return QuotaDisplayTypeTokens
+	}
+	return QuotaDisplayTypeCNY
+}
+
+func ValidateQuotaDisplayType(value string) error {
+	if value != QuotaDisplayTypeCNY && value != QuotaDisplayTypeTokens {
+		return fmt.Errorf("quota_display_type must be %s or %s", QuotaDisplayTypeCNY, QuotaDisplayTypeTokens)
+	}
+	return nil
+}
+
+// IsCurrencyDisplay 是否以货币金额展示（CNY）
 func IsCurrencyDisplay() bool {
-	return generalSetting.QuotaDisplayType != QuotaDisplayTypeTokens
+	return NormalizeQuotaDisplayType(generalSetting.QuotaDisplayType) != QuotaDisplayTypeTokens
 }
 
 // IsCNYDisplay 是否以人民币展示
 func IsCNYDisplay() bool {
-	return generalSetting.QuotaDisplayType == QuotaDisplayTypeCNY
+	return NormalizeQuotaDisplayType(generalSetting.QuotaDisplayType) == QuotaDisplayTypeCNY
 }
 
-// GetQuotaDisplayType 返回额度展示类型
+// GetQuotaDisplayType 返回归一后的额度展示类型
 func GetQuotaDisplayType() string {
-	return generalSetting.QuotaDisplayType
+	return NormalizeQuotaDisplayType(generalSetting.QuotaDisplayType)
 }
 
 // GetCurrencySymbol 返回当前展示类型对应符号
 func GetCurrencySymbol() string {
-	switch generalSetting.QuotaDisplayType {
-	case QuotaDisplayTypeUSD:
-		return "$"
-	case QuotaDisplayTypeCNY:
+	if GetQuotaDisplayType() == QuotaDisplayTypeCNY {
 		return "¥"
-	case QuotaDisplayTypeCustom:
-		if generalSetting.CustomCurrencySymbol != "" {
-			return generalSetting.CustomCurrencySymbol
-		}
-		return "¤"
-	default:
-		return ""
 	}
+	return ""
 }

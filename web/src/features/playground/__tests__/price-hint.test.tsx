@@ -68,9 +68,6 @@ it('shows CNY unit price and balance hint, using the selected center variant', a
       displayInCurrency: true,
       quotaDisplayType: 'CNY',
       quotaPerUnit: 500000,
-      usdExchangeRate: 1,
-      customCurrencySymbol: '¤',
-      customCurrencyExchangeRate: 1,
     },
   })
   useAuthStore.getState().auth.setUser({

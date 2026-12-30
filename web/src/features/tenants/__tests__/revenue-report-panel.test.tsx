@@ -165,7 +165,7 @@ describe('RevenueReportPanel', () => {
 
     const text = document.body.textContent ?? ''
     expect(text).toContain('90,071,992.54740993')
-    expect(text).toContain('-$90,071,992.54740993')
+    expect(text).toContain('-¥90,071,992.54740993')
     expect(text).toContain('0.00001')
     expect(text).toContain('0.00002')
     expect(text).not.toContain('9.007199254740993')

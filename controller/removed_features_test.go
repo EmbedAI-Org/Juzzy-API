@@ -48,6 +48,8 @@ func TestRetiredOptionsCannotBeConfigured(t *testing.T) {
 		"QuotaForInviter",
 		"QuotaForInvitee",
 		"USDExchangeRate",
+		"general_setting.custom_currency_symbol",
+		"general_setting.custom_currency_exchange_rate",
 		"console_setting.api_info",
 		"console_setting.api_info_enabled",
 		"console_setting.uptime_kuma_groups",
@@ -80,4 +82,12 @@ func TestGetTopUpInfoReportsRedemptionDisabled(t *testing.T) {
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
 	require.True(t, payload.Success)
 	assert.Equal(t, false, payload.Data["enable_redemption"])
+}
+
+func TestQuotaDisplayTypeRejectsRetiredCurrencies(t *testing.T) {
+	for _, value := range []string{"USD", "CUSTOM"} {
+		err := model.UpdateOption("general_setting.quota_display_type", value)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "CNY or TOKENS")
+	}
 }

@@ -642,7 +642,10 @@ func (channel *Channel) Insert() error {
 		if err := tx.Create(channel).Error; err != nil {
 			return err
 		}
-		return channel.AddAbilities(tx)
+		if err := channel.AddAbilities(tx); err != nil {
+			return err
+		}
+		return RevalidatePricingForModelsTx(tx, ChannelPricingRelevantModels(channel.Models, channel.ModelMapping))
 	})
 	if err != nil {
 		return err
@@ -694,6 +697,12 @@ func (channel *Channel) Update() error {
 			channel.ProviderTenantId = existing.ProviderTenantId
 		}
 	}
+	var previousModels string
+	var previousMapping *string
+	if existing, err := GetChannelById(channel.Id, false); err == nil && existing != nil {
+		previousModels = existing.Models
+		previousMapping = existing.ModelMapping
+	}
 	err := withChannelWriteTx(func(tx *gorm.DB) error {
 		if err := prepareChannelForWrite(tx, channel); err != nil {
 			return err
@@ -704,7 +713,12 @@ func (channel *Channel) Update() error {
 		if err := tx.Model(channel).First(channel, "id = ?", channel.Id).Error; err != nil {
 			return err
 		}
-		return channel.UpdateAbilities(tx)
+		if err := channel.UpdateAbilities(tx); err != nil {
+			return err
+		}
+		affected := ChannelPricingRelevantModels(previousModels, previousMapping)
+		affected = append(affected, ChannelPricingRelevantModels(channel.Models, channel.ModelMapping)...)
+		return RevalidatePricingForModelsTx(tx, affected)
 	})
 	if err != nil {
 		return err
@@ -741,17 +755,23 @@ func (channel *Channel) Delete() error {
 	if stored.Status == common.ChannelStatusEnabled {
 		return ErrChannelHardDeleteDisabled
 	}
-	if err := guardChannelHardDeleteTx(DB, &stored); err != nil {
-		return err
-	}
-	var err error
-	err = DB.Delete(channel).Error
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := guardChannelHardDeleteTx(tx, &stored); err != nil {
+			return err
+		}
+		if err := tx.Delete(channel).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("channel_id = ?", channel.Id).Delete(&Ability{}).Error; err != nil {
+			return err
+		}
+		return RevalidatePricingForModelsTx(tx, ChannelPricingRelevantModels(stored.Models, stored.ModelMapping))
+	})
 	if err != nil {
 		return err
 	}
-	defer BumpSyncTopic(SyncTopicChannels)
-	err = channel.DeleteAbilities()
-	return err
+	BumpSyncTopic(SyncTopicChannels)
+	return nil
 }
 
 var channelStatusLock sync.Mutex
@@ -1142,28 +1162,62 @@ func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *
 		updateData.HeaderOverride = headerOverride
 	}
 
-	err := DB.Model(&Channel{}).Where("tag = ?", tag).Updates(updateData).Error
+	existingChannels, err := GetChannelsByTag(tag, false, false)
 	if err != nil {
 		return err
 	}
-	defer BumpSyncTopic(SyncTopicChannels)
-	if shouldReCreateAbilities {
-		channels, err := GetChannelsByTag(updatedTag, false, false)
-		if err == nil {
-			for _, channel := range channels {
-				err = channel.UpdateAbilities(nil)
-				if err != nil {
-					common.SysLog(common.LogText("failed to update abilities: channel_id=%d, tag=%s, error=%v", channel.Id, channel.GetTag(), err))
-				}
-			}
-		}
-	} else {
-		err := UpdateAbilityByTag(tag, newTag, priority, weight)
-		if err != nil {
+	affected := make([]string, 0, 16)
+	for _, channel := range existingChannels {
+		affected = append(affected, ChannelPricingRelevantModels(channel.Models, channel.ModelMapping)...)
+	}
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&Channel{}).Where("tag = ?", tag).Updates(updateData).Error; err != nil {
 			return err
 		}
+		if shouldReCreateAbilities {
+			var channels []*Channel
+			if err := tx.Where("tag = ?", updatedTag).Find(&channels).Error; err != nil {
+				return err
+			}
+			for _, channel := range channels {
+				if err := channel.UpdateAbilities(tx); err != nil {
+					common.SysLog(common.LogText("failed to update abilities: channel_id=%d, tag=%s, error=%v", channel.Id, channel.GetTag(), err))
+					return err
+				}
+				affected = append(affected, ChannelPricingRelevantModels(channel.Models, channel.ModelMapping)...)
+			}
+		} else {
+			ability := Ability{}
+			if newTag != nil {
+				ability.Tag = newTag
+			}
+			if priority != nil {
+				ability.Priority = priority
+			}
+			if weight != nil {
+				ability.Weight = *weight
+			}
+			if err := tx.Model(&Ability{}).Where("tag = ?", tag).Updates(ability).Error; err != nil {
+				return err
+			}
+		}
+		if modelMapping != nil || (models != nil && *models != "") {
+			affected = append(affected, ChannelPricingRelevantModels(derefString(models), modelMapping)...)
+		}
+		return RevalidatePricingForModelsTx(tx, affected)
+	})
+	if err != nil {
+		return err
 	}
+	BumpSyncTopic(SyncTopicChannels)
 	return nil
+}
+
+func derefString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 func UpdateChannelUsedQuota(id int, quota int64) {

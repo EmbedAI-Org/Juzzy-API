@@ -45,9 +45,7 @@ function Fixture() {
             DisplayInCurrencyEnabled: true,
             DisplayTokenStatEnabled: true,
             general_setting: {
-              quota_display_type: 'CUSTOM',
-              custom_currency_symbol: '¤',
-              custom_currency_exchange_rate: 1,
+              quota_display_type: 'CNY',
             },
           }}
         />
@@ -69,28 +67,33 @@ async function renderPricing() {
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
-  return screen.findByRole('textbox', { name: 'Custom Currency Symbol' })
+  return screen.findByRole('combobox', { name: 'Display Mode' })
 }
 
 beforeEach(() => {
   vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
 })
 
-test('does not expose or submit the retired USD exchange rate', async () => {
+test('offers only CNY and tokens display without retired USD or custom currency controls', async () => {
   const user = userEvent.setup()
-  const symbolInput = await renderPricing()
+  const mode = await renderPricing()
 
   expect(screen.queryByText('CNY per USD')).not.toBeInTheDocument()
   expect(screen.queryByText('USD Exchange Rate')).not.toBeInTheDocument()
+  expect(screen.queryByText('Custom Currency Symbol')).not.toBeInTheDocument()
   expect(
-    screen.queryByRole('spinbutton', { name: 'CNY per USD' })
-  ).not.toBeInTheDocument()
-  expect(
-    screen.queryByRole('spinbutton', { name: 'USD Exchange Rate' })
+    screen.queryByRole('spinbutton', { name: 'Units per USD' })
   ).not.toBeInTheDocument()
 
-  await user.clear(symbolInput)
-  await user.type(symbolInput, 'HK$')
+  await user.click(mode)
+  expect(await screen.findByRole('option', { name: 'CNY' })).toBeVisible()
+  expect(screen.getByRole('option', { name: 'Tokens Only' })).toBeVisible()
+  expect(screen.queryByRole('option', { name: 'USD' })).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('option', { name: 'Custom Currency' })
+  ).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('option', { name: 'Tokens Only' }))
   await user.click(screen.getByRole('button', { name: 'Save Changes' }))
 
   await waitFor(() => expect(api.put).toHaveBeenCalled())
@@ -101,7 +104,8 @@ test('does not expose or submit the retired USD exchange rate', async () => {
         typeof body === 'object' &&
         body !== null &&
         'key' in body &&
-        body.key === 'general_setting.custom_currency_symbol'
+        body.key === 'general_setting.quota_display_type' &&
+        (body as Record<string, unknown>).value === 'TOKENS'
     )
   ).toBe(true)
   expect(
@@ -110,7 +114,9 @@ test('does not expose or submit the retired USD exchange rate', async () => {
         typeof body === 'object' &&
         body !== null &&
         'key' in body &&
-        body.key === 'USDExchangeRate'
+        (body.key === 'USDExchangeRate' ||
+          body.key === 'general_setting.custom_currency_symbol' ||
+          body.key === 'general_setting.custom_currency_exchange_rate')
     )
   ).toBe(false)
 })
