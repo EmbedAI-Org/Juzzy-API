@@ -356,9 +356,7 @@ function TenantPricingRow(props: {
         </div>
         <div className='text-muted-foreground text-right font-mono text-xs'>
           {item.token_price_policy_version
-            ? t('Policy version') +
-              ': ' +
-              item.token_price_policy_version.slice(0, 12)
+            ? `${t('Policy version')}: ${item.token_price_policy_version.slice(0, 12)}`
             : null}
         </div>
       </div>

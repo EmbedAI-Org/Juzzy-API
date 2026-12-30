@@ -88,7 +88,7 @@ it('uses count unit labels in the price matrix and calculator without changing t
   await act(() => i18next.changeLanguage('zhCN'))
   expect(within(screen.getByRole('table')).getByText('¥/首')).toBeVisible()
   expect(screen.getByText('首')).toBeVisible()
-  expect(screen.getByText(/1 首 × \¥11\/首 = \¥12/)).toBeVisible()
+  expect(screen.getByText(/1 首 × ¥11\/首 = ¥12/)).toBeVisible()
 })
 
 it('identifies pricing conditions and keeps the additional charge unchanged when sample usage changes', async () => {

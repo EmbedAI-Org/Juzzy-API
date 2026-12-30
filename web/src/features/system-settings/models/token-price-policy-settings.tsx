@@ -176,6 +176,10 @@ export function TokenPricePolicySettings() {
 
   const items = policiesQuery.data?.items ?? []
   const policyVersion = policiesQuery.data?.token_price_policy_version ?? ''
+  const selectedStandardItem = STANDARD_PRICE_ITEMS.find(
+    (item) => item.value === priceItem
+  )
+  const isPolicyListReady = !policiesQuery.isLoading && !policiesQuery.isError
 
   return (
     <div className='space-y-6'>
@@ -234,14 +238,8 @@ export function TokenPricePolicySettings() {
                   aria-label={t('Standard price item')}
                 >
                   <SelectValue>
-                    {STANDARD_PRICE_ITEMS.find(
-                      (item) => item.value === priceItem
-                    )
-                      ? t(
-                          STANDARD_PRICE_ITEMS.find(
-                            (item) => item.value === priceItem
-                          )!.labelKey
-                        )
+                    {selectedStandardItem
+                      ? t(selectedStandardItem.labelKey)
                       : t('Custom item')}
                   </SelectValue>
                 </SelectTrigger>
@@ -388,7 +386,8 @@ export function TokenPricePolicySettings() {
 
         {policiesQuery.isLoading ? (
           <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
-        ) : policiesQuery.isError ? (
+        ) : null}
+        {policiesQuery.isError ? (
           <Alert variant='destructive'>
             <AlertDescription>
               {extractErrorText(
@@ -397,11 +396,13 @@ export function TokenPricePolicySettings() {
               )}
             </AlertDescription>
           </Alert>
-        ) : items.length === 0 ? (
+        ) : null}
+        {isPolicyListReady && items.length === 0 ? (
           <p className='text-muted-foreground rounded-md border py-6 text-center text-sm'>
             {t('No token price bounds configured')}
           </p>
-        ) : (
+        ) : null}
+        {isPolicyListReady && items.length > 0 ? (
           <div className='overflow-x-auto rounded-md border'>
             <table className='w-full text-sm'>
               <thead>
@@ -484,7 +485,7 @@ export function TokenPricePolicySettings() {
               </tbody>
             </table>
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   )

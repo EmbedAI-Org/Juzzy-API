@@ -122,10 +122,9 @@ export function ProviderVariantPrices(props: {
 }) {
   const { t, i18n } = useTranslation()
   const language = i18n.resolvedLanguage || i18n.language
-  const variants = props.model.provider_variants ?? []
   const rows = useMemo(
     () =>
-      variants.map((variant) => ({
+      (props.model.provider_variants ?? []).map((variant) => ({
         key: variant.provider_tenant_id,
         name:
           variant.provider_name ||
@@ -138,7 +137,7 @@ export function ProviderVariantPrices(props: {
           t as (key: string, options?: Record<string, unknown>) => string
         ),
       })),
-    [variants, props.model, props.tokenUnit, language, t]
+    [props.model, props.tokenUnit, language, t]
   )
 
   if (rows.length === 0) return null

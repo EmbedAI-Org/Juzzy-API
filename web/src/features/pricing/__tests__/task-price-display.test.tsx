@@ -768,10 +768,10 @@ it('summarises the model-level token price in list and card views when ordinary 
   expect(cell.getByText('Input').parentElement).toHaveTextContent(/^Input3$/)
   expect(cell.getByText('Output').parentElement).toHaveTextContent(/^Output12$/)
   expect(card.getByText('Input').parentElement).toHaveTextContent(
-    /\¥3\s*\/\s*1M/
+    /¥3\s*\/\s*1M/
   )
   expect(card.getByText('Output').parentElement).toHaveTextContent(
-    /\¥12\s*\/\s*1M/
+    /¥12\s*\/\s*1M/
   )
   expect(card.getByText('Token-based')).toBeVisible()
   expect(screen.queryByText(/Not configured/)).not.toBeInTheDocument()
