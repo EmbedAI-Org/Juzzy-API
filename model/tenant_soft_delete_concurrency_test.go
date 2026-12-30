@@ -23,7 +23,7 @@ func TestSoftDeleteTenantRejectsConcurrentUserInsert(t *testing.T) {
 		&Tenant{}, &TenantDomain{}, &TenantMember{}, &TenantOwnerInvitation{}, &TenantSetting{},
 		&TenantSettlementScope{}, &TenantSettlementRule{}, &TenantSettlementBeneficiary{},
 		&TenantSettlementRuleItem{}, &User{}, &UserSession{}, &UserAccessToken{}, &Token{},
-		&AuthFlow{}, &TopUp{}, &SubscriptionOrder{}, &Setup{}, &Option{},
+		&AuthFlow{}, &TopUp{}, &Setup{}, &Option{},
 	))
 	oldDB, oldLog := DB, LOG_DB
 	oldMain, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()

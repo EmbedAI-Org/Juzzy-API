@@ -65,15 +65,25 @@ func TestMain(m *testing.M) {
 		&QuotaData{},
 		&Ability{},
 		&TopUp{},
-		&SubscriptionPlan{},
-		&SubscriptionOrder{},
-		&UserSubscription{},
 		&UserOAuthBinding{},
 		&PerfMetric{},
 		&SystemInstance{},
 		&SystemTask{},
 		&SystemTaskLock{},
 		&UserAccessToken{},
+		&WalletFundingLot{},
+		&WalletFundingAction{},
+		&WalletDebtReceivable{},
+		&WalletDebtRepayment{},
+		&WalletFundingHold{},
+		&WalletPendingEvent{},
+		&ManualCompensation{},
+		&CompensationMonthlyUsage{},
+		&CompensationLimitConfig{},
+		&PaymentOrderKey{},
+		&MerchantPrepaidOrder{},
+		&ReferralRelationship{},
+		&Redemption{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
@@ -106,13 +116,23 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM quota_data")
 		DB.Exec("DELETE FROM abilities")
 		DB.Exec("DELETE FROM top_ups")
-		DB.Exec("DELETE FROM subscription_orders")
-		DB.Exec("DELETE FROM subscription_plans")
-		DB.Exec("DELETE FROM user_subscriptions")
 		DB.Exec("DELETE FROM perf_metrics")
 		DB.Exec("DELETE FROM system_instances")
 		DB.Exec("DELETE FROM system_task_locks")
 		DB.Exec("DELETE FROM system_tasks")
+		DB.Exec("DELETE FROM referral_relationships")
+		DB.Exec("DELETE FROM payment_order_keys")
+		DB.Exec("DELETE FROM merchant_prepaid_orders")
+		DB.Exec("DELETE FROM redemptions")
+		DB.Exec("DELETE FROM wallet_pending_events")
+		DB.Exec("DELETE FROM wallet_funding_holds")
+		DB.Exec("DELETE FROM wallet_debt_repayments")
+		DB.Exec("DELETE FROM wallet_debt_receivables")
+		DB.Exec("DELETE FROM wallet_funding_actions")
+		DB.Exec("DELETE FROM wallet_funding_lots")
+		DB.Exec("DELETE FROM manual_compensations")
+		DB.Exec("DELETE FROM compensation_monthly_usage")
+		DB.Exec("DELETE FROM compensation_limit_configs")
 	})
 }
 

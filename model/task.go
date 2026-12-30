@@ -58,6 +58,8 @@ type Task struct {
 	UserId     int                   `json:"user_id" gorm:"index"`
 	Group      string                `json:"group" gorm:"type:varchar(50)"` // 修正计费用
 	ChannelId  int                   `json:"channel_id" gorm:"index"`
+	CustomerTenantId int64           `json:"customer_tenant_id" gorm:"not null;default:0;index"`
+	ProviderTenantId int64           `json:"provider_tenant_id" gorm:"not null;default:0;index"`
 	Quota      int64                 `json:"quota" gorm:"type:bigint"`
 	Action     string                `json:"action" gorm:"type:varchar(40);index"` // 任务类型, song, lyrics, description-mode
 	Status     TaskStatus            `json:"status" gorm:"type:varchar(20);index"` // 任务状态
@@ -118,8 +120,7 @@ type TaskPrivateData struct {
 	// other private task state so public task DTOs cannot expose it by accident.
 	Execution *TaskExecutionSnapshot `json:"execution,omitempty"`
 	// 计费上下文：用于异步退款/差额结算（轮询阶段读取）
-	BillingSource  string              `json:"billing_source,omitempty"`  // "wallet" 或 "subscription"
-	SubscriptionId int                 `json:"subscription_id,omitempty"` // 订阅 ID，用于订阅退款
+	BillingSource  string              `json:"billing_source,omitempty"`  // "wallet"
 	TokenId        int                 `json:"token_id,omitempty"`        // 令牌 ID，用于令牌额度退款
 	NodeName       string              `json:"node_name,omitempty"`       // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点
 	BillingContext *TaskBillingContext `json:"billing_context,omitempty"` // 计费参数快照（用于轮询阶段重新计算）
@@ -142,6 +143,29 @@ type TaskPrivateData struct {
 	// RequestPlugins is set when a request plugin instance may report the
 	// task: the task reports once, at its final state.
 	RequestPlugins *TaskRequestPlugins `json:"request_plugins,omitempty"`
+	// SettlementSnapshot freezes the pricing identity and candidate provider
+	// rule selection at submission so polling/settlement never depends on the
+	// current tenant context.
+	SettlementSnapshot *TaskSettlementSnapshot `json:"settlement_snapshot,omitempty"`
+}
+
+// TaskSettlementSnapshot is the immutable billing provenance captured when a
+// task is created (price, conversion factor, original timestamp, per-provider
+// rule bookmarks and billing operation id).
+type TaskSettlementSnapshot struct {
+	ModelPrice        float64              `json:"model_price,omitempty"`
+	QuotaPerUnit      int64                `json:"quota_per_unit,omitempty"`
+	OriginalCreatedAt int64                `json:"original_created_at,omitempty"`
+	OperationId       string               `json:"operation_id,omitempty"`
+	RuleSelections    []TaskRuleSelection  `json:"rule_selections,omitempty"`
+}
+
+// TaskRuleSelection records which settlement rule a candidate provider would
+// use and the bookmarked version at submission time.
+type TaskRuleSelection struct {
+	ProviderTenantId int64 `json:"provider_tenant_id"`
+	RuleId           int64 `json:"rule_id"`
+	RuleVersion      int64 `json:"rule_version"`
 }
 
 // TaskRequestPlugins is what the report of a task needs from its
@@ -243,10 +267,10 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 		p.ResultURL = ""
 	}
 	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
-		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
+		p.Execution == nil && p.BillingSource == "" &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&
-		!p.ResultDiscarded && p.RequestPlugins == nil {
+		!p.ResultDiscarded && p.RequestPlugins == nil && p.SettlementSnapshot == nil {
 		return nil, nil
 	}
 	// 同 Properties.Value:string 避免 PG simple protocol 的 bytea 编码。
@@ -302,17 +326,36 @@ func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) 
 		taskID = GenerateTaskID()
 	}
 
+	customerTenantID := relayInfo.CustomerTenantId
+	if customerTenantID <= 0 {
+		customerTenantID = ResolvePlatformTenantId()
+	}
+	providerTenantID := relayInfo.ProviderTenantId
+	if providerTenantID <= 0 {
+		providerTenantID = ResolvePlatformTenantId()
+	}
+	now := time.Now().Unix()
+	privateData.SettlementSnapshot = &TaskSettlementSnapshot{
+		QuotaPerUnit:      int64(common.QuotaPerUnit),
+		OriginalCreatedAt: now,
+		OperationId:       "task:" + taskID,
+	}
+	if relayInfo.PriceData.ModelPrice > 0 {
+		privateData.SettlementSnapshot.ModelPrice = relayInfo.PriceData.ModelPrice
+	}
 	t := &Task{
-		TaskID:      taskID,
-		UserId:      relayInfo.UserId,
-		Group:       relayInfo.UsingGroup,
-		SubmitTime:  time.Now().Unix(),
-		Status:      TaskStatusNotStart,
-		Progress:    "0%",
-		ChannelId:   relayInfo.ChannelId,
-		Platform:    platform,
-		Properties:  properties,
-		PrivateData: privateData,
+		TaskID:           taskID,
+		UserId:           relayInfo.UserId,
+		CustomerTenantId: customerTenantID,
+		ProviderTenantId: providerTenantID,
+		Group:            relayInfo.UsingGroup,
+		SubmitTime:       now,
+		Status:           TaskStatusNotStart,
+		Progress:         "0%",
+		ChannelId:        relayInfo.ChannelId,
+		Platform:         platform,
+		Properties:       properties,
+		PrivateData:      privateData,
 	}
 	return t
 }

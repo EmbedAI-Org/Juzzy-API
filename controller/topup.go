@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
@@ -31,28 +33,6 @@ func GetTopUpInfo(c *gin.Context) {
 	payMethods := operation_setting.PayMethods
 	if !complianceConfirmed {
 		payMethods = []map[string]string{}
-	}
-
-	// 如果启用了 Stripe 支付，添加到支付方法列表
-	if isStripeTopUpEnabled() {
-		// 检查是否已经包含 Stripe
-		hasStripe := false
-		for _, method := range payMethods {
-			if method["type"] == "stripe" {
-				hasStripe = true
-				break
-			}
-		}
-
-		if !hasStripe {
-			stripeMethod := map[string]string{
-				"name":      "Stripe",
-				"type":      "stripe",
-				"color":     "#635BFF",
-				"min_topup": strconv.Itoa(setting.StripeMinTopUp),
-			}
-			payMethods = append(payMethods, stripeMethod)
-		}
 	}
 
 	// Waffo Pancake is displayed above the standard Waffo gateway.
@@ -100,8 +80,6 @@ func GetTopUpInfo(c *gin.Context) {
 
 	data := gin.H{
 		"enable_online_topup":              isEpayTopUpEnabled(),
-		"enable_stripe_topup":              isStripeTopUpEnabled(),
-		"enable_creem_topup":               isCreemTopUpEnabled(),
 		"enable_waffo_topup":               enableWaffo,
 		"enable_waffo_pancake_topup":       enableWaffoPancake,
 		"enable_redemption":                complianceConfirmed,
@@ -113,26 +91,82 @@ func GetTopUpInfo(c *gin.Context) {
 			}
 			return nil
 		}(),
-		"creem_products":          setting.CreemProducts,
 		"pay_methods":             payMethods,
 		"min_topup":               operation_setting.MinTopUp,
-		"stripe_min_topup":        setting.StripeMinTopUp,
 		"waffo_min_topup":         setting.WaffoMinTopUp,
 		"waffo_pancake_min_topup": setting.WaffoPancakeMinTopUp,
 		"amount_options":          operation_setting.GetPaymentSetting().AmountOptions,
-		"discount":                operation_setting.GetPaymentSetting().AmountDiscount,
+		"quota_per_unit":          common.QuotaPerUnit,
+		"unit_cny_minor":          100,
 		"topup_link":              common.TopUpLink,
 	}
 	common.ApiSuccess(c, data)
 }
 
 type EpayRequest struct {
-	Amount        int64  `json:"amount"`
-	PaymentMethod string `json:"payment_method"`
+	Amount        json.RawMessage `json:"amount"`
+	PaidMinor     *int64          `json:"paid_minor"`
+	PaymentMethod string          `json:"payment_method"`
 }
 
 type AmountRequest struct {
-	Amount int64 `json:"amount"`
+	Amount    json.RawMessage `json:"amount"`
+	PaidMinor *int64          `json:"paid_minor"`
+}
+
+// ParseCNYPaidMinor parses a CNY amount with at most two fractional digits (or an
+// explicit integer minor amount) into exact integer fen, rejecting unsupported
+// precision, non-positive values and amounts whose quota credit would overflow.
+func ParseCNYPaidMinor(raw json.RawMessage, paidMinor *int64) (int64, error) {
+	if paidMinor != nil {
+		if *paidMinor <= 0 {
+			return 0, common.NewMessage("Invalid top-up amount")
+		}
+		if _, err := model.MinorToQuotaStrict(*paidMinor); err != nil {
+			return 0, topupMaxAmountError()
+		}
+		return *paidMinor, nil
+	}
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return 0, common.NewMessage("Invalid top-up amount")
+	}
+	if strings.HasPrefix(text, `"`) {
+		var quoted string
+		if err := json.Unmarshal(raw, &quoted); err != nil {
+			return 0, common.NewMessage("Invalid top-up amount")
+		}
+		text = strings.TrimSpace(quoted)
+	}
+	amount, err := decimal.NewFromString(text)
+	if err != nil || !amount.IsPositive() {
+		return 0, common.NewMessage("Invalid top-up amount")
+	}
+	minorDecimal := amount.Mul(decimal.NewFromInt(100))
+	if !minorDecimal.IsInteger() {
+		return 0, common.NewMessage("Top-up amount must have at most two decimal places")
+	}
+	if minorDecimal.GreaterThan(decimal.NewFromInt(common.MaxWalletQuota / model.QuotaPerMinorUnit)) {
+		return 0, topupMaxAmountError()
+	}
+	minor := minorDecimal.IntPart()
+	if _, err := model.MinorToQuotaStrict(minor); err != nil {
+		return 0, topupMaxAmountError()
+	}
+	return minor, nil
+}
+
+func topupMaxAmountError() error {
+	maxAmount := common.MaxWalletQuota / common.QuotaPerUnit
+	return common.NewMessage("Top-up amount cannot exceed {{max}}", map[string]any{"max": maxAmount})
+}
+
+func minTopupMinor() int64 {
+	minTopup := operation_setting.MinTopUp
+	if minTopup < 0 {
+		minTopup = 0
+	}
+	return int64(minTopup) * 100
 }
 
 func GetEpayClient() *epay.Client {
@@ -305,83 +339,72 @@ func rejectInvalidTopUpQuota(c *gin.Context, userId int, amount int64) bool {
 
 func RequestEpay(c *gin.Context) {
 	var req EpayRequest
-	err := c.ShouldBindJSON(&req)
-	if err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
 		paymentError(c, common.NewMessage("Invalid parameters"))
 		return
 	}
-	if req.Amount < getMinTopup() {
-		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getMinTopup()}))
-		return
-	}
-	id := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, id, req.Amount) {
-		return
-	}
-
-	group, err := model.GetUserGroup(id, true)
+	paidMinor, err := ParseCNYPaidMinor(req.Amount, req.PaidMinor)
 	if err != nil {
-		paymentError(c, common.NewMessage("Failed to get the user group"))
+		paymentError(c, err)
 		return
 	}
-	payMoney := getPayMoney(req.Amount, group)
-	if payMoney < 0.01 {
-		paymentError(c, common.NewMessage("Payment amount is too low"))
+	if paidMinor < minTopupMinor() {
+		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": operation_setting.MinTopUp}))
 		return
 	}
-
 	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
 		paymentError(c, common.NewMessage("Payment method does not exist"))
 		return
 	}
+	id := c.GetInt("id")
+	quotaToCredit, err := model.MinorToQuotaStrict(paidMinor)
+	if err != nil {
+		paymentError(c, topupMaxAmountError())
+		return
+	}
+	if err := model.ValidateTopUpQuotaCapacity(id, quotaToCredit); err != nil {
+		paymentError(c, err)
+		return
+	}
 
-	callBackAddress := service.GetCallbackAddress()
-	returnUrl, _ := url.Parse(paymentReturnPathForContext(c, "/usage-logs"))
-	notifyUrl, _ := url.Parse(callBackAddress + "/api/user/epay/notify")
-	tradeNo := fmt.Sprintf("%s%d", common.GetRandomString(6), time.Now().Unix())
-	tradeNo = fmt.Sprintf("USR%dNO%s", id, tradeNo)
 	client := GetEpayClient()
 	if client == nil {
 		paymentError(c, common.NewMessage("Payment information has not been configured by administrator"))
 		return
 	}
+	callBackAddress := service.GetCallbackAddress()
+	returnUrl, _ := url.Parse(paymentReturnPathForContext(c, "/usage-logs"))
+	notifyUrl, _ := url.Parse(callBackAddress + "/api/user/epay/notify")
+	tradeNo := fmt.Sprintf("TUC%dNO%d%s", id, time.Now().UnixNano(), common.GetRandomString(4))
+	payMoney := decimal.NewFromInt(paidMinor).Div(decimal.NewFromInt(100))
 	uri, params, err := client.Purchase(&epay.PurchaseArgs{
 		Type:           req.PaymentMethod,
 		ServiceTradeNo: tradeNo,
-		Name:           fmt.Sprintf("TUC%d", req.Amount),
-		Money:          strconv.FormatFloat(payMoney, 'f', 2, 64),
+		Name:           fmt.Sprintf("TUC%d", paidMinor),
+		Money:          payMoney.StringFixed(2),
 		Device:         epay.PC,
 		NotifyUrl:      notifyUrl,
 		ReturnUrl:      returnUrl,
 	})
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Epay failed to start payment user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", id, tradeNo, req.PaymentMethod, req.Amount, err.Error()))
+		logger.LogError(c.Request.Context(), common.LogText("Epay failed to start payment user_id=%d trade_no=%s payment_method=%s amount_minor=%d error=%q", id, tradeNo, req.PaymentMethod, paidMinor, err.Error()))
 		paymentError(c, common.NewMessage("Failed to start payment"))
 		return
 	}
-	amount := req.Amount
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		dAmount := decimal.NewFromInt(int64(amount))
-		dQuotaPerUnit := decimal.NewFromInt(common.QuotaPerUnit)
-		amount = dAmount.Div(dQuotaPerUnit).IntPart()
-	}
-	topUp := &model.TopUp{
+	topUp, err := model.CreatePaidTopUpOrder(model.PaidTopUpInput{
+		TenantId:        middleware.EntryTenantID(c),
 		UserId:          id,
-		Amount:          amount,
-		Money:           payMoney,
 		TradeNo:         tradeNo,
-		PaymentMethod:   req.PaymentMethod,
 		PaymentProvider: model.PaymentProviderEpay,
-		CreateTime:      time.Now().Unix(),
-		Status:          common.TopUpStatusPending,
-	}
-	err = topUp.Insert()
+		PaymentMethod:   req.PaymentMethod,
+		PaidMinor:       paidMinor,
+	})
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Epay failed to create top-up order user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", id, tradeNo, req.PaymentMethod, req.Amount, err.Error()))
+		logger.LogError(c.Request.Context(), common.LogText("Epay failed to create top-up order user_id=%d trade_no=%s payment_method=%s amount_minor=%d error=%q", id, tradeNo, req.PaymentMethod, paidMinor, err.Error()))
 		paymentError(c, common.NewMessage("Failed to create order"))
 		return
 	}
-	logger.LogInfo(c.Request.Context(), common.LogText("Epay top-up order created user_id=%d trade_no=%s payment_method=%s amount=%d money=%.2f uri=%q params=%q", id, tradeNo, req.PaymentMethod, req.Amount, payMoney, uri, common.GetJsonString(params)))
+	logger.LogInfo(c.Request.Context(), common.LogText("Epay top-up order created user_id=%d trade_no=%s payment_method=%s paid_minor=%d money=%.2f uri=%q params=%q", id, topUp.TradeNo, req.PaymentMethod, paidMinor, topUp.Money, uri, common.GetJsonString(params)))
 	c.JSON(http.StatusOK, gin.H{"message": "success", "data": params, "url": uri})
 }
 
@@ -496,7 +519,8 @@ func EpayNotify(c *gin.Context) {
 		// 数据库行锁 + 事务内状态校验保证（多实例部署下同样安全）。
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
-		alreadyDone, err := model.RechargeEpay(verifyInfo.ServiceTradeNo, verifyInfo.Type, c.ClientIP())
+		verifiedMinor := epayMoneyToMinor(verifyInfo.Money)
+		alreadyDone, err := model.RechargeEpay(verifyInfo.ServiceTradeNo, verifyInfo.Type, c.ClientIP(), verifiedMinor)
 		if err != nil {
 			switch {
 			case errors.Is(err, model.ErrTopUpNotFound):
@@ -528,31 +552,30 @@ func EpayNotify(c *gin.Context) {
 
 func RequestAmount(c *gin.Context) {
 	var req AmountRequest
-	err := c.ShouldBindJSON(&req)
-	if err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
 		paymentError(c, common.NewMessage("Invalid parameters"))
 		return
 	}
-
-	if req.Amount < getMinTopup() {
-		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getMinTopup()}))
+	paidMinor, err := ParseCNYPaidMinor(req.Amount, req.PaidMinor)
+	if err != nil {
+		paymentError(c, err)
+		return
+	}
+	if paidMinor < minTopupMinor() {
+		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": operation_setting.MinTopUp}))
 		return
 	}
 	id := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, id, req.Amount) {
-		return
-	}
-	group, err := model.GetUserGroup(id, true)
+	quotaToCredit, err := model.MinorToQuotaStrict(paidMinor)
 	if err != nil {
-		paymentError(c, common.NewMessage("Failed to get the user group"))
+		paymentError(c, topupMaxAmountError())
 		return
 	}
-	payMoney := getPayMoney(req.Amount, group)
-	if payMoney <= 0.01 {
-		paymentError(c, common.NewMessage("Payment amount is too low"))
+	if err := model.ValidateTopUpQuotaCapacity(id, quotaToCredit); err != nil {
+		paymentError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "success", "data": strconv.FormatFloat(payMoney, 'f', 2, 64)})
+	c.JSON(http.StatusOK, gin.H{"message": "success", "data": decimal.NewFromInt(paidMinor).Div(decimal.NewFromInt(100)).StringFixed(2)})
 }
 
 func GetUserTopUps(c *gin.Context) {
@@ -626,4 +649,72 @@ func AdminCompleteTopUp(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, nil)
+}
+
+// epayMoneyToMinor parses the verified decimal money string into exact CNY fen.
+func epayMoneyToMinor(money string) int64 {
+	text := strings.TrimSpace(money)
+	if text == "" {
+		return 0
+	}
+	amount, err := decimal.NewFromString(text)
+	if err != nil || !amount.IsPositive() {
+		return 0
+	}
+	minor := amount.Mul(decimal.NewFromInt(100))
+	if !minor.IsInteger() {
+		return 0
+	}
+	return minor.IntPart()
+}
+
+// EpayPrepaidNotify is the dedicated signed callback for merchant prepaid
+// redemption orders. The order type is fixed by this route, never guessed from
+// the trade number text.
+func EpayPrepaidNotify(c *gin.Context) {
+	if !isEpayWebhookEnabled() {
+		_, _ = c.Writer.Write([]byte("fail"))
+		return
+	}
+	var params map[string]string
+	if c.Request.Method == "POST" {
+		if err := c.Request.ParseForm(); err != nil {
+			_, _ = c.Writer.Write([]byte("fail"))
+			return
+		}
+		params = lo.Reduce(lo.Keys(c.Request.PostForm), func(r map[string]string, t string, i int) map[string]string {
+			r[t] = c.Request.PostForm.Get(t)
+			return r
+		}, map[string]string{})
+	} else {
+		params = lo.Reduce(lo.Keys(c.Request.URL.Query()), func(r map[string]string, t string, i int) map[string]string {
+			r[t] = c.Request.URL.Query().Get(t)
+			return r
+		}, map[string]string{})
+	}
+	if len(params) == 0 {
+		_, _ = c.Writer.Write([]byte("fail"))
+		return
+	}
+	client := GetEpayClient()
+	if client == nil {
+		_, _ = c.Writer.Write([]byte("fail"))
+		return
+	}
+	verifyInfo, err := client.Verify(params)
+	if err != nil || !verifyInfo.VerifyStatus || !epayCallbackPartnerMatches(client, params) {
+		_, _ = c.Writer.Write([]byte("fail"))
+		return
+	}
+	if verifyInfo.TradeStatus != epay.StatusTradeSuccess {
+		_, _ = c.Writer.Write([]byte("success"))
+		return
+	}
+	verifiedMinor := epayMoneyToMinor(verifyInfo.Money)
+	if _, err := model.CompleteMerchantPrepaidOrder(model.PaymentOrderTypeMerchantPrepaid, verifyInfo.ServiceTradeNo, model.PaymentProviderEpay, verifiedMinor, verifyInfo.Type); err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Epay prepaid callback failed trade_no=%s error=%q", verifyInfo.ServiceTradeNo, err.Error()))
+		_, _ = c.Writer.Write([]byte("fail"))
+		return
+	}
+	_, _ = c.Writer.Write([]byte("success"))
 }

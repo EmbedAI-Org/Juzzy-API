@@ -111,21 +111,46 @@ func resolveTokenKey(ctx context.Context, tokenId int, taskID string) string {
 	return token.Key
 }
 
-// taskIsSubscription 判断任务是否通过订阅计费。
-func taskIsSubscription(task *model.Task) bool {
-	return task.PrivateData.BillingSource == BillingSourceSubscription && task.PrivateData.SubscriptionId > 0
-}
-
-// taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
+// taskAdjustFunding 调整任务的钱包资金来源，delta > 0 表示扣费，delta < 0 表示退还。
+// 扣费经钱包批次（不足部分记欠费），退款优先恢复原批次并先抵未偿欠款。
 func taskAdjustFunding(task *model.Task, delta int64) error {
-	if taskIsSubscription(task) {
-		_, err := model.SettleUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
+	if delta == 0 {
+		return nil
+	}
+	tenantID := task.CustomerTenantId
+	if tenantID <= 0 {
+		tenantID = model.ResolvePlatformTenantId()
+	}
+	// Legacy accounts created before funding lots existed carry a raw quota
+	// without lot rows; keep adjusting them through the projection column.
+	if !walletUserHasFundingLots(tenantID, task.UserId) {
+		if delta > 0 {
+			return model.DecreaseUserQuota(task.UserId, delta, false)
+		}
+		return model.IncreaseUserQuota(task.UserId, -delta, false)
+	}
+	operationID := fmt.Sprintf("task:%s:adjust:%d", task.TaskID, delta)
+	if delta > 0 {
+		_, err := DebitWalletLots(model.DebitWalletLotsRequest{
+			TenantId:    tenantID,
+			UserId:      task.UserId,
+			Amount:      delta,
+			ActionType:  model.WalletActionSettleDebit,
+			OperationId: operationID,
+			AllowDebt:   true,
+		})
 		return err
 	}
-	if delta > 0 {
-		return model.DecreaseUserQuota(task.UserId, delta, false)
-	}
-	return model.IncreaseUserQuota(task.UserId, -delta, false)
+	_, err := model.RefundWalletQuota(model.RefundWalletLotsRequest{
+		TenantId:    tenantID,
+		UserId:      task.UserId,
+		Quota:       -delta,
+		RepayDebt:   true,
+		ActionType:  model.WalletActionRefund,
+		OperationId: operationID,
+		RefType:     "task",
+	})
+	return err
 }
 
 // taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
@@ -454,4 +479,17 @@ func EvaluateTaskCompletionUsage(snap *billingexpr.BillingSnapshot, facts map[st
 		err = fmt.Errorf("task completion expression produced an invalid cost")
 	}
 	return result, usage, err
+}
+
+func walletUserHasFundingLots(tenantID int64, userID int) bool {
+	if model.DB == nil || !model.DB.Migrator().HasTable(&model.WalletFundingLot{}) {
+		return false
+	}
+	var count int64
+	if err := model.DB.Model(&model.WalletFundingLot{}).
+		Where("tenant_id = ? AND user_id = ?", tenantID, userID).
+		Limit(1).Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
 }

@@ -9,6 +9,7 @@ import (
 )
 
 var filterEvalOrder = []dto.ChannelFilterKind{
+	dto.FilterProvider,
 	dto.FilterRequestPath,
 	dto.FilterTaskPluginEndpoint,
 	dto.FilterTaskPluginIdentity,
@@ -20,7 +21,13 @@ var filterEvalOrder = []dto.ChannelFilterKind{
 // attribution.
 func ChannelSatisfiesFilters(ch *Channel, modelName string, filters []dto.ChannelFilter) (bool, dto.ChannelFilterKind) {
 	if ch == nil {
+		if ProviderConstraintEnforced(filters) {
+			return false, dto.FilterProvider
+		}
 		return false, ""
+	}
+	if !ProviderAllowedByFilters(ch, filters) {
+		return false, dto.FilterProvider
 	}
 	for _, kind := range filterEvalOrder {
 		for _, filter := range filters {
@@ -39,12 +46,61 @@ func ChannelSatisfiesFilters(ch *Channel, modelName string, filters []dto.Channe
 // Caller must hold channelSyncLock (read lock). The input slice is never mutated.
 // A missing id in channelsIDM is kept for request_path (downstream consistency
 // error) and dropped for the other filters.
+// ProviderConstraintEnforced reports whether filters carry a mandatory
+// provider allowlist.
+func ProviderConstraintEnforced(filters []dto.ChannelFilter) bool {
+	for _, filter := range filters {
+		if filter.AllowedProviderTenantIds != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ProviderAllowedByFilters enforces the provider allowlist across all filters.
+// When no provider constraint is present it returns true.
+func ProviderAllowedByFilters(ch *Channel, filters []dto.ChannelFilter) bool {
+	enforced := false
+	var allowed []int64
+	for _, filter := range filters {
+		if filter.AllowedProviderTenantIds != nil {
+			enforced = true
+			allowed = filter.AllowedProviderTenantIds
+			break
+		}
+	}
+	if !enforced {
+		return true
+	}
+	if ch == nil || ch.ProviderTenantId <= 0 {
+		return false
+	}
+	return slices.Contains(allowed, ch.ProviderTenantId)
+}
+
 func filterCandidateIDs(ids []int, modelName string, filters []dto.ChannelFilter) (kept []int, emptiedBy dto.ChannelFilterKind) {
 	if len(ids) == 0 {
 		return ids, ""
 	}
 	kept = ids
+	if ProviderConstraintEnforced(filters) {
+		next := make([]int, 0, len(kept))
+		for _, id := range kept {
+			channel, exists := channelsIDM[id]
+			if !exists || channel == nil || !ProviderAllowedByFilters(channel, filters) {
+				continue
+			}
+			next = append(next, id)
+		}
+		if len(next) == 0 {
+			return next, dto.FilterProvider
+		}
+		kept = next
+	}
 	for _, kind := range filterEvalOrder {
+		if kind == dto.FilterProvider {
+			continue
+		}
 		kindFilters := filtersByKind(filters, kind)
 		if len(kindFilters) == 0 {
 			continue
@@ -91,6 +147,8 @@ func candidatePassesKindFilters(ch *Channel, exists bool, modelName string, kind
 
 func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilter) bool {
 	switch filter.Kind {
+	case dto.FilterProvider:
+		return ProviderAllowedByFilters(ch, []dto.ChannelFilter{filter})
 	case dto.FilterRequestPath:
 		if filter.RequestPath == "" {
 			return true

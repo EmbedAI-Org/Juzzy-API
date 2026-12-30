@@ -8,20 +8,26 @@ type Store interface {
 }
 
 type Sample struct {
-	Model        string
-	Group        string
-	LatencyMs    int64
-	TtftMs       int64
-	HasTtft      bool
-	Success      bool
-	OutputTokens int64
-	GenerationMs int64
+	CustomerTenantId int64
+	ProviderTenantId int64
+	Model            string
+	Group            string
+	LatencyMs        int64
+	TtftMs           int64
+	HasTtft          bool
+	Success          bool
+	OutputTokens     int64
+	GenerationMs     int64
 }
 
 type QueryParams struct {
 	Model string
 	Group string
 	Hours int
+	// CustomerTenantID/ProviderTenantID isolate aggregates when non-zero.
+	// Zero keeps the legacy all-tenant behavior for internal callers/tests.
+	CustomerTenantID int64
+	ProviderTenantID int64
 	// AllowedGroups restricts both the per-group results and the model summary;
 	// nil allows every group.
 	AllowedGroups []string
@@ -86,9 +92,11 @@ type SummaryAllResult struct {
 }
 
 type bucketKey struct {
-	model    string
-	group    string
-	bucketTs int64
+	customerTenantId int64
+	providerTenantId int64
+	model            string
+	group            string
+	bucketTs         int64
 }
 
 type counters struct {

@@ -170,21 +170,3 @@ func TestValidateCreditedQuotaRejectsOverflow(t *testing.T) {
 		"Top-up quota exceeds the range the system can represent",
 	)
 }
-
-func TestStripeCreditedQuotaIncludesGroupRatio(t *testing.T) {
-	oldTopupGroupRatio := common.TopupGroupRatio2JSONString()
-	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"vip":2}`))
-	t.Cleanup(func() {
-		require.NoError(t, common.UpdateTopupGroupRatioByJSONString(oldTopupGroupRatio))
-	})
-
-	_, err := validateCreditedQuota(getStripeCreditedQuota(2147, "vip"))
-	require.NoError(t, err)
-	_, err = validateCreditedQuota(getStripeCreditedQuota(2148, "vip"))
-	require.NoError(t, err)
-	_, err = validateCreditedQuota(getStripeCreditedQuota(int64(common.MaxWalletQuota), "vip"))
-	require.Error(t, err)
-
-	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"free":0}`))
-	assert.True(t, decimal.NewFromInt(500000).Equal(getStripeCreditedQuota(1, "free")))
-}

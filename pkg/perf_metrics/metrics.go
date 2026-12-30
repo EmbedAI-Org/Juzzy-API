@@ -58,14 +58,16 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 		generationMs = latencyMs
 	}
 	Record(Sample{
-		Model:        info.OriginModelName,
-		Group:        info.UsingGroup,
-		LatencyMs:    latencyMs,
-		TtftMs:       ttftMs,
-		HasTtft:      hasTtft,
-		Success:      outcome == OutcomeSuccess,
-		OutputTokens: info.PerformanceOutputTokens,
-		GenerationMs: generationMs,
+		CustomerTenantId: info.CustomerTenantId,
+		ProviderTenantId: info.ProviderTenantId,
+		Model:            info.OriginModelName,
+		Group:            info.UsingGroup,
+		LatencyMs:        latencyMs,
+		TtftMs:           ttftMs,
+		HasTtft:          hasTtft,
+		Success:          outcome == OutcomeSuccess,
+		OutputTokens:     info.PerformanceOutputTokens,
+		GenerationMs:     generationMs,
 	})
 }
 
@@ -86,9 +88,11 @@ func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
 		endTs = time.Now().Unix()
 	}
 	sample := Sample{
-		Model:   modelName,
-		Group:   task.Group,
-		Success: task.Status == model.TaskStatusSuccess,
+		CustomerTenantId: task.CustomerTenantId,
+		ProviderTenantId: task.ProviderTenantId,
+		Model:            modelName,
+		Group:            task.Group,
+		Success:          task.Status == model.TaskStatusSuccess,
 	}
 	if task.SubmitTime > 0 && endTs > task.SubmitTime {
 		sample.LatencyMs = (endTs - task.SubmitTime) * 1000
@@ -110,10 +114,12 @@ func RecordImmediateTaskResult(info *relaycommon.RelayInfo, result *relaycommon.
 		return
 	}
 	sample := Sample{
-		Model:     info.OriginModelName,
-		Group:     info.UsingGroup,
-		LatencyMs: time.Since(info.StartTime).Milliseconds(),
-		Success:   true,
+		CustomerTenantId: info.CustomerTenantId,
+		ProviderTenantId: info.ProviderTenantId,
+		Model:            info.OriginModelName,
+		Group:            info.UsingGroup,
+		LatencyMs:        time.Since(info.StartTime).Milliseconds(),
+		Success:          true,
 	}
 	if tokens := int64(cmp.Or(result.TotalTokens, result.CompletionTokens)); tokens > 0 {
 		sample.OutputTokens = tokens
@@ -135,9 +141,11 @@ func Record(sample Sample) {
 	}
 
 	key := bucketKey{
-		model:    sample.Model,
-		group:    sample.Group,
-		bucketTs: bucketStart(time.Now().Unix()),
+		customerTenantId: sample.CustomerTenantId,
+		providerTenantId: sample.ProviderTenantId,
+		model:            sample.Model,
+		group:            sample.Group,
+		bucketTs:         bucketStart(time.Now().Unix()),
 	}
 	actual, _ := hotBuckets.LoadOrStore(key, &atomicBucket{})
 	actual.(*atomicBucket).add(sample)
@@ -162,7 +170,7 @@ func Query(params QueryParams) (QueryResult, error) {
 	allowedGroups := allowedGroupSet(params.AllowedGroups)
 
 	merged := map[bucketKey]counters{}
-	rows, err := model.GetPerfMetrics(params.Model, params.Group, startTs, endTs)
+	rows, err := model.GetPerfMetricsForTenant(params.CustomerTenantID, params.ProviderTenantID, params.Model, params.Group, startTs, endTs)
 	if err != nil {
 		return QueryResult{}, err
 	}
@@ -173,9 +181,11 @@ func Query(params QueryParams) (QueryResult, error) {
 			}
 		}
 		mergeCounters(merged, bucketKey{
-			model:    row.ModelName,
-			group:    row.Group,
-			bucketTs: row.BucketTs,
+			customerTenantId: row.CustomerTenantId,
+			providerTenantId: row.ProviderTenantId,
+			model:            row.ModelName,
+			group:            row.Group,
+			bucketTs:         row.BucketTs,
 		}, counters{
 			requestCount:   row.RequestCount,
 			successCount:   row.SuccessCount,
@@ -190,6 +200,12 @@ func Query(params QueryParams) (QueryResult, error) {
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
 		if k.model != params.Model || k.bucketTs < startTs || k.bucketTs > endTs {
+			return true
+		}
+		if params.CustomerTenantID != 0 && k.customerTenantId != params.CustomerTenantID {
+			return true
+		}
+		if params.ProviderTenantID != 0 && k.providerTenantId != params.ProviderTenantID {
 			return true
 		}
 		if params.Group != "" && k.group != params.Group {
@@ -210,6 +226,16 @@ func Query(params QueryParams) (QueryResult, error) {
 }
 
 func QuerySummaryAll(hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
+	return querySummaryAllForTenant(0, hours, groups, recentModels...)
+}
+
+// QuerySummaryAllForTenant aggregates performance summaries scoped to one
+// customer tenant so public dashboards never read another tenant's buckets.
+func QuerySummaryAllForTenant(customerTenantID int64, hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
+	return querySummaryAllForTenant(customerTenantID, hours, groups, recentModels...)
+}
+
+func querySummaryAllForTenant(customerTenantID int64, hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
 	if len(recentModels) > MaxRecentModels {
 		return SummaryAllResult{}, common.NewMessage("Invalid parameters")
 	}
@@ -228,7 +254,7 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 			continue
 		}
 		recentBuckets[name] = map[int64]counters{}
-		buckets, err := model.GetRecentPerfMetricSuccessBuckets(name, recentStartTs, endTs, groups, recentSuccessSampleLimit)
+		buckets, err := model.GetRecentPerfMetricSuccessBucketsForTenant(customerTenantID, name, recentStartTs, endTs, groups, recentSuccessSampleLimit)
 		if err != nil {
 			return SummaryAllResult{}, err
 		}
@@ -241,7 +267,7 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 		}
 	}
 
-	rows, err := model.GetPerfMetricsSummaryBucketsAll(queryStartTs, endTs, groups)
+	rows, err := model.GetPerfMetricsSummaryBucketsAllForTenant(customerTenantID, queryStartTs, endTs, groups)
 	if err != nil {
 		return SummaryAllResult{}, err
 	}
@@ -603,7 +629,7 @@ func mergeRedisActiveBuckets(merged map[bucketKey]counters, params QueryParams, 
 	if active < startTs || active > endTs {
 		return
 	}
-	key := bucketKey{model: params.Model, group: params.Group, bucketTs: active}
+	key := bucketKey{customerTenantId: params.CustomerTenantID, providerTenantId: params.ProviderTenantID, model: params.Model, group: params.Group, bucketTs: active}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	values, err := common.RDB.HGetAll(ctx, redisBucketKey(key)).Result()

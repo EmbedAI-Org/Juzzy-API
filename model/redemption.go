@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,19 +12,30 @@ import (
 )
 
 type Redemption struct {
-	Id           int            `json:"id"`
-	TenantId     int64          `json:"tenant_id" gorm:"not null;default:0;index"`
-	UserId       int            `json:"user_id"`
-	Key          string         `json:"key" gorm:"type:char(32);uniqueIndex"`
-	Status       int            `json:"status" gorm:"default:1"`
-	Name         string         `json:"name" gorm:"index"`
-	Quota        int64          `json:"quota" gorm:"type:bigint;default:100"`
-	CreatedTime  int64          `json:"created_time" gorm:"bigint"`
-	RedeemedTime int64          `json:"redeemed_time" gorm:"bigint"`
-	Count        int            `json:"count" gorm:"-:all"` // only for api request
-	UsedUserId   int            `json:"used_user_id"`
-	DeletedAt    gorm.DeletedAt `gorm:"index"`
-	ExpiredTime  int64          `json:"expired_time" gorm:"bigint"` // 过期时间，0 表示不过期
+	Id                int            `json:"id"`
+	TenantId          int64          `json:"tenant_id" gorm:"not null;default:0;index"`
+	UserId            int            `json:"user_id"`
+	Key               string         `json:"key" gorm:"type:char(32);uniqueIndex"`
+	Status            int            `json:"status" gorm:"default:1"`
+	Name              string         `json:"name" gorm:"index"`
+	Quota             int64          `json:"quota" gorm:"type:bigint;default:100"`
+	SourceType        string         `json:"source_type" gorm:"type:varchar(32);not null;default:''"`
+	SourceOrderId     int64          `json:"source_order_id" gorm:"not null;default:0;index"`
+	NetCollectedMinor int64          `json:"net_collected_minor" gorm:"type:bigint;not null;default:0"`
+	UnitAmountMinor   int64          `json:"unit_amount_minor" gorm:"type:bigint;not null;default:0"`
+	CreatedTime       int64          `json:"created_time" gorm:"bigint"`
+	RedeemedTime      int64          `json:"redeemed_time" gorm:"bigint"`
+	Count             int            `json:"count" gorm:"-:all"` // only for api request
+	UsedUserId        int            `json:"used_user_id"`
+	DeletedAt         gorm.DeletedAt `gorm:"index"`
+	ExpiredTime       int64          `json:"expired_time" gorm:"bigint"` // 过期时间，0 表示不过期
+}
+
+type RedeemResult struct {
+	CreditedQuota int64 `json:"credited_quota"`
+	RepaidQuota   int64 `json:"repaid_quota"`
+	WalletQuota   int64 `json:"wallet_quota"`
+	RedemptionId  int   `json:"redemption_id"`
 }
 
 func GetAllRedemptions(startIdx int, num int) (redemptions []*Redemption, total int64, err error) {
@@ -134,23 +146,33 @@ func GetRedemptionById(id int) (*Redemption, error) {
 	return &redemption, err
 }
 
-func Redeem(key string, userId int) (quota int64, err error) {
+// Redeem consumes a merchant-prepaid redemption code within the user's tenant.
+// The paid code credits a merchant_prepaid funding lot after repaying any
+// outstanding debt; unbacked or unpaid codes cannot be credited.
+func Redeem(key string, userId int) (*RedeemResult, error) {
 	if key == "" {
-		return 0, errors.New("redemption code not provided")
+		return nil, errors.New("redemption code not provided")
 	}
 	if userId == 0 {
-		return 0, errors.New("invalid user id")
+		return nil, errors.New("invalid user id")
+	}
+	var user User
+	if err := DB.Select("id", "tenant_id").First(&user, userId).Error; err != nil {
+		return nil, err
 	}
 	redemption := &Redemption{}
-
+	var creditResult *CreditWalletLotResult
 	keyCol := "`key`"
 	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
 		keyCol = `"key"`
 	}
 	common.RandomSleep()
+	var err error
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		err := lockForUpdate(tx).Where(keyCol+" = ?", key).First(redemption).Error
-		if err != nil {
+		if err := lockForUpdate(tx).Where(keyCol+" = ?", key).First(redemption).Error; err != nil {
+			return errors.New("invalid redemption code")
+		}
+		if redemption.TenantId == 0 || redemption.TenantId != user.TenantId {
 			return errors.New("invalid redemption code")
 		}
 		if redemption.Status != common.RedemptionCodeStatusEnabled {
@@ -158,6 +180,16 @@ func Redeem(key string, userId int) (quota int64, err error) {
 		}
 		if redemption.ExpiredTime != 0 && redemption.ExpiredTime < common.GetTimestamp() {
 			return errors.New("redemption code expired")
+		}
+		if redemption.SourceType != WalletLotSourceMerchantPrepaid || redemption.SourceOrderId <= 0 || redemption.NetCollectedMinor <= 0 {
+			return errors.New("redemption code is not backed by a paid prepaid order")
+		}
+		var order MerchantPrepaidOrder
+		if err := tx.Select("id", "tenant_id", "status").First(&order, redemption.SourceOrderId).Error; err != nil {
+			return errors.New("redemption code order not found")
+		}
+		if order.TenantId != redemption.TenantId || (order.Status != PrepaidOrderStatusPaid && order.Status != PrepaidOrderStatusPartialRefunded) {
+			return errors.New("redemption code order is not paid")
 		}
 		// Compare-and-swap on status: only the transaction that flips
 		// enabled -> used may credit quota, so a concurrent redeem of the
@@ -175,15 +207,39 @@ func Redeem(key string, userId int) (quota int64, err error) {
 		if result.RowsAffected == 0 {
 			return errors.New("redemption code already used")
 		}
-		return creditTopUpQuota(tx, userId, redemption.Quota, nil)
+		creditResult, err = CreditWalletWithLotTx(tx, CreditWalletLotRequest{
+			TenantId:          redemption.TenantId,
+			UserId:            userId,
+			SourceType:        WalletLotSourceMerchantPrepaid,
+			SourceKey:         fmt.Sprintf("redemption:%d", redemption.Id),
+			RefType:           "redemption",
+			RefId:             int64(redemption.Id),
+			NetCollectedMinor: redemption.NetCollectedMinor,
+			IssuedQuota:       redemption.Quota,
+			RepayDebt:         true,
+			OperationId:       fmt.Sprintf("redemption:%d", redemption.Id),
+			Note:              "merchant prepaid redemption",
+		})
+		if err != nil {
+			return err
+		}
+		return tx.Model(&MerchantPrepaidOrder{}).Where("id = ?", order.Id).
+			UpdateColumn("redeemed_count", gorm.Expr("redeemed_count + 1")).Error
 	})
 	if err != nil {
 		common.SysError(common.LogText("redemption failed: %s", err.Error()))
-		return 0, ErrRedeemFailed
+		return nil, ErrRedeemFailed
 	}
-	syncCreditUserQuotaCache(userId, redemption.Quota, common.LogText("redemption"))
+	if creditResult != nil && creditResult.WalletQuotaAdded > 0 {
+		SyncUserQuotaCacheDelta(userId, creditResult.WalletQuotaAdded, "redemption")
+	}
 	RecordLog(userId, LogTypeTopup, common.NewMessage("Topped up {{quota}} with a redemption code, code ID {{id}}", map[string]any{"quota": logger.FormatQuota(redemption.Quota), "id": redemption.Id}))
-	return redemption.Quota, nil
+	return &RedeemResult{
+		CreditedQuota: redemption.Quota,
+		RepaidQuota:   creditResult.RepaidQuota,
+		WalletQuota:   creditResult.WalletQuotaAdded,
+		RedemptionId:  redemption.Id,
+	}, nil
 }
 
 func (redemption *Redemption) Insert() error {

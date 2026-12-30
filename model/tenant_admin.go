@@ -743,15 +743,6 @@ func SoftDeleteTenant(id int64, operatorID int) error {
 			if pendingTopUps > 0 {
 				return ErrTenantHasUnsettledAccounting
 			}
-			var pendingSubscriptionOrders int64
-			if err := tx.Model(&SubscriptionOrder{}).
-				Where("user_id IN ? AND status = ?", tenantUserIDs, common.TopUpStatusPending).
-				Count(&pendingSubscriptionOrders).Error; err != nil {
-				return err
-			}
-			if pendingSubscriptionOrders > 0 {
-				return ErrTenantHasUnsettledAccounting
-			}
 		}
 		for _, userID := range ownerIDs {
 			authVersion, err := IncrementUserAuthVersionWithTx(tx, userID)

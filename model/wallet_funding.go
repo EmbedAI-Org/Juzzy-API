@@ -33,6 +33,8 @@ const (
 	WalletActionPaymentReversal = "payment_reversal"
 	WalletActionCompensation    = "compensation"
 	WalletActionHoldAdjustment  = "hold_adjustment"
+	WalletActionDebtIncurred    = "debt_incurred"
+	WalletActionDebtReversed    = "debt_reversed"
 
 	WalletDebtStatusOpen       = "open"
 	WalletDebtStatusRepaid     = "repaid"
@@ -232,15 +234,21 @@ type DebitWalletLotsRequest struct {
 	ActionType  string
 	OperationId string
 	Note        string
+	// AllowDebt admits a negative-balance charge by recording the uncovered
+	// part as an open WalletDebtReceivable instead of failing the debit.
+	AllowDebt bool
 }
 
 type DebitWalletLotsResult struct {
-	Allocations []WalletLotAllocation
+	Allocations      []WalletLotAllocation
+	DebtQuota        int64
+	DebtReceivableId int64
 }
 
 type RefundWalletLotsRequest struct {
 	TenantId       int64
 	UserId         int
+	Quota          int64
 	Allocations    []WalletLotAllocation
 	RepayDebt      bool
 	ActionKey      string
@@ -717,7 +725,7 @@ func DebitWalletLotsTx(tx *gorm.DB, req DebitWalletLotsRequest) (*DebitWalletLot
 	if _, _, err := VerifyWalletProjectionTx(tx, user.TenantId, user.Id); err != nil {
 		return nil, err
 	}
-	if user.Quota < req.Amount {
+	if !req.AllowDebt && user.Quota < req.Amount {
 		return nil, ErrWalletInsufficientBalance
 	}
 
@@ -799,24 +807,186 @@ func DebitWalletLotsTx(tx *gorm.DB, req DebitWalletLotsRequest) (*DebitWalletLot
 		})
 		remaining -= deduct
 	}
+
+	var debtQuota int64
+	var debtReceivableID int64
 	if remaining > 0 {
-		return nil, ErrWalletInsufficientBalance
+		if !req.AllowDebt {
+			return nil, ErrWalletInsufficientBalance
+		}
+		debtQuota = remaining
+		rec := &WalletDebtReceivable{
+			TenantId:       user.TenantId,
+			UserId:         user.Id,
+			OperationId:    req.OperationId,
+			PrincipalQuota: debtQuota,
+			RemainingQuota: debtQuota,
+			Status:         WalletDebtStatusOpen,
+		}
+		if err := tx.Create(rec).Error; err != nil {
+			return nil, err
+		}
+		debtReceivableID = rec.Id
+		action := WalletFundingAction{
+			TenantId:       user.TenantId,
+			UserId:         user.Id,
+			ActionType:     WalletActionDebtIncurred,
+			QuotaDelta:     0,
+			OperationId:    req.OperationId,
+			Note:           fmt.Sprintf("debt receivable=%d quota=%d", rec.Id, debtQuota),
+		}
+		if req.Note != "" {
+			action.Note += ": " + req.Note
+		}
+		if err := tx.Create(&action).Error; err != nil {
+			return nil, err
+		}
+		remaining = 0
 	}
 
-	res := tx.Model(&User{}).
-		Where("id = ? AND quota >= ?", user.Id, req.Amount).
-		Update("quota", gorm.Expr("quota - ?", req.Amount))
-	if res.Error != nil {
-		return nil, res.Error
-	}
-	if res.RowsAffected != 1 {
-		return nil, ErrWalletInsufficientBalance
+	covered := req.Amount - debtQuota
+	if covered > 0 {
+		res := tx.Model(&User{}).
+			Where("id = ? AND quota >= ?", user.Id, covered).
+			Update("quota", gorm.Expr("quota - ?", covered))
+		if res.Error != nil {
+			return nil, res.Error
+		}
+		if res.RowsAffected != 1 {
+			return nil, ErrWalletInsufficientBalance
+		}
 	}
 
 	if _, _, err := VerifyWalletProjectionTx(tx, user.TenantId, user.Id); err != nil {
 		return nil, err
 	}
-	return &DebitWalletLotsResult{Allocations: allocations}, nil
+	return &DebitWalletLotsResult{Allocations: allocations, DebtQuota: debtQuota, DebtReceivableId: debtReceivableID}, nil
+}
+
+// ReverseOpenWalletDebt reduces open debt receivables for a user (oldest
+// first) by amount and returns how much debt was cleared. It is used when a
+// refund reverses debt that an earlier debit incurred in the same operation.
+func ReverseOpenWalletDebt(tx *gorm.DB, tenantID int64, userID int, amount int64, operationID string) (int64, error) {
+	if amount <= 0 {
+		return 0, nil
+	}
+	if tx == nil {
+		return 0, errors.New("transaction is required")
+	}
+	var receivables []WalletDebtReceivable
+	if err := lockForUpdate(tx).
+		Where("tenant_id = ? AND user_id = ? AND status = ? AND remaining_quota > 0", tenantID, userID, WalletDebtStatusOpen).
+		Order("id asc").Find(&receivables).Error; err != nil {
+		return 0, err
+	}
+	remaining := amount
+	var cleared int64
+	for i := range receivables {
+		if remaining <= 0 {
+			break
+		}
+		rec := &receivables[i]
+		pay := min(remaining, rec.RemainingQuota)
+		newRem := rec.RemainingQuota - pay
+		status := WalletDebtStatusOpen
+		if newRem == 0 {
+			status = WalletDebtStatusRepaid
+		}
+		if err := tx.Model(&WalletDebtReceivable{}).
+			Where("id = ? AND remaining_quota = ?", rec.Id, rec.RemainingQuota).
+			Updates(map[string]any{"remaining_quota": newRem, "status": status}).Error; err != nil {
+			return 0, err
+		}
+		remaining -= pay
+		cleared += pay
+	}
+	return cleared, nil
+}
+
+// RefundWalletQuota restores refunded quota to the most recently consumed
+// funding lots. It is used by asynchronous task refunds where the original
+// per-lot allocations are not available; debt (when repayDebt is true) is
+// paid before the remainder is restored to lots.
+func RefundWalletQuota(req RefundWalletLotsRequest) (*RefundWalletLotsResult, error) {
+	if req.Quota <= 0 {
+		return &RefundWalletLotsResult{}, nil
+	}
+	var result *RefundWalletLotsResult
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		user, err := lockUserForWalletTx(tx, req.TenantId, req.UserId)
+		if err != nil {
+			return err
+		}
+		if _, _, err := VerifyWalletProjectionTx(tx, user.TenantId, user.Id); err != nil {
+			return err
+		}
+		var lots []WalletFundingLot
+		if err := lockForUpdate(tx).
+			Where("tenant_id = ? AND user_id = ? AND remaining_quota < issued_quota", user.TenantId, user.Id).
+			Order("updated_at desc, id desc").Find(&lots).Error; err != nil {
+			return err
+		}
+		remaining := req.Quota
+		allocs := make([]WalletLotAllocation, 0, len(lots))
+		for i := range lots {
+			if remaining <= 0 {
+				break
+			}
+			lot := lots[i]
+			capacity := lot.IssuedQuota - lot.RemainingQuota
+			if capacity <= 0 {
+				continue
+			}
+			take := min(remaining, capacity)
+			maxComm := int64(0)
+			if lot.SourceType != WalletLotSourceManualCompensation {
+				maxComm, err = MinorToQuotaStrict(lot.NetCollectedMinor)
+				if err != nil {
+					return err
+				}
+			}
+			commCap := max(int64(0), maxComm-lot.CommissionableRemaining)
+			if lot.SourceType == WalletLotSourceManualCompensation {
+				commCap = 0
+			}
+			allocs = append(allocs, WalletLotAllocation{
+				LotId:               lot.Id,
+				SourceType:          lot.SourceType,
+				Quota:               take,
+				CommissionableQuota: min(take, commCap),
+			})
+			remaining -= take
+		}
+		if remaining > 0 {
+			return ErrWalletProjectionMismatch
+		}
+		if len(allocs) == 0 {
+			return nil
+		}
+		res, err := RefundWalletLotsTx(tx, RefundWalletLotsRequest{
+			TenantId:    req.TenantId,
+			UserId:      req.UserId,
+			Allocations: allocs,
+			RepayDebt:   req.RepayDebt,
+			ActionType:  req.ActionType,
+			OperationId: req.OperationId,
+			Note:        req.Note,
+			RefType:     req.RefType,
+			RefId:       req.RefId,
+		})
+		if err != nil {
+			return err
+		}
+		result = res
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if result == nil {
+		result = &RefundWalletLotsResult{}
+	}
+	return result, nil
 }
 
 func lotConsumptionPriority(sourceType string) int {

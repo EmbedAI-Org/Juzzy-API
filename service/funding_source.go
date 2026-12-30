@@ -2,9 +2,9 @@ package service
 
 import (
 	"errors"
-	"time"
 
 	"github.com/QuantumNous/new-api/model"
+	"gorm.io/gorm"
 )
 
 // ---------------------------------------------------------------------------
@@ -13,7 +13,7 @@ import (
 
 // FundingSource 抽象了预扣费的资金来源。
 type FundingSource interface {
-	// Source 返回资金来源标识："wallet" 或 "subscription"
+	// Source 返回资金来源标识："wallet"
 	Source() string
 	// PreConsume 从该资金来源预扣 amount 额度
 	PreConsume(amount int64) error
@@ -28,16 +28,16 @@ type FundingSource interface {
 // ---------------------------------------------------------------------------
 
 // ErrInsufficientWalletQuota 钱包原子预扣失败（余额不足），未发生任何扣减。
-// BillingSession 据此映射为 ErrorCodeInsufficientUserQuota，
-// 使 wallet_first 等计费偏好可以回退到订阅。
+// BillingSession 据此映射为 ErrorCodeInsufficientUserQuota。
 var ErrInsufficientWalletQuota = errors.New("wallet quota insufficient")
 
 type WalletFunding struct {
-	tenantId    int64
-	userId      int
-	operationId string
-	consumed    int64                       // 实际预扣的用户额度
-	allocations []model.WalletLotAllocation // 按批次记录的预扣明细，用于精确退款与结算
+	tenantId         int64
+	userId           int
+	operationId      string
+	consumed         int64                       // 实际预扣的用户额度
+	debtQuota        int64                       // 本次会话允许欠费时记下的未偿部分
+	allocations      []model.WalletLotAllocation // 按批次记录的预扣明细，用于精确退款与结算
 }
 
 func (w *WalletFunding) Source() string { return BillingSourceWallet }
@@ -85,6 +85,40 @@ func (w *WalletFunding) PreConsume(amount int64) error {
 	return nil
 }
 
+// ReserveAllowDebt 预扣额度，余额不足的部分记为未偿欠款（不中断请求）。
+func (w *WalletFunding) ReserveAllowDebt(amount int64) error {
+	if amount <= 0 {
+		return nil
+	}
+	if frozen, _, err := model.IsUserWalletFrozen(w.userId); err != nil {
+		return err
+	} else if frozen {
+		return model.ErrWalletFrozen
+	}
+	if w.usesFundingLots() {
+		res, err := DebitWalletLots(model.DebitWalletLotsRequest{
+			TenantId:    w.tenantId,
+			UserId:      w.userId,
+			Amount:      amount,
+			ActionType:  model.WalletActionReserve,
+			OperationId: w.operationId,
+			AllowDebt:   true,
+		})
+		if err != nil {
+			return err
+		}
+		w.allocations = append(w.allocations, res.Allocations...)
+		w.debtQuota += res.DebtQuota
+		w.consumed += amount
+		return nil
+	}
+	if err := model.DecreaseUserQuota(w.userId, amount, false); err != nil {
+		return err
+	}
+	w.consumed += amount
+	return nil
+}
+
 func (w *WalletFunding) Settle(delta int64) error {
 	if delta == 0 {
 		return nil
@@ -97,16 +131,34 @@ func (w *WalletFunding) Settle(delta int64) error {
 				Amount:      delta,
 				ActionType:  model.WalletActionSettleDebit,
 				OperationId: w.operationId,
+				AllowDebt:   true,
 			})
 			if err != nil {
 				return err
 			}
 			w.allocations = append(w.allocations, res.Allocations...)
+			w.debtQuota += res.DebtQuota
 			w.consumed += delta
 			return nil
 		}
 		// delta < 0: refund -delta back to original lots in reverse allocation order (paid/prepaid last-used first or matching allocations).
-		refundAllocs := sliceAllocationsForRefund(w.allocations, -delta)
+		refund := -delta
+		allocTotal := allocationsTotal(w.allocations)
+		if refund > allocTotal && w.debtQuota > 0 {
+			debtPart := min(refund-allocTotal, w.debtQuota)
+			if err := model.DB.Transaction(func(tx *gorm.DB) error {
+				cleared, err := model.ReverseOpenWalletDebt(tx, w.tenantId, w.userId, debtPart, w.operationId)
+				if err != nil {
+					return err
+				}
+				w.debtQuota -= cleared
+				return nil
+			}); err != nil {
+				return err
+			}
+			refund = allocTotal
+		}
+		refundAllocs := sliceAllocationsForRefund(w.allocations, refund)
 		if len(refundAllocs) > 0 {
 			_, err := RefundWalletLots(model.RefundWalletLotsRequest{
 				TenantId:    w.tenantId,
@@ -117,6 +169,9 @@ func (w *WalletFunding) Settle(delta int64) error {
 				OperationId: w.operationId,
 			})
 			return err
+		}
+		if refund > 0 {
+			return nil
 		}
 	}
 	if delta > 0 {
@@ -129,16 +184,35 @@ func (w *WalletFunding) Refund() error {
 	if w.consumed <= 0 {
 		return nil
 	}
-	if w.usesFundingLots() && len(w.allocations) > 0 {
-		_, err := RefundWalletLots(model.RefundWalletLotsRequest{
-			TenantId:    w.tenantId,
-			UserId:      w.userId,
-			Allocations: w.allocations,
-			RepayDebt:   true,
-			ActionType:  model.WalletActionRefund,
-			OperationId: w.operationId,
-		})
-		return err
+	if w.usesFundingLots() && (len(w.allocations) > 0 || w.debtQuota > 0) {
+		if w.debtQuota > 0 {
+			excess := w.consumed - allocationsTotal(w.allocations)
+			debtPart := min(excess, w.debtQuota)
+			if debtPart > 0 {
+				if err := model.DB.Transaction(func(tx *gorm.DB) error {
+					cleared, err := model.ReverseOpenWalletDebt(tx, w.tenantId, w.userId, debtPart, w.operationId)
+					if err != nil {
+						return err
+					}
+					w.debtQuota -= cleared
+					return nil
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		if len(w.allocations) > 0 {
+			_, err := RefundWalletLots(model.RefundWalletLotsRequest{
+				TenantId:    w.tenantId,
+				UserId:      w.userId,
+				Allocations: w.allocations,
+				RepayDebt:   true,
+				ActionType:  model.WalletActionRefund,
+				OperationId: w.operationId,
+			})
+			return err
+		}
+		return nil
 	}
 	// IncreaseUserQuota 是 quota += N 的非幂等操作，不能重试，否则会多退额度。
 	// 订阅的 RefundSubscriptionPreConsume 有 requestId 幂等保护所以可以重试。
@@ -171,84 +245,10 @@ func sliceAllocationsForRefund(allocs []model.WalletLotAllocation, refundQuota i
 	return out
 }
 
-// ---------------------------------------------------------------------------
-// SubscriptionFunding — 订阅资金来源实现
-// ---------------------------------------------------------------------------
-
-type SubscriptionFunding struct {
-	requestId      string
-	userId         int
-	modelName      string
-	amount         int64 // 预扣的订阅额度（subConsume）
-	subscriptionId int
-	preConsumed    int64
-	settledDelta   int64
-	// 以下字段在 PreConsume 成功后填充，供 RelayInfo 同步使用
-	AmountTotal     int64
-	AmountUsedAfter int64
-	PlanId          int
-	PlanTitle       string
-}
-
-func (s *SubscriptionFunding) Source() string { return BillingSourceSubscription }
-
-func (s *SubscriptionFunding) PreConsume(_ int64) error {
-	// amount 参数被忽略，使用内部 s.amount（已在构造时根据 preConsumedQuota 计算）
-	res, err := model.PreConsumeUserSubscription(s.requestId, s.userId, s.modelName, 0, s.amount)
-	if err != nil {
-		return err
+func allocationsTotal(allocs []model.WalletLotAllocation) int64 {
+	var total int64
+	for _, a := range allocs {
+		total += a.Quota
 	}
-	s.subscriptionId = res.UserSubscriptionId
-	s.preConsumed = res.PreConsumed
-	s.AmountTotal = res.AmountTotal
-	s.AmountUsedAfter = res.AmountUsedAfter
-	// 获取订阅计划信息
-	if planInfo, err := model.GetSubscriptionPlanInfoByUserSubscriptionId(res.UserSubscriptionId); err == nil && planInfo != nil {
-		s.PlanId = planInfo.PlanId
-		s.PlanTitle = planInfo.PlanTitle
-	}
-	return nil
-}
-
-func (s *SubscriptionFunding) Settle(delta int64) error {
-	if delta == 0 {
-		s.settledDelta = 0
-		return nil
-	}
-	applied, err := model.SettleUserSubscriptionDelta(s.subscriptionId, int64(delta))
-	if err != nil {
-		return err
-	}
-	s.settledDelta = applied
-	return nil
-}
-
-func (s *SubscriptionFunding) Refund() error {
-	if s.preConsumed <= 0 {
-		return nil
-	}
-	return refundWithRetry(func() error {
-		return model.RefundSubscriptionPreConsume(s.requestId)
-	})
-}
-
-// refundWithRetry 尝试多次执行退款操作以提高成功率，只能用于基于事务的退款函数！！！！！！
-// try to refund with retries, only for refund functions based on transactions!!!
-func refundWithRetry(fn func() error) error {
-	if fn == nil {
-		return nil
-	}
-	const maxAttempts = 3
-	var lastErr error
-	for i := range maxAttempts {
-		if err := fn(); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		if i < maxAttempts-1 {
-			time.Sleep(time.Duration(200*(i+1)) * time.Millisecond)
-		}
-	}
-	return lastErr
+	return total
 }

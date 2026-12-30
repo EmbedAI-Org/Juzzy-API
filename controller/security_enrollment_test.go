@@ -76,7 +76,9 @@ func setupSecurityEnrollmentTest(t *testing.T) (*model.User, service.AuthIdentit
 	var version string
 	require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
 	t.Logf("database: %s %s", dialect, version)
-	require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}, &model.UserSession{}, &model.TwoFA{}, &model.TwoFABackupCode{}, &model.PasskeyCredential{}, &model.AuthFlow{}, &model.UserOAuthBinding{}, &model.Option{}, &model.UserAccessToken{}, &model.AccountDeletionRequest{}, &model.AccountDeletionWriteoff{}, &model.DomainTransfer{}, &model.TopUp{}, &model.ExternalIdentityClaim{}, &model.Token{}))
+	require.NoError(t, db.AutoMigrate(&model.Tenant{}, &model.User{}, &model.UserSession{}, &model.TwoFA{}, &model.TwoFABackupCode{}, &model.PasskeyCredential{}, &model.AuthFlow{}, &model.UserOAuthBinding{}, &model.Option{}, &model.UserAccessToken{}, &model.AccountDeletionRequest{}, &model.AccountDeletionWriteoff{}, &model.DomainTransfer{}, &model.TopUp{}, &model.ExternalIdentityClaim{}, &model.Token{},
+		&model.WalletFundingLot{}, &model.WalletFundingAction{}, &model.WalletDebtReceivable{},
+		&model.WalletDebtRepayment{}, &model.WalletFundingHold{}, &model.WalletPendingEvent{}))
 	platform := model.Tenant{Code: "platform", Type: "platform", Name: "Test platform", Status: 1}
 	require.NoError(t, db.Create(&platform).Error)
 	require.NoError(t, logDB.AutoMigrate(&model.AuditLog{}))

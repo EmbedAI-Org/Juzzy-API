@@ -1,5 +1,7 @@
 package model
 
+import "fmt"
+
 type Midjourney struct {
 	Id          int    `json:"id"`
 	Code        int    `json:"code"`
@@ -26,6 +28,9 @@ type Midjourney struct {
 
 	TokenId          int `json:"-" gorm:"default:0"`
 	BillingChannelId int `json:"-" gorm:"default:0"`
+	CustomerTenantId int64 `json:"customer_tenant_id" gorm:"not null;default:0;index"`
+	ProviderTenantId int64 `json:"provider_tenant_id" gorm:"not null;default:0;index"`
+	OperationId      string `json:"operation_id" gorm:"type:varchar(128);index"`
 }
 
 // TaskQueryParams 用于包含所有搜索条件的结构体，可以根据需求添加更多字段
@@ -164,7 +169,17 @@ func UpdateProgress(id int, progress string) error {
 func (midjourney *Midjourney) Insert() error {
 	var err error
 	err = DB.Create(midjourney).Error
-	return err
+	if err != nil {
+		return err
+	}
+	if midjourney.OperationId == "" && midjourney.Id > 0 {
+		midjourney.OperationId = fmt.Sprintf("mj:%d", midjourney.Id)
+		if uerr := DB.Model(&Midjourney{}).Where("id = ?", midjourney.Id).
+			Update("operation_id", midjourney.OperationId).Error; uerr != nil {
+			return uerr
+		}
+	}
+	return nil
 }
 
 func (midjourney *Midjourney) Update() error {

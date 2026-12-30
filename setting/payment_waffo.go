@@ -17,7 +17,6 @@ var (
 	WaffoMerchantId            string
 	WaffoNotifyUrl             string
 	WaffoReturnUrl             string
-	WaffoSubscriptionReturnUrl string
 	WaffoCurrency              string
 	WaffoUnitPrice             float64 = 1.0
 	WaffoMinTopUp              int     = 1

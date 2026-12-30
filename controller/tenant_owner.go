@@ -3,18 +3,23 @@ package controller
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/Calcium-Ion/go-epay/epay"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 func writeTenantOwnerError(c *gin.Context, err error) {
@@ -30,8 +35,14 @@ func writeTenantOwnerError(c *gin.Context, err error) {
 		common.ApiErrorStatus(c, http.StatusNotImplemented, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantRedemptionNotFound):
 		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
-	case errors.Is(err, model.ErrTenantRedemptionNotInvalidatable):
+	case errors.Is(err, model.ErrTenantRedemptionNotInvalidatable),
+		errors.Is(err, model.ErrPrepaidOrderNotPaid), errors.Is(err, model.ErrPrepaidOrderStatusInvalid),
+		errors.Is(err, model.ErrPrepaidOrderNotRefundable):
 		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrPrepaidOrderNotFound):
+		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrPrepaidOrderInvalid):
+		common.ApiErrorStatus(c, http.StatusBadRequest, tenantErrorMessage(err))
 	default:
 		writeTenantAdminError(c, err)
 	}
@@ -485,7 +496,102 @@ func GetTenantRedemptions(c *gin.Context) {
 }
 
 func CreateTenantPrepaidOrder(c *gin.Context) {
-	writeTenantOwnerError(c, model.ErrTenantPrepaidOrderNotAvailable)
+	tenantID := tenantEntryID(c)
+	tenant, err := model.GetTenantById(tenantID)
+	if err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+	if tenant.Type == model.TenantTypePlatform {
+		writeTenantOwnerError(c, model.ErrPrepaidOrderInvalid)
+		return
+	}
+	var req struct {
+		Name            string `json:"name"`
+		Count           int    `json:"count"`
+		UnitAmountMinor int64  `json:"unit_amount_minor"`
+		ExpiredTime     int64  `json:"expired_time"`
+		PaymentMethod   string `json:"payment_method"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrPrepaidOrderInvalid)
+		return
+	}
+	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Payment method does not exist"))
+		return
+	}
+	order, err := model.CreatePrepaidOrder(model.PrepaidOrderRequest{
+		TenantId:        tenantID,
+		OwnerUserId:     c.GetInt("id"),
+		Name:            req.Name,
+		Count:           req.Count,
+		UnitAmountMinor: req.UnitAmountMinor,
+		ExpiredTime:     req.ExpiredTime,
+		PaymentMethod:   req.PaymentMethod,
+		PaymentProvider: model.PaymentProviderEpay,
+	})
+	if err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+	payload := gin.H{"order": order}
+	client := GetEpayClient()
+	if client != nil {
+		callBackAddress := service.GetCallbackAddress()
+		notifyUrl, _ := url.Parse(callBackAddress + "/api/user/epay/notify/prepaid")
+		returnUrl, _ := url.Parse(paymentReturnPathForContext(c, "/redemptions"))
+		payMoney := decimal.NewFromInt(order.UnitAmountMinor * int64(order.Count)).Div(decimal.NewFromInt(100))
+		uri, params, payErr := client.Purchase(&epay.PurchaseArgs{
+			Type:           req.PaymentMethod,
+			ServiceTradeNo: order.TradeNo,
+			Name:           fmt.Sprintf("MP%d", order.Id),
+			Money:          payMoney.StringFixed(2),
+			Device:         epay.PC,
+			NotifyUrl:      notifyUrl,
+			ReturnUrl:      returnUrl,
+		})
+		if payErr != nil {
+			writeTenantOwnerError(c, payErr)
+			return
+		}
+		payload["pay_url"] = uri
+		payload["pay_params"] = params
+	}
+	common.ApiSuccess(c, payload)
+}
+
+func GetTenantPrepaidOrders(c *gin.Context) {
+	tenantID := tenantEntryID(c)
+	page, _ := strconv.Atoi(c.DefaultQuery("p", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 || pageSize > 200 {
+		pageSize = 20
+	}
+	items, total, err := model.ListMerchantPrepaidOrders(tenantID, (page-1)*pageSize, pageSize)
+	if err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+func RefundTenantPrepaidOrder(c *gin.Context) {
+	tenantID := tenantEntryID(c)
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeTenantOwnerError(c, model.ErrPrepaidOrderNotFound)
+		return
+	}
+	order, refundedMinor, err := model.RefundPrepaidOrder(tenantID, id, "")
+	if err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"order": order, "refunded_minor": refundedMinor})
 }
 
 func InvalidateTenantRedemption(c *gin.Context) {

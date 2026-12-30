@@ -768,7 +768,15 @@ func (user *User) Insert(inviterId int) error {
 				user.SetSetting(defaultSetting)
 			}
 
-			return tx.Create(user).Error
+			if err := tx.Create(user).Error; err != nil {
+				return err
+			}
+			if inviterId != 0 {
+				if err := RecordReferralRelationshipTx(tx, user.TenantId, inviterId, user.Id, ""); err != nil {
+					return err
+				}
+			}
+			return nil
 		})
 	}); err != nil {
 		return err
@@ -819,7 +827,15 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 			user.SetSetting(defaultSetting)
 		}
 
-		return tx.Create(user).Error
+		if err := tx.Create(user).Error; err != nil {
+			return err
+		}
+		if inviterId != 0 {
+			if err := RecordReferralRelationshipTx(tx, user.TenantId, inviterId, user.Id, ""); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

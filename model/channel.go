@@ -59,6 +59,10 @@ type Channel struct {
 	ChannelInfo ChannelInfo `json:"channel_info" gorm:"type:json"`
 
 	OtherSettings string `json:"settings" gorm:"column:settings"` // 其他设置，存储azure版本等不需要检索的信息，详见dto.ChannelOtherSettings
+	// ProviderTenantId identifies the tenant that supplies this channel.
+	// Every creation path writes the real supplying tenant; access decisions
+	// reject rows whose provider is 0 or unknown.
+	ProviderTenantId int64 `json:"provider_tenant_id" gorm:"not null;index"`
 
 	// cache info
 	Keys []string `json:"-" gorm:"-"`
@@ -566,6 +570,34 @@ func BatchDeleteChannels(ids []int) (int64, error) {
 	return deletedCount, nil
 }
 
+// BeforeSave fills the provider tenant for new platform channels and enforces
+// the compute-center single-enabled-channel rule on every write.
+func (channel *Channel) BeforeSave(tx *gorm.DB) error {
+	if channel.ProviderTenantId == 0 {
+		if platformID := resolvePlatformTenantIdWithTx(tx); platformID > 0 {
+			channel.ProviderTenantId = platformID
+		}
+	}
+	if channel.ProviderTenantId > 0 && channel.Status == common.ChannelStatusEnabled {
+		var tenant Tenant
+		err := tx.Select("id", "type").Where("id = ?", channel.ProviderTenantId).First(&tenant).Error
+		if err == nil && tenant.Type == TenantTypeComputeCenter {
+			var count int64
+			query := tx.Model(&Channel{}).Where("provider_tenant_id = ? AND status = ?", channel.ProviderTenantId, common.ChannelStatusEnabled)
+			if channel.Id > 0 {
+				query = query.Where("id <> ?", channel.Id)
+			}
+			if err := query.Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return ErrChannelSingleEnabled
+			}
+		}
+	}
+	return nil
+}
+
 func (channel *Channel) GetPriority() int64 {
 	if channel.Priority == nil {
 		return 0
@@ -864,6 +896,18 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 	// failure or the re-enable after a test of the key it used, is left to the
 	// periodic channel sync: the keys of busy channels change status often, and
 	// each bump reloads the whole channel cache on every node.
+	if status == common.ChannelStatusEnabled {
+		var ch Channel
+		if err := DB.Select("id", "provider_tenant_id", "status").First(&ch, channelId).Error; err == nil && ch.ProviderTenantId > 0 {
+			if tenant, terr := GetTenantById(ch.ProviderTenantId); terr == nil && tenant.Type == TenantTypeComputeCenter {
+				var count int64
+				if cerr := DB.Model(&Channel{}).Where("provider_tenant_id = ? AND status = ? AND id <> ?", ch.ProviderTenantId, common.ChannelStatusEnabled, channelId).Count(&count).Error; cerr == nil && count > 0 {
+					common.SysLog(common.LogText("refused to enable channel %d: compute center %d already has an enabled channel", channelId, ch.ProviderTenantId))
+					return false
+				}
+			}
+		}
+	}
 	bump := usingKey == "" && status != common.ChannelStatusAutoDisabled
 	// Runs after the ability update deferred below.
 	defer func() {

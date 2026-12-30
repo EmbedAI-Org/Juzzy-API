@@ -102,24 +102,38 @@ func TestSearchRedemptionsFiltersAndPaginates(t *testing.T) {
 
 func setupRedeemFixture(t *testing.T, quota int64) (userId int, key string) {
 	t.Helper()
-	require.NoError(t, DB.AutoMigrate(&Redemption{}))
-	require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(&Redemption{}).Error)
-	t.Cleanup(func() {
-		require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(&Redemption{}).Error)
-		DB.Exec("DELETE FROM users")
-		DB.Exec("DELETE FROM logs")
-	})
+	truncateTables(t)
+	tenantID := platformTenantId.Load()
 
-	user := &User{Username: "redeem-user", Password: "password", Status: common.UserStatusEnabled, Quota: 0}
+	user := &User{TenantId: tenantID, Username: "redeem-user", Password: "password", Status: common.UserStatusEnabled, Quota: 0}
 	require.NoError(t, DB.Create(user).Error)
+
+	order := &MerchantPrepaidOrder{
+		TenantId:          tenantID,
+		TradeNo:           "MP-REDEEM-TEST-" + common.GetRandomString(8),
+		OrderType:         PaymentOrderTypeMerchantPrepaid,
+		Count:             1,
+		UnitAmountMinor:   1,
+		NetCollectedMinor: 1,
+		TotalQuota:        quota,
+		IssuedQuota:       quota,
+		Status:            PrepaidOrderStatusPaid,
+		PaidAt:            common.GetTimestamp(),
+	}
+	require.NoError(t, DB.Create(order).Error)
 
 	key = "10000000000000000000000000000001"
 	redemption := &Redemption{
-		Name:        "redeem-test",
-		Key:         key,
-		Status:      common.RedemptionCodeStatusEnabled,
-		Quota:       quota,
-		CreatedTime: common.GetTimestamp(),
+		TenantId:          tenantID,
+		Name:              "redeem-test",
+		Key:               key,
+		Status:            common.RedemptionCodeStatusEnabled,
+		Quota:             quota,
+		SourceType:        WalletLotSourceMerchantPrepaid,
+		SourceOrderId:     order.Id,
+		NetCollectedMinor: 1,
+		UnitAmountMinor:   1,
+		CreatedTime:       common.GetTimestamp(),
 	}
 	require.NoError(t, DB.Create(redemption).Error)
 	return user.Id, key
@@ -128,9 +142,11 @@ func setupRedeemFixture(t *testing.T, quota int64) (userId int, key string) {
 func TestRedeemCreditsQuotaExactlyOnce(t *testing.T) {
 	userId, key := setupRedeemFixture(t, 500)
 
-	quota, err := Redeem(key, userId)
+	result, err := Redeem(key, userId)
 	require.NoError(t, err)
-	assert.EqualValues(t, 500, quota)
+	assert.EqualValues(t, 500, result.CreditedQuota)
+	assert.EqualValues(t, 500, result.WalletQuota)
+	assert.EqualValues(t, 0, result.RepaidQuota)
 
 	var user User
 	require.NoError(t, DB.First(&user, "id = ?", userId).Error)
@@ -164,8 +180,34 @@ func TestRedeemRejectsWalletOverflow(t *testing.T) {
 	assert.EqualValues(t, common.RedemptionCodeStatusEnabled, redemption.Status)
 }
 
+func TestRedeemRejectsUnpaidPrepaidOrder(t *testing.T) {
+	userId, key := setupRedeemFixture(t, 500)
+	require.NoError(t, DB.Model(&MerchantPrepaidOrder{}).Where("1 = 1").Update("status", PrepaidOrderStatusPending).Error)
+
+	_, err := Redeem(key, userId)
+	require.ErrorIs(t, err, ErrRedeemFailed)
+
+	var user User
+	require.NoError(t, DB.First(&user, "id = ?", userId).Error)
+	assert.Zero(t, user.Quota)
+}
+
+func TestRedeemRejectsCrossTenantCode(t *testing.T) {
+	userId, key := setupRedeemFixture(t, 500)
+	other := Tenant{Code: "other-redeem", Type: TenantTypeDistributor, Name: "Other", Status: TenantStatusEnabled}
+	require.NoError(t, DB.Create(&other).Error)
+	require.NoError(t, DB.Model(&Redemption{}).Where("key = ?", key).Update("tenant_id", other.Id).Error)
+
+	_, err := Redeem(key, userId)
+	require.ErrorIs(t, err, ErrRedeemFailed)
+
+	var user User
+	require.NoError(t, DB.First(&user, "id = ?", userId).Error)
+	assert.Zero(t, user.Quota)
+}
+
 func TestRedemptionQuotaRejectsWalletOverflow(t *testing.T) {
-	setupRedeemFixture(t, 500)
+	_, _ = setupRedeemFixture(t, 500)
 
 	redemption := &Redemption{
 		Name:        "overflow-redemption",

@@ -58,8 +58,26 @@ func redisIPRateLimitKey(mark string, clientIP string) string {
 	return fmt.Sprintf("%s:ip:%s:%s", redisRateLimitNamespace, mark, clientIP)
 }
 
+func redisTenantIPRateLimitKey(tenantID int64, mark string, clientIP string) string {
+	return fmt.Sprintf("%s:tenant:%d:ip:%s:%s", redisRateLimitNamespace, tenantID, mark, clientIP)
+}
+
 func redisUserRateLimitKey(mark string, userID int) string {
 	return fmt.Sprintf("%s:user:%s:%d", redisRateLimitNamespace, mark, userID)
+}
+
+func redisTenantUserRateLimitKey(tenantID int64, mark string, userID int) string {
+	return fmt.Sprintf("%s:tenant:%d:user:%s:%d", redisRateLimitNamespace, tenantID, mark, userID)
+}
+
+func tenantRateLimitID(c *gin.Context) int64 {
+	if c == nil {
+		return 0
+	}
+	if id := EntryTenantID(c); id > 0 {
+		return id
+	}
+	return 0
 }
 
 func redisReplyInteger(value any) (int64, error) {
@@ -164,13 +182,52 @@ func writeRateLimited(c *gin.Context, retryAfterSeconds int64) {
 func rateLimitFactory(maxRequestNum int, duration int64, mark string) func(c *gin.Context) {
 	if common.RedisEnabled {
 		return func(c *gin.Context) {
+			// Keep the global IP bucket first so changing tenant path or
+			// domain can never reset login/security throttling.
 			redisRateLimiter(c, maxRequestNum, duration, mark)
+			if c.IsAborted() {
+				return
+			}
+			if tenantID := tenantRateLimitID(c); tenantID > 0 {
+				redisTenantRateLimiter(c, tenantID, maxRequestNum, duration, mark)
+			}
 		}
 	}
 	// It's safe to call multi times.
 	inMemoryRateLimiter.Init(common.RateLimitKeyExpirationDuration)
 	return func(c *gin.Context) {
 		memoryRateLimiter(c, maxRequestNum, duration, mark)
+		if c.IsAborted() {
+			return
+		}
+		if tenantID := tenantRateLimitID(c); tenantID > 0 {
+			key := fmt.Sprintf("%s:tenant:%d:ip:%s", mark, tenantID, c.ClientIP())
+			if !inMemoryRateLimiter.Request(key, maxRequestNum, duration) {
+				writeRateLimited(c, duration)
+			}
+		}
+	}
+}
+
+func redisTenantRateLimiter(c *gin.Context, tenantID int64, maxRequestNum int, duration int64, mark string) {
+	allowed, _, ttlSeconds, err := redisFixedWindowTake(
+		c.Request.Context(),
+		redisTenantIPRateLimitKey(tenantID, mark, c.ClientIP()),
+		maxRequestNum,
+		duration,
+	)
+	if err != nil {
+		if requestCanceledByClient(c, err) {
+			c.AbortWithStatus(statusClientClosedRequest)
+			return
+		}
+		logger.LogError(c.Request.Context(), common.LogText("tenant rate limit check failed (tenant=%d mark=%s): %v", tenantID, mark, err))
+		c.Status(http.StatusInternalServerError)
+		c.Abort()
+		return
+	}
+	if !allowed {
+		writeRateLimited(c, ttlSeconds)
 	}
 }
 
@@ -241,6 +298,14 @@ func userRateLimitFactory(maxRequestNum int, duration int64, mark string) func(c
 				c.Abort()
 				return
 			}
+			if tenantID := tenantRateLimitID(c); tenantID > 0 {
+				redisTenantRateLimiter(c, tenantID, maxRequestNum, duration, mark)
+				if c.IsAborted() {
+					return
+				}
+				userRedisRateLimiter(c, maxRequestNum, duration, redisTenantUserRateLimitKey(tenantID, mark, userID))
+				return
+			}
 			userRedisRateLimiter(c, maxRequestNum, duration, redisUserRateLimitKey(mark, userID))
 		}
 	}
@@ -253,7 +318,18 @@ func userRateLimitFactory(maxRequestNum int, duration int64, mark string) func(c
 			c.Abort()
 			return
 		}
+		tenantID := tenantRateLimitID(c)
+		if tenantID > 0 {
+			ipKey := fmt.Sprintf("%s:tenant:%d:ip:%s", mark, tenantID, c.ClientIP())
+			if !inMemoryRateLimiter.Request(ipKey, maxRequestNum, duration) {
+				writeRateLimited(c, duration)
+				return
+			}
+		}
 		key := fmt.Sprintf("%s:user:%d", mark, userID)
+		if tenantID > 0 {
+			key = fmt.Sprintf("%s:tenant:%d:user:%d", mark, tenantID, userID)
+		}
 		if !inMemoryRateLimiter.Request(key, maxRequestNum, duration) {
 			writeRateLimited(c, duration)
 			return

@@ -236,8 +236,18 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 		return &mjResp.Response
 	}
 	midjResponse := &mjResp.Response
+	customerTenantID := info.CustomerTenantId
+	if customerTenantID <= 0 {
+		customerTenantID = model.ResolvePlatformTenantId()
+	}
+	providerTenantID := info.ProviderTenantId
+	if providerTenantID <= 0 {
+		providerTenantID = model.ResolvePlatformTenantId()
+	}
 	midjourneyTask := &model.Midjourney{
-		UserId:      info.UserId,
+		UserId:           info.UserId,
+		CustomerTenantId: customerTenantID,
+		ProviderTenantId: providerTenantID,
 		Code:        midjResponse.Code,
 		Action:      constant.MjActionSwapFace,
 		MjId:        midjResponse.Result,
@@ -565,8 +575,18 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 	// 23-队列已满，请稍后再试 {"code":23,"description":"队列已满，请稍后尝试","result":"14001929738841620","properties":{"discordInstanceId":"1118138338562560102"}}
 	// 24-prompt包含敏感词 {"code":24,"description":"可能包含敏感词","properties":{"promptEn":"nude body","bannedWord":"nude"}}
 	// other: 提交错误，description为错误描述
+	mjCustomerTenantID := relayInfo.CustomerTenantId
+	if mjCustomerTenantID <= 0 {
+		mjCustomerTenantID = model.ResolvePlatformTenantId()
+	}
+	mjProviderTenantID := relayInfo.ProviderTenantId
+	if mjProviderTenantID <= 0 {
+		mjProviderTenantID = model.ResolvePlatformTenantId()
+	}
 	midjourneyTask := &model.Midjourney{
-		UserId:      relayInfo.UserId,
+		UserId:           relayInfo.UserId,
+		CustomerTenantId: mjCustomerTenantID,
+		ProviderTenantId: mjProviderTenantID,
 		Code:        midjResponse.Code,
 		Action:      midjRequest.Action,
 		MjId:        midjResponse.Result,

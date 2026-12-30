@@ -26,6 +26,8 @@ func registerTenantOwnerRoutes(apiRouter *gin.RouterGroup) {
 		handlePermissionRoute(tenant, http.MethodGet, "/users", authz.TenantUserRead, controller.GetTenantUsers)
 		handlePermissionRoute(tenant, http.MethodGet, "/redemptions", authz.TenantRedemptionRead, controller.GetTenantRedemptions)
 		handlePermissionRoute(tenant, http.MethodPost, "/redemptions/prepaid-order", authz.TenantRedemptionWrite, controller.CreateTenantPrepaidOrder)
+		handlePermissionRoute(tenant, http.MethodGet, "/redemptions/prepaid-orders", authz.TenantRedemptionRead, controller.GetTenantPrepaidOrders)
+		handlePermissionRoute(tenant, http.MethodPost, "/redemptions/prepaid-orders/:id/refund", authz.TenantRedemptionWrite, controller.RefundTenantPrepaidOrder)
 		handlePermissionRoute(tenant, http.MethodPost, "/redemptions/:id/invalidate", authz.TenantRedemptionWrite, controller.InvalidateTenantRedemption)
 		handlePermissionRoute(tenant, http.MethodGet, "/reports", authz.TenantReportRead, controller.GetTenantReports)
 		handlePermissionRoute(tenant, http.MethodGet, "/channels", authz.ChannelRead, controller.GetTenantChannels)

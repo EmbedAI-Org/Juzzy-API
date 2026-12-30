@@ -270,8 +270,23 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 				t.Run(tc.name, func(t *testing.T) {
 					require.NoError(t, model.UpdateOption("quota_setting.trust_quota_usd", strconv.FormatFloat(tc.threshold, 'f', -1, 64)))
 					require.NoError(t, model.UpdateOption("quota_setting.pre_consume_multiplier", strconv.FormatFloat(tc.multiplier, 'f', -1, 64)))
-					user := model.User{Username: fmt.Sprintf("policy-user-%d", i), Quota: tc.wallet, Group: "default", AffCode: fmt.Sprintf("policy-aff-%d", i)}
+					tenantID := model.ResolvePlatformTenantId()
+					require.Positive(t, tenantID)
+					user := model.User{TenantId: tenantID, Username: fmt.Sprintf("policy-user-%d", i), Group: "default", AffCode: fmt.Sprintf("policy-aff-%d", i)}
 					require.NoError(t, db.Create(&user).Error)
+					if tc.wallet > 0 {
+						_, err := service.CreditWalletWithLot(model.CreditWalletLotRequest{
+							TenantId:          tenantID,
+							UserId:            user.Id,
+							SourceType:        model.WalletLotSourceCustomerPaid,
+							SourceKey:         fmt.Sprintf("test:policy:%d", i),
+							RefType:           "test",
+							NetCollectedMinor: tc.wallet / 5000,
+							IssuedQuota:       tc.wallet,
+							RepayDebt:         true,
+						})
+						require.NoError(t, err)
+					}
 					token := model.Token{UserId: user.Id, Key: fmt.Sprintf("policy-token-%d", i), RemainQuota: tc.token, UnlimitedQuota: tc.unlimited}
 					require.NoError(t, db.Create(&token).Error)
 					ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
