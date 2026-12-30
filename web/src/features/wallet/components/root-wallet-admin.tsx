@@ -357,10 +357,10 @@ export function RootWalletAdmin() {
             {t('Issue manual compensation')}
           </div>
           <div className='flex flex-wrap items-end gap-2'>
-            <div className='space-y-1'>
-              <Label>{t('Tenant')}</Label>
+            <div className='flex flex-col gap-1.5'>
+              <Label className='text-xs leading-4'>{t('Tenant')}</Label>
               <Combobox
-                className='h-9 w-60'
+                className='h-8 w-60'
                 options={tenantOptions}
                 value={compTenant}
                 onValueChange={(value) => {
@@ -377,8 +377,8 @@ export function RootWalletAdmin() {
                 openOnFocus
               />
             </div>
-            <div className='space-y-1'>
-              <Label>{t('User')}</Label>
+            <div className='flex flex-col gap-1.5'>
+              <Label className='text-xs leading-4'>{t('User')}</Label>
               <Combobox<RootUserRow>
                 items={compUsers}
                 value={selectedCompUser}
@@ -420,7 +420,7 @@ export function RootWalletAdmin() {
                 }}
                 isItemEqualToValue={(a, b) => a.id === b.id}
               >
-                <div ref={compUserAnchor} className='h-9 w-56 min-w-0'>
+                <div ref={compUserAnchor} className='h-8 w-56 min-w-0'>
                   <ComboboxInput
                     disabled={!compTenant}
                     onFocus={() => {
@@ -433,7 +433,7 @@ export function RootWalletAdmin() {
                         ? t('Search user by username or ID')
                         : t('Select a tenant first')
                     }
-                    className='h-9 w-full'
+                    className='h-8 w-full'
                   />
                 </div>
                 <ComboboxContent anchor={compUserAnchor}>
@@ -459,26 +459,26 @@ export function RootWalletAdmin() {
                 </ComboboxContent>
               </Combobox>
             </div>
-            <div className='space-y-1'>
-              <Label>{t('Amount (CNY)')}</Label>
+            <div className='flex flex-col gap-1.5'>
+              <Label className='text-xs leading-4'>{t('Amount (CNY)')}</Label>
               <Input
-                className='h-9 w-32'
+                className='h-8 w-32'
                 inputMode='decimal'
                 placeholder='10.00'
                 value={compAmountCny}
                 onChange={(event) => setCompAmountCny(event.target.value)}
               />
             </div>
-            <div className='space-y-1'>
-              <Label>{t('Reason')}</Label>
+            <div className='flex flex-col gap-1.5'>
+              <Label className='text-xs leading-4'>{t('Reason')}</Label>
               <Input
-                className='h-9 w-52'
+                className='h-8 w-52'
                 value={compReason}
                 onChange={(event) => setCompReason(event.target.value)}
               />
             </div>
             <Button
-              className='h-9'
+              className='h-8'
               disabled={compensateMutation.isPending}
               onClick={() => {
                 if (!compTenant || !compUser) {
