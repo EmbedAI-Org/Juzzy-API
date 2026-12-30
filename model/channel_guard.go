@@ -31,6 +31,7 @@ func RegisterChannelInFlight(channelID int) func() {
 	counter.mu.Lock()
 	counter.count++
 	counter.mu.Unlock()
+	releaseLease := registerChannelInFlightLease(channelID)
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -39,6 +40,9 @@ func RegisterChannelInFlight(channelID int) func() {
 				counter.count--
 			}
 			counter.mu.Unlock()
+			if releaseLease != nil {
+				releaseLease()
+			}
 		})
 	}
 }

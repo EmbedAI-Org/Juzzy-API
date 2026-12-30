@@ -27,7 +27,7 @@ func setupPhase05ModelTest(t *testing.T) *phase05Fixture {
 	f := setupPlatformInitTest(t)
 	require.NoError(t, f.db.AutoMigrate(
 		&Model{}, &TenantModel{}, &TenantModelSource{}, &TenantModelPricing{},
-		&Channel{}, &Ability{}, &Task{}, &Log{}, &QuotaData{}, &PerfMetric{},
+		&Channel{}, &ChannelInFlight{}, &Ability{}, &Task{}, &Log{}, &QuotaData{}, &PerfMetric{},
 	))
 	require.NoError(t, InitPlatformData())
 	platformID := GetPlatformTenantId()

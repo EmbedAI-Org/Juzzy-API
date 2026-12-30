@@ -1018,12 +1018,8 @@ func UpdateChannelStatusWithError(channelId int, usingKey string, status int, re
 			if _, terr := lockChannelProviderTx(tx, singleCenterID); terr != nil {
 				return terr
 			}
-			var count int64
-			if cerr := tx.Model(&Channel{}).Where("provider_tenant_id = ? AND status = ? AND id <> ?", singleCenterID, common.ChannelStatusEnabled, channelId).Count(&count).Error; cerr != nil {
+			if cerr := ensureNoOtherEnabledChannelTx(tx, singleCenterID, channelId); cerr != nil {
 				return cerr
-			}
-			if count > 0 {
-				return ErrChannelSingleEnabled
 			}
 			w, werr := updateChannelOtherInfoWithDB(tx, channelId, updateFn)
 			if werr != nil {

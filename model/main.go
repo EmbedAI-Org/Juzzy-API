@@ -339,6 +339,7 @@ func migrateDB() error {
 
 	err := DB.AutoMigrate(
 		&Channel{},
+		&ChannelInFlight{},
 		&Tenant{},
 		&TenantDomain{},
 		&TenantMember{},

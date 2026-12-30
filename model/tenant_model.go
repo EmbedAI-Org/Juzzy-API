@@ -265,7 +265,7 @@ func tenantSourcesTx(tx *gorm.DB, tenant *Tenant, modelName string, autoDispatch
 				ids = append(ids, row.ProviderTenantId)
 			}
 		}
-		return uniqueInt64s(ids), nil
+		return filterActiveProviderSources(tx, ids, tenant.Id)
 	default:
 		var rows []TenantModelSource
 		if err := tx.Where("tenant_id = ? AND model_name = ? AND status = ?", tenant.Id, modelName, TenantModelSourceActive).Find(&rows).Error; err != nil {
@@ -275,8 +275,45 @@ func tenantSourcesTx(tx *gorm.DB, tenant *Tenant, modelName string, autoDispatch
 		for _, row := range rows {
 			ids = append(ids, row.ProviderTenantId)
 		}
-		return uniqueInt64s(ids), nil
+		return filterActiveProviderSources(tx, ids, tenant.Id)
 	}
+}
+
+// filterActiveProviderSources drops external provider tenants that were soft
+// deleted, disabled, or are no longer compute centers. A tenant may still
+// reference itself so platform self-supply remains available.
+func filterActiveProviderSources(tx *gorm.DB, ids []int64, selfID int64) ([]int64, error) {
+	ids = uniqueInt64s(ids)
+	external := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id != selfID {
+			external = append(external, id)
+		}
+	}
+	if len(external) == 0 {
+		return ids, nil
+	}
+	var tenants []Tenant
+	if err := tx.Where("id IN ?", external).Find(&tenants).Error; err != nil {
+		return nil, err
+	}
+	active := make(map[int64]struct{}, len(tenants))
+	for _, t := range tenants {
+		if t.Type == TenantTypeComputeCenter && t.Status == TenantStatusEnabled {
+			active[t.Id] = struct{}{}
+		}
+	}
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id == selfID {
+			out = append(out, id)
+			continue
+		}
+		if _, ok := active[id]; ok {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 func uniqueInt64s(values []int64) []int64 {
@@ -851,15 +888,24 @@ func ValidateChannelProviderAndSingleEnabled(tx *gorm.DB, ch *Channel) error {
 	if ch.Status != common.ChannelStatusEnabled {
 		return nil
 	}
-	var count int64
-	query := tx.Model(&Channel{}).Where("provider_tenant_id = ? AND status = ?", ch.ProviderTenantId, common.ChannelStatusEnabled)
-	if ch.Id > 0 {
-		query = query.Where("id <> ?", ch.Id)
+	return ensureNoOtherEnabledChannelTx(tx, ch.ProviderTenantId, ch.Id)
+}
+
+// ensureNoOtherEnabledChannelTx checks for another enabled channel of the same
+// supplying tenant with a locking read. MySQL's default REPEATABLE READ keeps
+// a pre-lock snapshot for plain SELECTs, so a COUNT after waiting on the
+// tenant row lock would miss a channel committed by the transaction we waited
+// for. A current read (FOR UPDATE) observes the latest committed rows.
+func ensureNoOtherEnabledChannelTx(tx *gorm.DB, providerTenantID int64, excludeChannelID int) error {
+	query := tx.Model(&Channel{}).Where("provider_tenant_id = ? AND status = ?", providerTenantID, common.ChannelStatusEnabled)
+	if excludeChannelID > 0 {
+		query = query.Where("id <> ?", excludeChannelID)
 	}
-	if err := query.Count(&count).Error; err != nil {
+	var enabledIDs []int
+	if err := lockForUpdate(query).Limit(1).Pluck("id", &enabledIDs).Error; err != nil {
 		return err
 	}
-	if count > 0 {
+	if len(enabledIDs) > 0 {
 		return ErrChannelSingleEnabled
 	}
 	return nil
@@ -870,7 +916,14 @@ func channelInFlightCountTx(tx *gorm.DB, channelID int) (int64, error) {
 	if err := tx.Model(&Task{}).Where("channel_id = ? AND status IN ?", channelID, []TaskStatus{TaskStatusNotStart, TaskStatusQueued, TaskStatusSubmitted, TaskStatusInProgress}).Count(&count).Error; err != nil {
 		return 0, err
 	}
-	return count + ChannelInFlightRequestCount(channelID), nil
+	if tx.Migrator() == nil || !tx.Migrator().HasTable(&ChannelInFlight{}) {
+		return count + ChannelInFlightRequestCount(channelID), nil
+	}
+	leased, err := channelInFlightLeaseCountTx(tx, channelID)
+	if err != nil {
+		return 0, err
+	}
+	return count + leased, nil
 }
 
 // guardChannelHardDeleteTx rejects hard deletion of an enabled channel or one
