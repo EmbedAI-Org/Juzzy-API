@@ -368,6 +368,55 @@ func TestConcurrentCreditDebitReconcileNoFalseFreeze(t *testing.T) {
 	assert.False(t, frozen)
 }
 
+func TestListManualCompensationsEnrichesTenantAndUsernames(t *testing.T) {
+	db, tenant, user := setupWalletFundingTestDB(t)
+
+	rootOp := &model.User{
+		TenantId:    tenant.Id,
+		Username:    "root_operator",
+		Password:    "hashed-password-1234",
+		DisplayName: "Root Operator",
+		Role:        common.RoleRootUser,
+		Status:      common.UserStatusEnabled,
+		Quota:       0,
+		AffCode:     "aff_root_op",
+	}
+	require.NoError(t, db.Create(rootOp).Error)
+
+	_, err := model.UpdateCompensationLimitConfig(10_000, 100_000, rootOp.Id)
+	require.NoError(t, err)
+
+	for i := range 3 {
+		_, _, _, err := IssueManualCompensation(model.ManualCompensationRequest{
+			TenantId:       tenant.Id,
+			UserId:         user.Id,
+			Quota:          500_000,
+			Reason:         fmt.Sprintf("comp #%d", i+1),
+			IdempotencyKey: fmt.Sprintf("enrich-key-%d", i+1),
+			OperatorUserId: rootOp.Id,
+		})
+		require.NoError(t, err)
+	}
+
+	items, total, err := model.ListManualCompensations(0, 0, "", 1, 2)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, total)
+	require.Len(t, items, 2)
+	for _, item := range items {
+		assert.Equal(t, tenant.Name, item.TenantName)
+		assert.Equal(t, tenant.Code, item.TenantCode)
+		assert.Equal(t, user.Username, item.Username)
+		assert.Equal(t, rootOp.Username, item.OperatorUsername)
+	}
+
+	page2, total2, err := model.ListManualCompensations(0, 0, "", 2, 2)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, total2)
+	require.Len(t, page2, 1)
+	assert.Equal(t, "comp #1", page2[0].Reason)
+	assert.Equal(t, rootOp.Username, page2[0].OperatorUsername)
+}
+
 func TestDebitAllowDebtSyncsQuotaCacheWithActualWalletDeduction(t *testing.T) {
 	_, tenant, user := setupWalletFundingTestDB(t)
 	_, err := CreditWalletWithLot(model.CreditWalletLotRequest{

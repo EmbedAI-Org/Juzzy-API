@@ -59,6 +59,10 @@ type ManualCompensation struct {
 	FundingLotId       int64  `json:"funding_lot_id" gorm:"not null"`
 	AuditRef           string `json:"audit_ref" gorm:"type:varchar(128)"`
 	CreatedAt          int64  `json:"created_at" gorm:"autoCreateTime;column:created_at"`
+	TenantName         string `json:"tenant_name" gorm:"-"`
+	TenantCode         string `json:"tenant_code" gorm:"-"`
+	Username           string `json:"username" gorm:"-"`
+	OperatorUsername   string `json:"operator_username" gorm:"-"`
 }
 
 func (ManualCompensation) TableName() string {
@@ -440,5 +444,71 @@ func ListManualCompensations(tenantID int64, userID int, month string, page, pag
 	if err := q.Order("id desc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&items).Error; err != nil {
 		return nil, 0, err
 	}
+	if err := enrichManualCompensations(items); err != nil {
+		return nil, 0, err
+	}
 	return items, total, nil
+}
+
+func enrichManualCompensations(items []ManualCompensation) error {
+	if len(items) == 0 || DB == nil {
+		return nil
+	}
+	tenantIDSet := make(map[int64]struct{}, len(items))
+	userIDSet := make(map[int]struct{}, len(items)*2)
+	for _, item := range items {
+		if item.TenantId > 0 {
+			tenantIDSet[item.TenantId] = struct{}{}
+		}
+		if item.UserId > 0 {
+			userIDSet[item.UserId] = struct{}{}
+		}
+		if item.OperatorUserId > 0 {
+			userIDSet[item.OperatorUserId] = struct{}{}
+		}
+	}
+
+	tenantMap := make(map[int64]Tenant, len(tenantIDSet))
+	if len(tenantIDSet) > 0 {
+		tenantIDs := make([]int64, 0, len(tenantIDSet))
+		for id := range tenantIDSet {
+			tenantIDs = append(tenantIDs, id)
+		}
+		var tenants []Tenant
+		if err := DB.Unscoped().Select("id", "name", "code").Where("id IN ?", tenantIDs).Find(&tenants).Error; err != nil {
+			return err
+		}
+		for _, t := range tenants {
+			tenantMap[t.Id] = t
+		}
+	}
+
+	userMap := make(map[int]string, len(userIDSet))
+	if len(userIDSet) > 0 {
+		userIDs := make([]int, 0, len(userIDSet))
+		for id := range userIDSet {
+			userIDs = append(userIDs, id)
+		}
+		var users []User
+		if err := DB.Unscoped().Select("id", "username").Where("id IN ?", userIDs).Find(&users).Error; err != nil {
+			return err
+		}
+		for _, u := range users {
+			userMap[u.Id] = u.Username
+		}
+	}
+
+	for i := range items {
+		if t, ok := tenantMap[items[i].TenantId]; ok {
+			items[i].TenantName = t.Name
+			items[i].TenantCode = t.Code
+		}
+		if uname, ok := userMap[items[i].UserId]; ok {
+			items[i].Username = uname
+		}
+		if opName, ok := userMap[items[i].OperatorUserId]; ok {
+			items[i].OperatorUsername = opName
+		}
+	}
+	return nil
 }
