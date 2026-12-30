@@ -39,6 +39,7 @@ import { listTenants } from '@/features/tenants/api'
 import type { Tenant } from '@/features/tenants/types'
 import { listRootUsers, type RootUserRow } from '@/features/users/root-api'
 import { useDebounce } from '@/hooks/use-debounce'
+import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -54,6 +55,7 @@ import {
 } from '../admin-api'
 
 const QUOTA_PER_MINOR = 5000
+const COMPENSATION_PAGE_SIZE = 10
 const MAX_COMPENSATION_MINOR = Math.floor(
   Number.MAX_SAFE_INTEGER / QUOTA_PER_MINOR
 )
@@ -119,6 +121,7 @@ export function RootWalletAdmin() {
   const [selectedCompUserLabel, setSelectedCompUserLabel] = useState('')
   const [compAmountCny, setCompAmountCny] = useState('')
   const [compReason, setCompReason] = useState('')
+  const [compPage, setCompPage] = useState(1)
   const [reconcileTenant, setReconcileTenant] = useState('')
   const [reconcileUser, setReconcileUser] = useState('')
   const [reconcileResult, setReconcileResult] = useState<string | null>(null)
@@ -178,8 +181,12 @@ export function RootWalletAdmin() {
     enabled: isRoot,
   })
   const compensationsQuery = useQuery({
-    queryKey: ['admin', 'wallet', 'compensations'],
-    queryFn: () => listManualCompensations({ p: 1, page_size: 20 }),
+    queryKey: ['admin', 'wallet', 'compensations', compPage],
+    queryFn: () =>
+      listManualCompensations({
+        p: compPage,
+        page_size: COMPENSATION_PAGE_SIZE,
+      }),
     enabled: isRoot,
   })
   const holdsQuery = useQuery({
@@ -217,6 +224,7 @@ export function RootWalletAdmin() {
       toast.success(t('Compensation issued'))
       setCompAmountCny('')
       setCompReason('')
+      setCompPage(1)
       await refresh()
     },
     onError: (error) => handleServerError(error, t('Operation failed')),
@@ -254,6 +262,11 @@ export function RootWalletAdmin() {
 
   const limits = limitsQuery.data
   const compensations = compensationsQuery.data?.items ?? []
+  const compensationsTotal = compensationsQuery.data?.total ?? 0
+  const compensationsTotalPages = Math.max(
+    1,
+    Math.ceil(compensationsTotal / COMPENSATION_PAGE_SIZE)
+  )
   const holds = holdsQuery.data?.items ?? []
 
   return (
@@ -347,7 +360,7 @@ export function RootWalletAdmin() {
             <div className='space-y-1'>
               <Label>{t('Tenant')}</Label>
               <Combobox
-                className='w-60'
+                className='h-9 w-60'
                 options={tenantOptions}
                 value={compTenant}
                 onValueChange={(value) => {
@@ -407,7 +420,7 @@ export function RootWalletAdmin() {
                 }}
                 isItemEqualToValue={(a, b) => a.id === b.id}
               >
-                <div ref={compUserAnchor} className='w-56 min-w-0'>
+                <div ref={compUserAnchor} className='h-9 w-56 min-w-0'>
                   <ComboboxInput
                     disabled={!compTenant}
                     onFocus={() => {
@@ -420,7 +433,7 @@ export function RootWalletAdmin() {
                         ? t('Search user by username or ID')
                         : t('Select a tenant first')
                     }
-                    className='h-full min-h-8 w-full'
+                    className='h-9 w-full'
                   />
                 </div>
                 <ComboboxContent anchor={compUserAnchor}>
@@ -449,7 +462,7 @@ export function RootWalletAdmin() {
             <div className='space-y-1'>
               <Label>{t('Amount (CNY)')}</Label>
               <Input
-                className='w-32'
+                className='h-9 w-32'
                 inputMode='decimal'
                 placeholder='10.00'
                 value={compAmountCny}
@@ -459,13 +472,13 @@ export function RootWalletAdmin() {
             <div className='space-y-1'>
               <Label>{t('Reason')}</Label>
               <Input
-                className='w-52'
+                className='h-9 w-52'
                 value={compReason}
                 onChange={(event) => setCompReason(event.target.value)}
               />
             </div>
             <Button
-              size='sm'
+              className='h-9'
               disabled={compensateMutation.isPending}
               onClick={() => {
                 if (!compTenant || !compUser) {
@@ -494,24 +507,133 @@ export function RootWalletAdmin() {
             </Button>
           </div>
           {compensations.length > 0 ? (
-            <div className='space-y-1'>
-              {compensations.map((item) => (
-                <div
-                  key={item.id}
-                  className='flex flex-wrap gap-3 rounded-md border px-2 py-1 text-xs'
-                >
-                  <span>
-                    {t('Tenant ID')}: {item.tenant_id}
+            <div className='space-y-2 pt-1'>
+              <div className='overflow-x-auto rounded-md border'>
+                <table className='w-full text-xs'>
+                  <thead>
+                    <tr className='bg-muted/40 text-muted-foreground border-b text-left'>
+                      <th className='px-3 py-2 font-medium'>{t('Time')}</th>
+                      <th className='px-3 py-2 font-medium'>{t('Tenant')}</th>
+                      <th className='px-3 py-2 font-medium'>{t('User')}</th>
+                      <th className='px-3 py-2 text-right font-medium'>
+                        {t('Amount')}
+                      </th>
+                      <th className='px-3 py-2 font-medium'>{t('Reason')}</th>
+                      <th className='px-3 py-2 font-medium'>
+                        {t('Operator')}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className='divide-y'>
+                    {compensations.map((item) => {
+                      const fallbackTenant = tenants.find(
+                        (tenant) => tenant.id === item.tenant_id
+                      )
+                      const tenantName =
+                        item.tenant_name || fallbackTenant?.name || ''
+                      const tenantCode =
+                        item.tenant_code || fallbackTenant?.code || ''
+                      return (
+                        <tr key={item.id}>
+                          <td className='text-muted-foreground whitespace-nowrap px-3 py-2'>
+                            {item.created_at
+                              ? formatTimestampToDate(item.created_at)
+                              : '—'}
+                          </td>
+                          <td className='px-3 py-2'>
+                            {tenantName ? (
+                              <>
+                                <div className='font-medium'>{tenantName}</div>
+                                <div className='text-muted-foreground'>
+                                  {tenantCode
+                                    ? `${tenantCode} (#${item.tenant_id})`
+                                    : `#${item.tenant_id}`}
+                                </div>
+                              </>
+                            ) : (
+                              <span className='font-mono'>
+                                #{item.tenant_id}
+                              </span>
+                            )}
+                          </td>
+                          <td className='px-3 py-2'>
+                            {item.username ? (
+                              <>
+                                <div className='font-medium'>
+                                  {item.username}
+                                </div>
+                                <div className='text-muted-foreground font-mono'>
+                                  #{item.user_id}
+                                </div>
+                              </>
+                            ) : (
+                              <span className='font-mono'>#{item.user_id}</span>
+                            )}
+                          </td>
+                          <td className='whitespace-nowrap px-3 py-2 text-right font-mono font-medium tabular-nums'>
+                            {formatQuotaAsCny(item.quota)}
+                          </td>
+                          <td className='text-muted-foreground max-w-xs break-words px-3 py-2'>
+                            {item.reason || '—'}
+                          </td>
+                          <td className='px-3 py-2'>
+                            {item.operator_username ? (
+                              <>
+                                <div>{item.operator_username}</div>
+                                <div className='text-muted-foreground font-mono'>
+                                  #{item.operator_user_id}
+                                </div>
+                              </>
+                            ) : (
+                              <span className='font-mono'>
+                                #{item.operator_user_id}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {compensationsTotalPages > 1 ? (
+                <div className='flex items-center justify-between gap-2'>
+                  <span className='text-muted-foreground text-xs'>
+                    {t('Total')}: {compensationsTotal}
                   </span>
-                  <span>
-                    {t('User ID')}: {item.user_id}
-                  </span>
-                  <span>
-                    {t('Amount')}: {formatQuotaAsCny(item.quota)}
-                  </span>
-                  <span className='text-muted-foreground'>{item.reason}</span>
+                  <div className='flex items-center gap-2'>
+                    <Button
+                      size='sm'
+                      variant='outline'
+                      disabled={compPage <= 1 || compensationsQuery.isFetching}
+                      onClick={() =>
+                        setCompPage((prev) => Math.max(1, prev - 1))
+                      }
+                    >
+                      {t('Previous')}
+                    </Button>
+                    <span className='text-muted-foreground text-xs'>
+                      {compPage} / {compensationsTotalPages}
+                    </span>
+                    <Button
+                      size='sm'
+                      variant='outline'
+                      disabled={
+                        compPage >= compensationsTotalPages ||
+                        compensationsQuery.isFetching
+                      }
+                      onClick={() =>
+                        setCompPage((prev) =>
+                          Math.min(compensationsTotalPages, prev + 1)
+                        )
+                      }
+                    >
+                      {t('Next')}
+                    </Button>
+                  </div>
                 </div>
-              ))}
+              ) : null}
             </div>
           ) : null}
         </section>

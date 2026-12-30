@@ -29,11 +29,15 @@ export interface CompensationLimitsStatus {
 export interface ManualCompensationRow {
   id: number
   tenant_id: number
+  tenant_name?: string
+  tenant_code?: string
   user_id: number
+  username?: string
   quota: number
   reason: string
   idempotency_key: string
   operator_user_id: number
+  operator_username?: string
   limit_config_version: number
   usage_month: string
   funding_lot_id: number
