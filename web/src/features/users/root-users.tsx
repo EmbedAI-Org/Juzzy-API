@@ -134,6 +134,7 @@ export function RootUsers() {
         <table className='w-full text-sm'>
           <thead>
             <tr className='text-muted-foreground border-b text-left'>
+              <th className='py-2 pr-3'>{t('ID')}</th>
               <th className='py-2 pr-3'>{t('User')}</th>
               <th className='py-2 pr-3'>{t('Tenant')}</th>
               <th className='py-2 pr-3'>{t('Identity')}</th>
@@ -145,6 +146,7 @@ export function RootUsers() {
           <tbody>
             {items.map((user) => (
               <tr key={user.id} className='border-b last:border-0'>
+                <td className='py-2 pr-3 font-mono tabular-nums'>{user.id}</td>
                 <td className='py-2 pr-3'>
                   <div className='font-medium'>{user.username}</div>
                   {user.email ? (
@@ -156,7 +158,8 @@ export function RootUsers() {
                 <td className='py-2 pr-3'>
                   <div>{user.tenant_name || '-'}</div>
                   <div className='text-muted-foreground text-xs'>
-                    {user.tenant_code}
+                    #{user.tenant_id}
+                    {user.tenant_code ? ` · ${user.tenant_code}` : ''}
                     {user.tenant_type
                       ? ` · ${tenantTypeLabel(t, user.tenant_type)}`
                       : ''}
