@@ -24,6 +24,13 @@ func withSchemaMigrationLock(db *gorm.DB, dbType common.DatabaseType, fn func() 
 	if dbType == common.DatabaseTypeSQLite {
 		return withSQLiteSchemaMigrationLock(fn)
 	}
+	// ClickHouse log databases do not expose a session advisory lock. Their
+	// schema migration statements are idempotent and the log database is a
+	// separate, non-financial store, so run them directly instead of failing
+	// startup with an unsupported lock type.
+	if dbType == common.DatabaseTypeClickHouse {
+		return fn()
+	}
 	sqlDB, err := db.DB()
 	if err != nil {
 		return err
