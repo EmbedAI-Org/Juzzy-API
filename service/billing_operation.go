@@ -461,13 +461,22 @@ func PrepareBillingOperationWithProvider(operationID string, actualQuota int64, 
 		if providerID <= 0 {
 			providerID = providerTenantIDForOperation(op, nil)
 		}
+		wasFrozen := strings.TrimSpace(op.RuleSnapshot) != ""
+		if _, freezeErr := FreezeSettlementRuleAtFinalProviderTx(tx, op, providerID, op.CreatedAt); freezeErr != nil {
+			freezeFailure = freezeErr
+			op.FailureReason = freezeErr.Error()
+		}
 		updates := map[string]any{
 			"status":         model.BillingOperationStatusSettling,
 			"actual_quota":   actualQuota,
 			"usage_snapshot": usageSnapshot,
 			"version":        gorm.Expr("version + 1"),
 		}
-		if providerID > 0 && op.ProviderTenantId == nil {
+		if freezeFailure != nil {
+			updates["failure_reason"] = freezeFailure.Error()
+		} else if !wasFrozen && providerID > 0 && (op.ProviderTenantId == nil || *op.ProviderTenantId != providerID) {
+			// Before the terminal rule snapshot is frozen, a retry may switch to
+			// another bookmarked provider; keep provider id and snapshot in sync.
 			updates["provider_tenant_id"] = providerID
 			op.ProviderTenantId = &providerID
 		}
@@ -477,14 +486,6 @@ func PrepareBillingOperationWithProvider(operationID string, actualQuota int64, 
 		op.Status = model.BillingOperationStatusSettling
 		op.ActualQuota = actualQuota
 		op.UsageSnapshot = usageSnapshot
-		if _, freezeErr := FreezeSettlementRuleAtFinalProviderTx(tx, op, providerID, op.CreatedAt); freezeErr != nil {
-			freezeFailure = freezeErr
-			op.FailureReason = freezeErr.Error()
-			_ = tx.Model(&model.BillingOperation{}).Where("id = ?", op.Id).Updates(map[string]any{
-				"failure_reason": freezeErr.Error(),
-				"version":        gorm.Expr("version + 1"),
-			}).Error
-		}
 		out = op
 		return nil
 	})

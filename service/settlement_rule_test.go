@@ -399,3 +399,122 @@ func TestFrozenRuleSnapshotNotReselectedByDifferentProvider(t *testing.T) {
 	assert.Equal(t, ruleB.Id, persisted.RuleId)
 	assert.Equal(t, centerB.Id, persisted.ProviderTenantId)
 }
+
+func TestRetrySwitchProviderFinalizesProjectionAndEntries(t *testing.T) {
+	db, seller, user := setupBillingOperationTestDB(t)
+	centerA := createRevenueTenant(t, db, "switch-center-a", model.TenantTypeComputeCenter)
+	centerB := createRevenueTenant(t, db, "switch-center-b", model.TenantTypeComputeCenter)
+	distributor := createRevenueTenant(t, db, "switch-dist", model.TenantTypeDistributor)
+
+	modelName := "test-model"
+	for _, center := range []*model.Tenant{centerA, centerB} {
+		require.NoError(t, db.Create(&model.TenantModelSource{
+			TenantId: seller.Id, ModelName: modelName, ProviderTenantId: center.Id,
+			Status: model.TenantModelSourceActive,
+		}).Error)
+	}
+	providerA, providerB := centerA.Id, centerB.Id
+	dist := distributor.Id
+	platform := seller.Id
+	seedRevenueScopeRule(t, db, seller.Id, centerA.Id, &modelName, model.TenantSettlementScopeModelProvider, 3, []revenueRuleBeneficiarySpec{
+		{Type: model.TenantSettlementBeneficiaryComputeCenter, TenantID: &providerA, RatioBps: 6000},
+		{Type: model.TenantSettlementBeneficiaryDistributor, TenantID: &dist, RatioBps: 2000},
+		{Type: model.TenantSettlementBeneficiaryPlatform, TenantID: &platform, RatioBps: 2000},
+	})
+	seedRevenueScopeRule(t, db, seller.Id, centerB.Id, &modelName, model.TenantSettlementScopeModelProvider, 3, []revenueRuleBeneficiarySpec{
+		{Type: model.TenantSettlementBeneficiaryComputeCenter, TenantID: &providerB, RatioBps: 7000},
+		{Type: model.TenantSettlementBeneficiaryDistributor, TenantID: &dist, RatioBps: 1000},
+		{Type: model.TenantSettlementBeneficiaryPlatform, TenantID: &platform, RatioBps: 2000},
+	})
+	creditTestWallet(t, seller.Id, user.Id, model.WalletLotSourceManualCompensation, "comp:switch", 0, 50)
+	creditTestWallet(t, seller.Id, user.Id, model.WalletLotSourceCustomerPaid, "paid:switch", 1, 65)
+
+	info := revenueRelayInfo(seller.Id, user.Id, centerA.Id, 100)
+	info.OperationId = "op:switch-e2e"
+	op, _, err := StartBillingOperation(info, 100)
+	require.NoError(t, err)
+	require.NotNil(t, op.ProviderTenantId)
+	require.Equal(t, centerA.Id, *op.ProviderTenantId)
+
+	// Retry routing selects center B before the terminal snapshot is frozen.
+	prepared, freezeErr := PrepareBillingOperationWithProvider(op.OperationId, 120, "", centerB.Id)
+	require.NoError(t, freezeErr)
+	require.NotNil(t, prepared.ProviderTenantId)
+	assert.Equal(t, centerB.Id, *prepared.ProviderTenantId)
+
+	stored, err := model.FindBillingOperation(op.OperationId)
+	require.NoError(t, err)
+	require.NotNil(t, stored.ProviderTenantId)
+	assert.Equal(t, centerB.Id, *stored.ProviderTenantId)
+	snapshot, err := model.DecodeSettlementRuleSnapshot(stored.RuleSnapshot)
+	require.NoError(t, err)
+	assert.Equal(t, centerB.Id, snapshot.ProviderTenantId)
+	require.Len(t, snapshot.Items, 3)
+	ratioByBeneficiary := map[int64]int{}
+	var centerBeneficiary int64
+	for _, item := range snapshot.Items {
+		ratioByBeneficiary[item.BeneficiaryId] = item.RatioBps
+		if item.BeneficiaryType == model.TenantSettlementBeneficiaryComputeCenter {
+			centerBeneficiary = item.BeneficiaryId
+		}
+	}
+	require.NotZero(t, centerBeneficiary)
+	assert.Equal(t, 7000, ratioByBeneficiary[centerBeneficiary])
+
+	// Once frozen, a later provider hint must not rewrite provider or snapshot.
+	again, err := PrepareBillingOperationWithProvider(op.OperationId, 120, "", centerA.Id)
+	require.NoError(t, err)
+	require.NotNil(t, again.ProviderTenantId)
+	assert.Equal(t, centerB.Id, *again.ProviderTenantId)
+
+	finalized, err := FinalizeBillingOperation(op.OperationId)
+	require.NoError(t, err)
+	require.Equal(t, model.BillingOperationStatusFinalized, finalized.Status)
+	assert.EqualValues(t, 5, finalized.FundingGapQuota)
+	assert.EqualValues(t, 65, finalized.CommissionableActualQuota)
+
+	events := listRevenueEvents(t, op.OperationId)
+	require.Len(t, events, 1)
+	assert.Equal(t, centerB.Id, events[0].ProviderTenantId)
+	assert.EqualValues(t, 120, events[0].Amount)
+	assert.EqualValues(t, 65, events[0].CommissionableAmount)
+
+	shares := listRevenueShares(t, events[0].Id)
+	require.Len(t, shares, 3)
+	var shareTotal, centerShare int64
+	for _, share := range shares {
+		assert.Equal(t, ratioByBeneficiary[share.BeneficiaryId], share.RatioBps)
+		shareTotal += share.PayableMicroMinor
+		if share.BeneficiaryId == centerBeneficiary {
+			centerShare = share.PayableMicroMinor
+		}
+	}
+	assert.EqualValues(t, microForQuota(65), shareTotal)
+	assert.EqualValues(t, microForQuota(65)*7000/10000, centerShare)
+
+	entries := listProviderEntries(t, op.OperationId)
+	require.Len(t, entries, 1)
+	comp := entries[0]
+	assert.Equal(t, model.ProviderEntryTypeCompensationCost, comp.EntryType)
+	assert.Equal(t, centerB.Id, comp.ProviderTenantId)
+	assert.Equal(t, centerBeneficiary, comp.BeneficiaryId)
+	assert.Equal(t, 7000, comp.RatioBps)
+	assert.EqualValues(t, microForQuota(50)*7000/10000, comp.AmountMicroMinor)
+
+	// Debt recovery after finalization must also belong to center B and must
+	// not create a second consumption event.
+	_, err = CreditWalletWithLot(model.CreditWalletLotRequest{
+		TenantId: seller.Id, UserId: user.Id,
+		SourceType: model.WalletLotSourceCustomerPaid, SourceKey: "paid:switch:repay",
+		RefType: "topup", RefId: 99, NetCollectedMinor: 1, IssuedQuota: 5, RepayDebt: true,
+	})
+	require.NoError(t, err)
+	entries = listProviderEntries(t, op.OperationId)
+	require.Len(t, entries, 2)
+	recovery := entries[1]
+	assert.Equal(t, model.ProviderEntryTypeDebtRecovery, recovery.EntryType)
+	assert.Equal(t, centerB.Id, recovery.ProviderTenantId)
+	assert.Equal(t, centerBeneficiary, recovery.BeneficiaryId)
+	assert.EqualValues(t, microForQuota(5), recovery.AmountMicroMinor)
+	assert.Len(t, listRevenueEvents(t, op.OperationId), 1)
+}

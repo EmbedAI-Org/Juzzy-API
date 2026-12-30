@@ -7,18 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
-
-func lockBillingRowForUpdate(tx *gorm.DB) *gorm.DB {
-	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
-		return tx
-	}
-	return tx.Clauses(clause.Locking{Strength: "UPDATE"})
-}
 
 var (
 	BillingOutboxLeaseDuration = 30 * time.Second
@@ -63,7 +54,7 @@ func ClaimBillingOutbox(workerID string, lease time.Duration) (*model.BillingOut
 	var claimed *model.BillingOutbox
 	err := model.DB.Transaction(func(tx *gorm.DB) error {
 		var rows []model.BillingOutbox
-		if err := lockBillingRowForUpdate(tx).
+		if err := model.LockForUpdate(tx).
 			Where("(status IN ? AND (next_retry_at IS NULL OR next_retry_at = 0 OR next_retry_at <= ?)) OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?))",
 				[]string{model.BillingOutboxStatusPending, model.BillingOutboxStatusFailed}, now,
 				model.BillingOutboxStatusProjecting, now).
@@ -114,7 +105,7 @@ func ProjectBillingOutbox(outboxID int64, workerID string) error {
 	now := time.Now().Unix()
 	err := model.DB.Transaction(func(tx *gorm.DB) error {
 		var outbox model.BillingOutbox
-		if err := lockBillingRowForUpdate(tx).First(&outbox, outboxID).Error; err != nil {
+		if err := model.LockForUpdate(tx).First(&outbox, outboxID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			}
@@ -273,5 +264,3 @@ func FundingSourceDetailJSON(tx *gorm.DB, op *model.BillingOperation) (string, e
 	}
 	return raw, err
 }
-
-var _ = common.GetTimestamp

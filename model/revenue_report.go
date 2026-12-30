@@ -249,7 +249,7 @@ func revenueSharesReportQuery(scope RevenueReportScope, filter RevenueReportFilt
 		case TenantTypeComputeCenter:
 			q = q.Where("(re.provider_tenant_id = ? OR sb.tenant_id = ?)", scope.TenantID, scope.TenantID)
 		default:
-			q = q.Where("(re.customer_tenant_id = ? OR sb.tenant_id = ?)", scope.TenantID, scope.TenantID)
+			q = q.Where("sb.tenant_id = ?", scope.TenantID)
 		}
 	}
 	if filter.CustomerTenantId > 0 {

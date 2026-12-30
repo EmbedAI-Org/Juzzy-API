@@ -312,16 +312,18 @@ func TestRevenueReportTenantAuthorizationScopes(t *testing.T) {
 
 	shares, err := model.QueryRevenueReport(sellerAScope, model.RevenueReportFilter{View: model.RevenueReportViewShares})
 	require.NoError(t, err)
+	assert.Equal(t, int64(1), shares.Total)
+	assert.Equal(t, int64(1), shares.Summary.ShareCount)
+	assert.EqualValues(t, 4800, shares.Summary.TotalSharePayableMicroMinor)
 	var shareRows []model.RevenueShareReportRow
 	rawShares, err := json.Marshal(shares.Items)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(rawShares, &shareRows))
-	var sellerShareEventIDs []int64
-	for _, row := range shareRows {
-		sellerShareEventIDs = append(sellerShareEventIDs, row.EventId)
-	}
-	assert.Contains(t, sellerShareEventIDs, fx.eventA.Id)
-	assert.NotContains(t, sellerShareEventIDs, fx.eventB.Id)
+	require.Len(t, shareRows, 1)
+	assert.Equal(t, fx.eventA.Id, shareRows[0].EventId)
+	assert.Equal(t, fx.benefSellerA.Id, shareRows[0].BeneficiaryId)
+	assert.Equal(t, 2000, shareRows[0].RatioBps)
+	assert.EqualValues(t, 4800, shareRows[0].PayableMicroMinor)
 
 	// A distributor may not see the provider's internal recovery/compensation ledger.
 	entries, err := model.QueryRevenueReport(sellerAScope, model.RevenueReportFilter{View: model.RevenueReportViewProviderEntries})
@@ -525,7 +527,20 @@ func TestRevenueReportCSVExportPrecisionAndSafety(t *testing.T) {
 		if row[0] == "event" {
 			assert.NotEqual(t, fmt.Sprintf("%d", fx.eventB.Id), row[1])
 		}
+		if row[0] == "share" {
+			assert.Equal(t, "report-ben-seller-a", row[12])
+			assert.Equal(t, "4800", row[26])
+		}
 	}
+
+	// Distributor share export contains only the distributor's own share rows.
+	sellerShareCSV, err := ExportRevenueReportCSV(sellerScope, model.RevenueReportFilter{}, model.RevenueReportViewShares)
+	require.NoError(t, err)
+	sellerShareRows := parseCSV(t, sellerShareCSV)
+	require.Len(t, sellerShareRows, 2)
+	assert.Equal(t, "report-ben-seller-a", sellerShareRows[1][12])
+	assert.Equal(t, "4800", sellerShareRows[1][26])
+	assert.Equal(t, "2000", sellerShareRows[1][28])
 
 	// Root export with the big event included: exact integers and formula-safe text.
 	bigCSV, err := ExportRevenueReportCSV(root, model.RevenueReportFilter{UsagePeriod: "2026-12-31"}, "all")
