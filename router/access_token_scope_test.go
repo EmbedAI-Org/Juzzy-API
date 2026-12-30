@@ -62,8 +62,6 @@ var accessTokenExemptRoutes = []string{
 	"POST /api/waffo-pancake/webhook/:env",
 	"GET /api/user/epay/notify",
 	"POST /api/user/epay/notify",
-	"GET /api/user/epay/notify/prepaid",
-	"POST /api/user/epay/notify/prepaid",
 
 	// API key authentication (TokenAuthReadOnly).
 	"GET /api/usage/token/",

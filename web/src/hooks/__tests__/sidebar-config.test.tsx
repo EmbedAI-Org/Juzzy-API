@@ -362,7 +362,6 @@ describe('stage 03 menu capabilities', () => {
           tenant_brand: { read: true },
           tenant_settings: { read: true },
           tenant_user: { read: true },
-          tenant_redemption: { read: true },
           tenant_report: { read: true },
           tenant_model: { read: true },
           channel: { read: true },

@@ -185,10 +185,6 @@ func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
 		ResourceTenantUser: {
 			ActionRead: true,
 		},
-		ResourceTenantRedemption: {
-			ActionRead:  true,
-			ActionWrite: true,
-		},
 		ResourceTenantReport: {
 			ActionRead: true,
 		},
@@ -242,10 +238,6 @@ func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
 		},
 		ResourceTenantUser: {
 			ActionRead: true,
-		},
-		ResourceTenantRedemption: {
-			ActionRead:  true,
-			ActionWrite: true,
 		},
 		ResourceTenantReport: {
 			ActionRead: true,

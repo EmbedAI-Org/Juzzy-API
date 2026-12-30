@@ -60,10 +60,14 @@ func TestAccountDeletionBlocksPendingPrepaidOrder(t *testing.T) {
 	f := setupAccountIsolation(t)
 	user := &User{Username: "pending-owner", Password: "offlineQA", Status: common.UserStatusEnabled, TenantId: f.tenantA.Id, AffCode: "po"}
 	require.NoError(t, f.db.Create(user).Error)
-	require.NoError(t, f.db.Create(&MerchantPrepaidOrder{
-		TenantId: f.tenantA.Id, OwnerUserId: user.Id, TradeNo: "prepaid-pending-1", Name: "batch", Count: 1,
-		UnitAmountMinor: 100, Status: PrepaidOrderStatusPending,
-	}).Error)
+	require.NoError(t, f.db.Exec(`CREATE TABLE merchant_prepaid_orders (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL,
+		owner_user_id INTEGER NOT NULL DEFAULT 0,
+		status TEXT NOT NULL
+	)`).Error)
+	require.NoError(t, f.db.Exec(`INSERT INTO merchant_prepaid_orders (tenant_id, owner_user_id, status) VALUES (?, ?, ?)`,
+		f.tenantA.Id, user.Id, "pending").Error)
 
 	caller := AccountDeletionCaller{
 		TenantID: user.TenantId, UserID: user.Id, OperatorID: user.Id,

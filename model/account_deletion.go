@@ -206,9 +206,9 @@ func hasBillingHistory(tx *gorm.DB, user *User) (bool, error) {
 			return true, nil
 		}
 	}
-	if tx.Migrator().HasTable(&MerchantPrepaidOrder{}) {
-		if err := tx.Model(&MerchantPrepaidOrder{}).
-			Where("tenant_id = ? AND owner_user_id = ? AND status = ?", user.TenantId, user.Id, PrepaidOrderStatusPending).
+	if tx.Migrator().HasTable("merchant_prepaid_orders") {
+		if err := tx.Table("merchant_prepaid_orders").
+			Where("tenant_id = ? AND owner_user_id = ? AND status = ?", user.TenantId, user.Id, "pending").
 			Count(&count).Error; err != nil {
 			return false, err
 		}

@@ -45,7 +45,7 @@ func setupAdminScopeFixture(t *testing.T) *adminScopeFixture {
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(
 		&model.Tenant{}, &model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{},
-		&model.Option{}, &model.Setup{}, &model.Token{}, &model.Channel{}, &model.Redemption{},
+		&model.Option{}, &model.Setup{}, &model.Token{}, &model.Channel{},
 		&model.Log{}, &model.AuditLog{}, &model.UserAccessToken{}, &model.TenantMember{},
 		&model.TenantDomain{}, &model.TenantSetting{}, &model.TenantOwnerInvitation{},
 		&model.TenantSettlementScope{}, &model.TenantSettlementRule{}, &model.TenantSettlementBeneficiary{},
@@ -129,7 +129,6 @@ func TestOldAdminPlatformOnly(t *testing.T) {
 	// Platform-owned records stay available to platform admins.
 	assert.Equal(t, http.StatusOK, adminScopeRequest(router, http.MethodGet, "/api/user/", adminToken, "").Code)
 	assert.Equal(t, http.StatusOK, adminScopeRequest(router, http.MethodGet, "/api/channel/", adminToken, "").Code)
-	assert.Equal(t, http.StatusOK, adminScopeRequest(router, http.MethodGet, "/api/redemption/", adminToken, "").Code)
 
 	// Global shared metadata and root-only operations reject platform admins.
 	for _, tc := range []struct{ method, path string }{
@@ -142,7 +141,6 @@ func TestOldAdminPlatformOnly(t *testing.T) {
 		{http.MethodDelete, "/api/channel/disabled"},
 		{http.MethodPost, "/api/channel/batch"},
 		{http.MethodPost, "/api/user/topup/complete"},
-		{http.MethodPost, "/api/redemption/"},
 	} {
 		recorder := adminScopeRequest(router, tc.method, tc.path, adminToken, `{}`)
 		assert.Equal(t, http.StatusForbidden, recorder.Code, "%s %s", tc.method, tc.path)
@@ -169,7 +167,6 @@ func TestTenantOwnerCannotUseAdminRoute(t *testing.T) {
 		{http.MethodPost, "/api/user/manage"},
 		{http.MethodGet, "/api/channel/"},
 		{http.MethodDelete, "/api/channel/1"},
-		{http.MethodGet, "/api/redemption/"},
 		{http.MethodGet, "/api/log/"},
 		{http.MethodGet, "/api/data/"},
 		{http.MethodGet, "/api/vendors/"},

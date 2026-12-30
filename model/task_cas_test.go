@@ -81,9 +81,7 @@ func TestMain(m *testing.M) {
 		&CompensationMonthlyUsage{},
 		&CompensationLimitConfig{},
 		&PaymentOrderKey{},
-		&MerchantPrepaidOrder{},
 		&ReferralRelationship{},
-		&Redemption{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
@@ -122,8 +120,6 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM system_tasks")
 		DB.Exec("DELETE FROM referral_relationships")
 		DB.Exec("DELETE FROM payment_order_keys")
-		DB.Exec("DELETE FROM merchant_prepaid_orders")
-		DB.Exec("DELETE FROM redemptions")
 		DB.Exec("DELETE FROM wallet_pending_events")
 		DB.Exec("DELETE FROM wallet_funding_holds")
 		DB.Exec("DELETE FROM wallet_debt_repayments")

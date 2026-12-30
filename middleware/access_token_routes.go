@@ -86,7 +86,6 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/wallet/ledger":                  accessTokenScopeRule("wallet:read"),
 	"GET /api/user/topup/info":                     accessTokenScopeRule("wallet:read"),
 	"GET /api/user/topup/self":                     accessTokenScopeRule("wallet:read"),
-	"POST /api/user/topup":                         accessTokenScopeRule("wallet:write"),
 	"POST /api/user/pay":                           accessTokenScopeRule("wallet:write"),
 	"POST /api/user/amount":                        accessTokenScopeRule("wallet:read"),
 	"POST /api/user/waffo/amount":                  accessTokenScopeRule("wallet:read"),
@@ -200,16 +199,6 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/token/:id":      accessTokenScopeRule("api_key:write"),
 	"POST /api/token/batch":      accessTokenScopeRule("api_key:write"),
 	"POST /api/token/batch/keys": accessTokenScopeRule("api_key:reveal"),
-
-	// router/api-router.go: /api/redemption
-	"GET /api/redemption/":           accessTokenScopeRule("redemption:read"),
-	"GET /api/redemption/search":     accessTokenScopeRule("redemption:read"),
-	"GET /api/redemption/:id":        accessTokenScopeRule("redemption:read"),
-	"POST /api/redemption/":          accessTokenScopeRule("redemption:write"),
-	"POST /api/redemption/batch":     accessTokenScopeRule("redemption:write"),
-	"PUT /api/redemption/":           accessTokenScopeRule("redemption:write"),
-	"DELETE /api/redemption/invalid": accessTokenScopeRule("redemption:write"),
-	"DELETE /api/redemption/:id":     accessTokenScopeRule("redemption:write"),
 
 	// router/api-router.go: /api/audit, /api/log, /api/data
 	"GET /api/audit/self":                       accessTokenScopeRule("usage:read"),

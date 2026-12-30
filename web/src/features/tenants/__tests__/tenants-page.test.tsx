@@ -167,6 +167,101 @@ describe('Tenants admin page', () => {
     )
   })
 
+  it('removes a saved beneficiary and saves the remaining ratios', async () => {
+    const user = userEvent.setup()
+    upsertSettlementRule.mockResolvedValue({})
+    getTenantDetail.mockResolvedValue({
+      tenant: {
+        id: 2,
+        code: 'acme',
+        type: 'distributor',
+        name: 'Acme',
+        platform_name: 'Acme',
+        logo_url: '',
+        status: 0,
+        active_domain_id: null,
+        active_api_domain_id: null,
+        brand_config: '',
+        created_at: 0,
+        updated_at: 0,
+      },
+      domains: [],
+      members: [],
+      default_rule: {
+        scope: {
+          id: 1,
+          tenant_id: 2,
+          rule_type: 'default',
+          scope_key: 'tenant:2:provider:2:default',
+          status: 'active',
+        },
+        rule: {
+          id: 5,
+          scope_id: 1,
+          valid_from: 0,
+          valid_to: null,
+          version: 1,
+          status: 'active',
+          created_at: 0,
+        },
+        items: [
+          {
+            id: 1,
+            rule_id: 5,
+            beneficiary_id: 11,
+            ratio_bps: 5000,
+            sort_order: 0,
+            created_at: 0,
+          },
+          {
+            id: 2,
+            rule_id: 5,
+            beneficiary_id: 12,
+            ratio_bps: 5000,
+            sort_order: 1,
+            created_at: 0,
+          },
+        ],
+        beneficiaries: [
+          {
+            id: 11,
+            type: 'platform',
+            code: 'platform',
+            tenant_id: null,
+            investor_ref: '',
+            status: 'active',
+            created_at: 0,
+          },
+          {
+            id: 12,
+            type: 'distributor',
+            code: 'supply01',
+            tenant_id: 3,
+            investor_ref: '',
+            status: 'active',
+            created_at: 0,
+          },
+        ],
+      },
+    })
+    renderTenants()
+    await user.click(await screen.findByText('Acme'))
+    await screen.findByText(/supply01/)
+    await user.click(screen.getByRole('button', { name: 'Remove supply01' }))
+    expect(screen.queryByText(/supply01/)).toBeNull()
+    const ratioInput = screen.getByLabelText('Ratio (bps) platform')
+    await user.clear(ratioInput)
+    await user.type(ratioInput, '10000')
+    await user.click(
+      screen.getByRole('button', { name: 'Save settlement rule' })
+    )
+    await waitFor(() =>
+      expect(upsertSettlementRule).toHaveBeenCalledWith(2, {
+        items: [{ beneficiary_id: 11, ratio_bps: 10000 }],
+      })
+    )
+  })
+
   it('creates an owner account with username and password', async () => {
     const user = userEvent.setup()
     createTenantOwner.mockResolvedValue({})

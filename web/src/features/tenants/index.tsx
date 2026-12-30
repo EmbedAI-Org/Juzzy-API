@@ -206,6 +206,9 @@ export function Tenants() {
   const [newBeneficiaries, setNewBeneficiaries] = useState<
     NewBeneficiaryRow[]
   >([])
+  const [removedBeneficiaryIds, setRemovedBeneficiaryIds] = useState<number[]>(
+    []
+  )
 
   const tenantsQuery = useQuery({
     queryKey: TENANTS_QUERY_KEY,
@@ -240,6 +243,13 @@ export function Tenants() {
     .join(',')
   const existingBeneficiaryCount =
     detail?.default_rule?.beneficiaries?.length ?? 0
+  const visibleBeneficiaries = useMemo(
+    () =>
+      (detail?.default_rule?.beneficiaries ?? []).filter(
+        (beneficiary) => !removedBeneficiaryIds.includes(beneficiary.id)
+      ),
+    [detail?.default_rule?.beneficiaries, removedBeneficiaryIds]
+  )
 
   useEffect(() => {
     if (!detail) return
@@ -301,14 +311,18 @@ export function Tenants() {
 
   const settlementSum = useMemo(() => {
     let sum = 0
-    for (const beneficiary of detail?.default_rule?.beneficiaries ?? []) {
+    for (const beneficiary of visibleBeneficiaries) {
       sum += toBps(ratios[beneficiary.id])
     }
     for (const row of newBeneficiaries) {
       sum += toBps(row.ratio)
     }
     return sum
-  }, [detail?.default_rule?.beneficiaries, ratios, newBeneficiaries])
+  }, [visibleBeneficiaries, ratios, newBeneficiaries])
+
+  const removeExistingBeneficiary = (id: number) => {
+    setRemovedBeneficiaryIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+  }
 
   const handleSelect = (id: number) => {
     setSelectedId(id)
@@ -318,6 +332,7 @@ export function Tenants() {
     setOwnerCreated(false)
     setRatios({})
     setNewBeneficiaries([])
+    setRemovedBeneficiaryIds([])
     setPendingRemoveOwner(null)
     setPlatformBrand({})
     setPlatformBrandError('')
@@ -494,8 +509,7 @@ export function Tenants() {
 
   const handleSaveSettlementRule = async () => {
     if (!detail) return
-    const beneficiaries = detail.default_rule?.beneficiaries ?? []
-    const items: SettlementRuleItemPayload[] = beneficiaries.map(
+    const items: SettlementRuleItemPayload[] = visibleBeneficiaries.map(
       (beneficiary) => ({
         beneficiary_id: beneficiary.id,
         ratio_bps: toBps(ratios[beneficiary.id]),
@@ -517,6 +531,7 @@ export function Tenants() {
         upsertSettlementRule(detail.tenant.id, { items: parsed.data.items })
       )
       await refreshAll(detail.tenant.id)
+      setRemovedBeneficiaryIds([])
       toast.success(t('Settlement rule saved'))
     } catch {
       /* handled */
@@ -956,33 +971,41 @@ export function Tenants() {
                     <CardTitle>{t('Default Settlement Rule')}</CardTitle>
                   </CardHeader>
                   <CardContent className='space-y-3'>
-                    {(detail.default_rule?.beneficiaries ?? []).map(
-                      (beneficiary) => (
-                        <div
-                          key={`existing-${beneficiary.id}`}
-                          className='flex items-center justify-between gap-3'
+                    {visibleBeneficiaries.map((beneficiary) => (
+                      <div
+                        key={`existing-${beneficiary.id}`}
+                        className='flex items-center gap-2'
+                      >
+                        <span className='min-w-0 flex-1 truncate text-sm'>
+                          {beneficiaryTypeLabel(t, beneficiary.type)} ·{' '}
+                          {beneficiary.code}
+                        </span>
+                        <Input
+                          className='h-8 w-28'
+                          type='number'
+                          min={0}
+                          max={10000}
+                          aria-label={`${t('Ratio (bps)')} ${beneficiary.code}`}
+                          value={ratios[beneficiary.id] ?? '0'}
+                          onChange={(event) =>
+                            setRatios((prev) => ({
+                              ...prev,
+                              [beneficiary.id]: event.target.value,
+                            }))
+                          }
+                        />
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          aria-label={`${t('Remove')} ${beneficiary.code}`}
+                          onClick={() =>
+                            removeExistingBeneficiary(beneficiary.id)
+                          }
                         >
-                          <span className='min-w-0 truncate text-sm'>
-                            {beneficiaryTypeLabel(t, beneficiary.type)} ·{' '}
-                            {beneficiary.code}
-                          </span>
-                          <Input
-                            className='h-8 w-28'
-                            type='number'
-                            min={0}
-                            max={10000}
-                            aria-label={`${t('Ratio (bps)')} ${beneficiary.code}`}
-                            value={ratios[beneficiary.id] ?? '0'}
-                            onChange={(event) =>
-                              setRatios((prev) => ({
-                                ...prev,
-                                [beneficiary.id]: event.target.value,
-                              }))
-                            }
-                          />
-                        </div>
-                      )
-                    )}
+                          {t('Remove')}
+                        </Button>
+                      </div>
+                    ))}
                     {newBeneficiaries.map((row) => (
                       <div
                         key={`new-${row.key}`}

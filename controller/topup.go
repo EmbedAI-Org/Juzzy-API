@@ -82,7 +82,7 @@ func GetTopUpInfo(c *gin.Context) {
 		"enable_online_topup":              isEpayTopUpEnabled(),
 		"enable_waffo_topup":               enableWaffo,
 		"enable_waffo_pancake_topup":       enableWaffoPancake,
-		"enable_redemption":                complianceConfirmed,
+		"enable_redemption":                false,
 		"payment_compliance_confirmed":     complianceConfirmed,
 		"payment_compliance_terms_version": operation_setting.CurrentComplianceTermsVersion,
 		"waffo_pay_methods": func() any {
@@ -682,60 +682,4 @@ func epayMoneyToMinor(money string) (int64, error) {
 		return 0, errors.New("payment amount is invalid")
 	}
 	return value, nil
-}
-
-// EpayPrepaidNotify is the dedicated signed callback for merchant prepaid
-// redemption orders. The order type is fixed by this route, never guessed from
-// the trade number text.
-func EpayPrepaidNotify(c *gin.Context) {
-	if !isEpayWebhookEnabled() {
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-	var params map[string]string
-	if c.Request.Method == "POST" {
-		if err := c.Request.ParseForm(); err != nil {
-			_, _ = c.Writer.Write([]byte("fail"))
-			return
-		}
-		params = lo.Reduce(lo.Keys(c.Request.PostForm), func(r map[string]string, t string, i int) map[string]string {
-			r[t] = c.Request.PostForm.Get(t)
-			return r
-		}, map[string]string{})
-	} else {
-		params = lo.Reduce(lo.Keys(c.Request.URL.Query()), func(r map[string]string, t string, i int) map[string]string {
-			r[t] = c.Request.URL.Query().Get(t)
-			return r
-		}, map[string]string{})
-	}
-	if len(params) == 0 {
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-	client := GetEpayClient()
-	if client == nil {
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-	verifyInfo, err := client.Verify(params)
-	if err != nil || !verifyInfo.VerifyStatus || !epayCallbackPartnerMatches(client, params) {
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-	if verifyInfo.TradeStatus != epay.StatusTradeSuccess {
-		_, _ = c.Writer.Write([]byte("success"))
-		return
-	}
-	verifiedMinor, amountErr := epayMoneyToMinor(verifyInfo.Money)
-	if amountErr != nil {
-		logger.LogWarn(c.Request.Context(), common.LogText("Epay prepaid callback money invalid trade_no=%s money=%q error=%q", verifyInfo.ServiceTradeNo, verifyInfo.Money, amountErr.Error()))
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-	if _, err := model.CompleteMerchantPrepaidOrder(model.PaymentOrderTypeMerchantPrepaid, verifyInfo.ServiceTradeNo, model.PaymentProviderEpay, verifiedMinor, verifyInfo.Type); err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Epay prepaid callback failed trade_no=%s error=%q", verifyInfo.ServiceTradeNo, err.Error()))
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-	_, _ = c.Writer.Write([]byte("success"))
 }
