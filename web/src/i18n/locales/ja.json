@@ -8072,6 +8072,25 @@
     "Wallet administration (Root)": "ウォレット管理（Root）",
     "Wallet holds": "ウォレット保留",
     "minor units": "最小通貨単位",
-    "This API key has no quota limit. Requests still require available wallet quota.": "このAPIキーに上限はありませんが、リクエストにはウォレット残高が必要です。"
+    "This API key has no quota limit. Requests still require available wallet quota.": "このAPIキーに上限はありませんが、リクエストにはウォレット残高が必要です。",
+    "Pending payment": "支払い待ち",
+    "Paid": "支払い済み",
+    "Refunded": "返金済み",
+    "Partially refunded": "一部返金",
+    "Prepaid order created": "前払い注文を作成しました",
+    "Create prepaid order failed": "前払い注文の作成に失敗しました",
+    "Prepaid order refunded": "前払い注文を返金しました",
+    "Refund prepaid order failed": "前払い注文の返金に失敗しました",
+    "No prepaid orders": "前払い注文はありません",
+    "Unit price": "単価",
+    "Prepaid order name": "前払い注文名",
+    "Unit price (CNY)": "単価（人民元）",
+    "Expiration time (optional)": "有効期限（任意）",
+    "Payment method": "支払い方法",
+    "No payment methods available": "利用可能な支払い方法がありません",
+    "Create prepaid order": "前払い注文を作成",
+    "Prepaid Orders": "前払い注文",
+    "Usage Deduction": "利用量の差し引き",
+    "Local playground session: real sending is enabled in a later phase": "現在はローカルセッションです。実際の送信は後のフェーズで有効になります"
   }
 }

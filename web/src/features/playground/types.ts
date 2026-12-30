@@ -152,6 +152,20 @@ export interface ModelOption {
   value: string
 }
 
+export interface PlaygroundModelSnapshot {
+  model: string
+  display_name?: string
+  status?: string
+  center?: string
+  snapshot_at?: number
+}
+
+export interface PlaygroundSession {
+  conversation_id: string
+  model_snapshot?: PlaygroundModelSnapshot
+  updated_at?: number
+}
+
 export interface GroupOption {
   label: string
   value: string

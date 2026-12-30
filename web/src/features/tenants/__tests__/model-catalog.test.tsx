@@ -3,7 +3,8 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { TenantModelCatalog, tenantModelStatusLabel } from '../model-catalog'
+import { tenantModelStatusLabel } from '../labels'
+import { TenantModelCatalog } from '../model-catalog'
 import type { TenantModelRow } from '../types'
 
 const getTenantModels = vi.fn()
@@ -73,9 +74,7 @@ afterEach(() => {
 })
 
 function renderCatalog(ui: React.ReactNode) {
-  return render(
-    <QueryClientProvider client={client}>{ui}</QueryClientProvider>
-  )
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
 }
 
 describe('TenantModelCatalog', () => {
@@ -166,8 +165,10 @@ describe('TenantModelCatalog', () => {
       })
     )
 
-    const providerInput = screen.getByText('Provider tenant ID')
-      .parentElement!.querySelector('input')!
+    const providerInput = screen
+      .getByText('Provider tenant ID')
+      .parentElement?.querySelector('input')
+    if (!providerInput) throw new Error('provider input not found')
     await user.type(providerInput, '15')
     await user.click(screen.getByRole('button', { name: 'Authorize source' }))
     await waitFor(() =>

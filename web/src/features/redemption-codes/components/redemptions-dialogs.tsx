@@ -27,7 +27,7 @@ export function RedemptionsDialogs() {
   return (
     <>
       <RedemptionsMutateDrawer
-        open={open === 'create' || isUpdate}
+        open={isUpdate}
         onOpenChange={(isOpen) => !isOpen && setOpen(null)}
         currentRow={isUpdate ? currentRow || undefined : undefined}
       />

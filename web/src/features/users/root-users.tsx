@@ -33,11 +33,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { handleServerError } from '@/lib/handle-server-error'
-
 import { listTenants } from '@/features/tenants/api'
-import type { Tenant } from '@/features/tenants/types'
 import { tenantTypeLabel } from '@/features/tenants/labels'
+import type { Tenant } from '@/features/tenants/types'
+import { handleServerError } from '@/lib/handle-server-error'
 
 import {
   listRootUsers,
@@ -117,6 +116,95 @@ export function RootUsers() {
   const total = listQuery.data?.total ?? 0
   const pageSize = 20
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
+
+  const renderUserList = () => {
+    if (listQuery.isLoading) {
+      return <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
+    }
+    if (listQuery.isError) {
+      return (
+        <p className='text-destructive text-sm'>{t('Failed to load users')}</p>
+      )
+    }
+    if (items.length === 0) {
+      return <p className='text-muted-foreground text-sm'>{t('No users')}</p>
+    }
+    return (
+      <div className='overflow-x-auto'>
+        <table className='w-full text-sm'>
+          <thead>
+            <tr className='text-muted-foreground border-b text-left'>
+              <th className='py-2 pr-3'>{t('User')}</th>
+              <th className='py-2 pr-3'>{t('Tenant')}</th>
+              <th className='py-2 pr-3'>{t('Identity')}</th>
+              <th className='py-2 pr-3'>{t('Status')}</th>
+              <th className='py-2 pr-3'>{t('Balance')}</th>
+              <th className='py-2'>{t('Actions')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((user) => (
+              <tr key={user.id} className='border-b last:border-0'>
+                <td className='py-2 pr-3'>
+                  <div className='font-medium'>{user.username}</div>
+                  {user.email ? (
+                    <div className='text-muted-foreground text-xs'>
+                      {user.email}
+                    </div>
+                  ) : null}
+                </td>
+                <td className='py-2 pr-3'>
+                  <div>{user.tenant_name || '-'}</div>
+                  <div className='text-muted-foreground text-xs'>
+                    {user.tenant_code}
+                    {user.tenant_type
+                      ? ` · ${tenantTypeLabel(t, user.tenant_type)}`
+                      : ''}
+                  </div>
+                </td>
+                <td className='py-2 pr-3'>
+                  <Badge variant='outline'>{identityLabel(t, user)}</Badge>
+                </td>
+                <td className='py-2 pr-3'>
+                  <Badge variant={user.status === 1 ? 'secondary' : 'outline'}>
+                    {statusLabel(t, user.status)}
+                  </Badge>
+                </td>
+                <td className='py-2 pr-3'>{user.quota}</td>
+                <td className='py-2'>
+                  <div className='flex flex-wrap gap-1'>
+                    <Button
+                      size='sm'
+                      variant='outline'
+                      disabled={statusMutation.isPending}
+                      onClick={() =>
+                        statusMutation.mutate({
+                          id: user.id,
+                          status: user.status === 1 ? 2 : 1,
+                        })
+                      }
+                    >
+                      {user.status === 1 ? t('Disable') : t('Enable')}
+                    </Button>
+                    <Button
+                      size='sm'
+                      variant='outline'
+                      onClick={() => {
+                        setResetTarget(user)
+                        setNewPassword('')
+                      }}
+                    >
+                      {t('Reset password')}
+                    </Button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )
+  }
 
   return (
     <Card>
@@ -237,91 +325,7 @@ export function RootUsers() {
           </div>
         ) : null}
 
-        {listQuery.isLoading ? (
-          <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
-        ) : listQuery.isError ? (
-          <p className='text-destructive text-sm'>{t('Failed to load users')}</p>
-        ) : items.length === 0 ? (
-          <p className='text-muted-foreground text-sm'>{t('No users')}</p>
-        ) : (
-          <div className='overflow-x-auto'>
-            <table className='w-full text-sm'>
-              <thead>
-                <tr className='text-muted-foreground border-b text-left'>
-                  <th className='py-2 pr-3'>{t('User')}</th>
-                  <th className='py-2 pr-3'>{t('Tenant')}</th>
-                  <th className='py-2 pr-3'>{t('Identity')}</th>
-                  <th className='py-2 pr-3'>{t('Status')}</th>
-                  <th className='py-2 pr-3'>{t('Balance')}</th>
-                  <th className='py-2'>{t('Actions')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((user) => (
-                  <tr key={user.id} className='border-b last:border-0'>
-                    <td className='py-2 pr-3'>
-                      <div className='font-medium'>{user.username}</div>
-                      {user.email ? (
-                        <div className='text-muted-foreground text-xs'>
-                          {user.email}
-                        </div>
-                      ) : null}
-                    </td>
-                    <td className='py-2 pr-3'>
-                      <div>{user.tenant_name || '-'}</div>
-                      <div className='text-muted-foreground text-xs'>
-                        {user.tenant_code}
-                        {user.tenant_type
-                          ? ` · ${tenantTypeLabel(t, user.tenant_type)}`
-                          : ''}
-                      </div>
-                    </td>
-                    <td className='py-2 pr-3'>
-                      <Badge variant='outline'>
-                        {identityLabel(t, user)}
-                      </Badge>
-                    </td>
-                    <td className='py-2 pr-3'>
-                      <Badge
-                        variant={user.status === 1 ? 'secondary' : 'outline'}
-                      >
-                        {statusLabel(t, user.status)}
-                      </Badge>
-                    </td>
-                    <td className='py-2 pr-3'>{user.quota}</td>
-                    <td className='py-2'>
-                      <div className='flex flex-wrap gap-1'>
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          disabled={statusMutation.isPending}
-                          onClick={() =>
-                            statusMutation.mutate({
-                              id: user.id,
-                              status: user.status === 1 ? 2 : 1,
-                            })
-                          }
-                        >
-                          {user.status === 1 ? t('Disable') : t('Enable')}
-                        </Button>
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          onClick={() => {
-                            setResetTarget(user)
-                            setNewPassword('')
-                          }}
-                        >
-                          {t('Reset password')}
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {renderUserList()}
 
         {pageCount > 1 ? (
           <div className='flex items-center gap-2'>

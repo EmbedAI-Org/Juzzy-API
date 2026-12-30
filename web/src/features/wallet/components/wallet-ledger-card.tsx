@@ -72,9 +72,16 @@ function getActionTypeLabel(
     case 'repay':
       return t('Auto Debt Offset')
     case 'refund':
+    case 'settle_refund':
+    case 'payment_reversal':
       return t('Refund')
+    case 'reserve':
+    case 'settle_debit':
+      return t('Usage Deduction')
     case 'writeoff':
       return t('Write-off')
+    case 'repay_debt':
+      return t('Auto Debt Offset')
     default:
       return actionType || t('Credit')
   }
@@ -91,6 +98,121 @@ export function WalletLedgerCard({
 }: WalletLedgerCardProps) {
   const { t } = useTranslation()
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
+
+  const renderLedgerBody = () => {
+    if (loading) {
+      return (
+        <div className='space-y-2'>
+          {Array.from(
+            { length: 4 },
+            (_, index) => `ledger-skeleton-${index}`
+          ).map((key) => (
+            <Skeleton key={key} className='h-12 w-full' />
+          ))}
+        </div>
+      )
+    }
+
+    if (items.length === 0) {
+      return (
+        <p className='text-muted-foreground py-4 text-center text-sm'>
+          {t('No funding ledger entries yet')}
+        </p>
+      )
+    }
+
+    return (
+      <div className='space-y-2'>
+        <div className='overflow-x-auto rounded-md border'>
+          <table className='w-full text-sm'>
+            <thead>
+              <tr className='bg-muted/40 text-muted-foreground border-b text-xs'>
+                <th className='px-3 py-2 text-left font-medium'>{t('Type')}</th>
+                <th className='px-3 py-2 text-left font-medium'>
+                  {t('Source')}
+                </th>
+                <th className='px-3 py-2 text-right font-medium'>
+                  {t('Credited')}
+                </th>
+                <th className='px-3 py-2 text-right font-medium'>
+                  {t('Auto Debt Offset')}
+                </th>
+                <th className='px-3 py-2 text-right font-medium'>
+                  {t('Wallet Net')}
+                </th>
+                <th className='px-3 py-2 text-left font-medium'>{t('Time')}</th>
+              </tr>
+            </thead>
+            <tbody className='divide-y'>
+              {items.map((entry) => {
+                const quotaDelta = entry.quota_delta
+                const credited =
+                  entry.credited_quota ??
+                  entry.amount_quota ??
+                  entry.quota ??
+                  (quotaDelta !== undefined ? Math.max(0, quotaDelta) : 0)
+                const repaid = entry.repaid_quota ?? 0
+                const walletNet =
+                  entry.wallet_quota ??
+                  quotaDelta ??
+                  Math.max(0, credited - repaid)
+                return (
+                  <tr key={entry.id}>
+                    <td className='px-3 py-2 font-medium'>
+                      {getActionTypeLabel(entry.action_type, t)}
+                    </td>
+                    <td className='px-3 py-2'>
+                      <Badge variant='outline'>
+                        {getSourceTypeLabel(entry.source_type, t)}
+                      </Badge>
+                    </td>
+                    <td className='px-3 py-2 text-right font-mono tabular-nums'>
+                      {formatQuota(credited)}
+                    </td>
+                    <td className='px-3 py-2 text-right font-mono tabular-nums'>
+                      {repaid > 0 ? formatQuota(repaid) : '—'}
+                    </td>
+                    <td className='px-3 py-2 text-right font-mono font-medium tabular-nums'>
+                      {formatQuota(walletNet)}
+                    </td>
+                    <td className='text-muted-foreground px-3 py-2 text-xs'>
+                      {entry.created_at
+                        ? formatTimestampToDate(entry.created_at)
+                        : '—'}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {totalPages > 1 && (
+          <div className='flex items-center justify-end gap-2'>
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={page <= 1}
+              onClick={() => onPageChange(page - 1)}
+            >
+              {t('Previous')}
+            </Button>
+            <span className='text-muted-foreground text-xs'>
+              {page} / {totalPages}
+            </span>
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={page >= totalPages}
+              onClick={() => onPageChange(page + 1)}
+            >
+              {t('Next')}
+            </Button>
+          </div>
+        )}
+      </div>
+    )
+  }
 
   return (
     <TitledCard
@@ -137,110 +259,7 @@ export function WalletLedgerCard({
         </div>
       )}
 
-      {loading ? (
-        <div className='space-y-2'>
-          {Array.from({ length: 4 }, (_, index) => `ledger-skeleton-${index}`).map(
-            (key) => (
-              <Skeleton key={key} className='h-12 w-full' />
-            )
-          )}
-        </div>
-      ) : items.length === 0 ? (
-        <p className='text-muted-foreground py-4 text-center text-sm'>
-          {t('No funding ledger entries yet')}
-        </p>
-      ) : (
-        <div className='space-y-2'>
-          <div className='overflow-x-auto rounded-md border'>
-            <table className='w-full text-sm'>
-              <thead>
-                <tr className='bg-muted/40 text-muted-foreground border-b text-xs'>
-                  <th className='px-3 py-2 text-left font-medium'>
-                    {t('Type')}
-                  </th>
-                  <th className='px-3 py-2 text-left font-medium'>
-                    {t('Source')}
-                  </th>
-                  <th className='px-3 py-2 text-right font-medium'>
-                    {t('Credited')}
-                  </th>
-                  <th className='px-3 py-2 text-right font-medium'>
-                    {t('Auto Debt Offset')}
-                  </th>
-                  <th className='px-3 py-2 text-right font-medium'>
-                    {t('Wallet Net')}
-                  </th>
-                  <th className='px-3 py-2 text-left font-medium'>
-                    {t('Time')}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className='divide-y'>
-                {items.map((entry) => {
-                  const credited =
-                    entry.credited_quota ??
-                    entry.amount_quota ??
-                    entry.quota ??
-                    0
-                  const repaid = entry.repaid_quota ?? 0
-                  const walletNet =
-                    entry.wallet_quota ?? Math.max(0, credited - repaid)
-                  return (
-                    <tr key={entry.id}>
-                      <td className='px-3 py-2 font-medium'>
-                        {getActionTypeLabel(entry.action_type, t)}
-                      </td>
-                      <td className='px-3 py-2'>
-                        <Badge variant='outline'>
-                          {getSourceTypeLabel(entry.source_type, t)}
-                        </Badge>
-                      </td>
-                      <td className='px-3 py-2 text-right font-mono tabular-nums'>
-                        {formatQuota(credited)}
-                      </td>
-                      <td className='px-3 py-2 text-right font-mono tabular-nums'>
-                        {repaid > 0 ? formatQuota(repaid) : '—'}
-                      </td>
-                      <td className='px-3 py-2 text-right font-mono font-medium tabular-nums'>
-                        {formatQuota(walletNet)}
-                      </td>
-                      <td className='text-muted-foreground px-3 py-2 text-xs'>
-                        {entry.created_at
-                          ? formatTimestampToDate(entry.created_at)
-                          : '—'}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {totalPages > 1 && (
-            <div className='flex items-center justify-end gap-2'>
-              <Button
-                size='sm'
-                variant='outline'
-                disabled={page <= 1}
-                onClick={() => onPageChange(page - 1)}
-              >
-                {t('Previous')}
-              </Button>
-              <span className='text-muted-foreground text-xs'>
-                {page} / {totalPages}
-              </span>
-              <Button
-                size='sm'
-                variant='outline'
-                disabled={page >= totalPages}
-                onClick={() => onPageChange(page + 1)}
-              >
-                {t('Next')}
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
+      {renderLedgerBody()}
     </TitledCard>
   )
 }

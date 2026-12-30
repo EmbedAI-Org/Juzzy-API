@@ -8072,6 +8072,25 @@
     "Wallet administration (Root)": "Wallet administration (Root)",
     "Wallet holds": "Wallet holds",
     "minor units": "minor units",
-    "This API key has no quota limit. Requests still require available wallet quota.": "This API key has no quota limit. Requests still require available wallet quota."
+    "This API key has no quota limit. Requests still require available wallet quota.": "This API key has no quota limit. Requests still require available wallet quota.",
+    "Pending payment": "Pending payment",
+    "Paid": "Paid",
+    "Refunded": "Refunded",
+    "Partially refunded": "Partially refunded",
+    "Prepaid order created": "Prepaid order created",
+    "Create prepaid order failed": "Create prepaid order failed",
+    "Prepaid order refunded": "Prepaid order refunded",
+    "Refund prepaid order failed": "Refund prepaid order failed",
+    "No prepaid orders": "No prepaid orders",
+    "Unit price": "Unit price",
+    "Prepaid order name": "Prepaid order name",
+    "Unit price (CNY)": "Unit price (CNY)",
+    "Expiration time (optional)": "Expiration time (optional)",
+    "Payment method": "Payment method",
+    "No payment methods available": "No payment methods available",
+    "Create prepaid order": "Create prepaid order",
+    "Prepaid Orders": "Prepaid Orders",
+    "Usage Deduction": "Usage Deduction",
+    "Local playground session: real sending is enabled in a later phase": "Local playground session: real sending is enabled in a later phase"
   }
 }

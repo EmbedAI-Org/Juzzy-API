@@ -8072,6 +8072,25 @@
     "Wallet administration (Root)": "Administration du portefeuille (Root)",
     "Wallet holds": "Gels de portefeuille",
     "minor units": "unités mineures",
-    "This API key has no quota limit. Requests still require available wallet quota.": "Cette clé API est sans plafond. Les requêtes nécessitent toujours un solde disponible."
+    "This API key has no quota limit. Requests still require available wallet quota.": "Cette clé API est sans plafond. Les requêtes nécessitent toujours un solde disponible.",
+    "Pending payment": "En attente de paiement",
+    "Paid": "Payé",
+    "Refunded": "Remboursé",
+    "Partially refunded": "Partiellement remboursé",
+    "Prepaid order created": "Commande prépayée créée",
+    "Create prepaid order failed": "Échec de la création de la commande prépayée",
+    "Prepaid order refunded": "Commande prépayée remboursée",
+    "Refund prepaid order failed": "Échec du remboursement de la commande prépayée",
+    "No prepaid orders": "Aucune commande prépayée",
+    "Unit price": "Prix unitaire",
+    "Prepaid order name": "Nom de la commande prépayée",
+    "Unit price (CNY)": "Prix unitaire (CNY)",
+    "Expiration time (optional)": "Date d'expiration (facultatif)",
+    "Payment method": "Mode de paiement",
+    "No payment methods available": "Aucun mode de paiement disponible",
+    "Create prepaid order": "Créer une commande prépayée",
+    "Prepaid Orders": "Commandes prépayées",
+    "Usage Deduction": "Déduction d'utilisation",
+    "Local playground session: real sending is enabled in a later phase": "Session locale : l’envoi réel sera activé dans une phase ultérieure"
   }
 }

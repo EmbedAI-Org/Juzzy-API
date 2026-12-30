@@ -72,7 +72,12 @@ export const STORAGE_KEYS = {
   CONFIG: 'playground_config',
   MESSAGES: 'playground_messages',
   PARAMETER_ENABLED: 'playground_parameter_enabled',
+  SESSION: 'playground_session',
 } as const
+
+// Phase 05 only exercises the local playground conversation. Real model calls
+// are enabled in phase 07.
+export const PLAYGROUND_LOCAL_SESSION_ONLY = true
 
 // Error messages
 export const ERROR_MESSAGES = {

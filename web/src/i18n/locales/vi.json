@@ -8072,6 +8072,25 @@
     "Wallet administration (Root)": "Quản trị ví (Root)",
     "Wallet holds": "Đóng băng ví",
     "minor units": "đơn vị nhỏ nhất",
-    "This API key has no quota limit. Requests still require available wallet quota.": "Khóa API này không có hạn mức. Yêu cầu vẫn cần số dư ví khả dụng."
+    "This API key has no quota limit. Requests still require available wallet quota.": "Khóa API này không có hạn mức. Yêu cầu vẫn cần số dư ví khả dụng.",
+    "Pending payment": "Chờ thanh toán",
+    "Paid": "Đã thanh toán",
+    "Refunded": "Đã hoàn tiền",
+    "Partially refunded": "Hoàn tiền một phần",
+    "Prepaid order created": "Đã tạo đơn trả trước",
+    "Create prepaid order failed": "Tạo đơn trả trước thất bại",
+    "Prepaid order refunded": "Đã hoàn tiền đơn trả trước",
+    "Refund prepaid order failed": "Hoàn tiền đơn trả trước thất bại",
+    "No prepaid orders": "Chưa có đơn trả trước",
+    "Unit price": "Đơn giá",
+    "Prepaid order name": "Tên đơn trả trước",
+    "Unit price (CNY)": "Đơn giá (CNY)",
+    "Expiration time (optional)": "Thời hạn (tùy chọn)",
+    "Payment method": "Phương thức thanh toán",
+    "No payment methods available": "Không có phương thức thanh toán",
+    "Create prepaid order": "Tạo đơn trả trước",
+    "Prepaid Orders": "Đơn trả trước",
+    "Usage Deduction": "Khấu trừ sử dụng",
+    "Local playground session: real sending is enabled in a later phase": "Phiên cục bộ: việc gửi thực tế sẽ được bật ở giai đoạn sau"
   }
 }

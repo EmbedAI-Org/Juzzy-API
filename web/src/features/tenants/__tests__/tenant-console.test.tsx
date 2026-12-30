@@ -28,6 +28,17 @@ import { TenantConsole } from '../tenant-console'
 
 const getTenantSettings = vi.fn()
 const updateTenantSettings = vi.fn()
+const getTenantPrepaidOrders = vi.fn()
+const createTenantPrepaidOrder = vi.fn()
+const getTenantRedemptions = vi.fn()
+
+vi.mock('@/features/wallet/hooks', () => ({
+  useTopupInfo: () => ({
+    topupInfo: {
+      pay_methods: [{ name: 'Alipay', type: 'alipay' }],
+    },
+  }),
+}))
 
 vi.mock('../api', () => ({
   createTenantChannel: vi.fn(),
@@ -41,8 +52,13 @@ vi.mock('../api', () => ({
   updateTenantChannelStatus: vi.fn(),
   updateTenantModel: vi.fn(),
   upsertAdminTenantModelSource: vi.fn(),
-  getTenantRedemptions: vi.fn(),
+  createTenantPrepaidOrder: (...args: unknown[]) =>
+    createTenantPrepaidOrder(...args),
+  getTenantPrepaidOrders: (...args: unknown[]) =>
+    getTenantPrepaidOrders(...args),
+  getTenantRedemptions: (...args: unknown[]) => getTenantRedemptions(...args),
   getTenantReports: vi.fn(),
+  refundTenantPrepaidOrder: vi.fn(),
   getTenantSettings: (...args: unknown[]) => getTenantSettings(...args),
   getTenantUsers: vi.fn(),
   invalidateTenantRedemption: vi.fn(),
@@ -164,5 +180,44 @@ describe('TenantConsole settings editor', () => {
       JSON.stringify(saved['navigation.sidebar_modules_admin'])
     )
     expect(sidebar.personal.topup).toBe(false)
+  })
+})
+
+describe('TenantConsole prepaid orders', () => {
+  it('creates a prepaid order from the owner redemptions page', async () => {
+    const user = userEvent.setup()
+    getTenantPrepaidOrders.mockResolvedValue({ items: [], total: 0 })
+    getTenantRedemptions.mockResolvedValue({ items: [], total: 0 })
+    createTenantPrepaidOrder.mockResolvedValue({
+      order: { id: 1, name: 'batch', count: 2, status: 'pending' },
+    })
+
+    render(
+      <QueryClientProvider client={client}>
+        <TenantConsole section='redemptions' />
+      </QueryClientProvider>
+    )
+
+    const nameInput = await screen.findByLabelText('Name')
+    fireEvent.change(nameInput, { target: { value: 'batch' } })
+    fireEvent.change(screen.getByLabelText('Quantity'), {
+      target: { value: '2' },
+    })
+    fireEvent.change(screen.getByLabelText('Unit price (CNY)'), {
+      target: { value: '12.34' },
+    })
+    await user.click(
+      screen.getByRole('button', { name: 'Create prepaid order' })
+    )
+
+    await waitFor(() =>
+      expect(createTenantPrepaidOrder).toHaveBeenCalledWith({
+        name: 'batch',
+        count: 2,
+        unit_amount_minor: 1234,
+        expired_time: 0,
+        payment_method: 'alipay',
+      })
+    )
   })
 })

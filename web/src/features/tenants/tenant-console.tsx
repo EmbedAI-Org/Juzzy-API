@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -29,6 +29,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { submitPaymentForm } from '@/features/wallet/lib'
+import { useTopupInfo } from '@/features/wallet/hooks'
 import type { TenantConsoleSection } from '@/lib/menu-capabilities'
 import { handleServerError } from '@/lib/handle-server-error'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
@@ -36,16 +38,23 @@ import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { tenantSettingLabel } from './labels'
 
 import {
+  createTenantPrepaidOrder,
   getTenantBrand,
+  getTenantPrepaidOrders,
   getTenantRedemptions,
   getTenantReports,
   getTenantSettings,
   getTenantUsers,
   invalidateTenantRedemption,
+  refundTenantPrepaidOrder,
   updateTenantBrand,
   updateTenantSettings,
 } from './api'
-import type { TenantSettingDefinition, TenantSettingValues } from './types'
+import type {
+  TenantPrepaidOrder,
+  TenantSettingDefinition,
+  TenantSettingValues,
+} from './types'
 
 import { TenantChannelConsole } from './channel-console'
 import { TenantModelCatalog } from './model-catalog'
@@ -289,6 +298,229 @@ function UsersSection() {
   )
 }
 
+function prepaidOrderStatusLabel(status: string, t: (key: string) => string) {
+  switch (status) {
+    case 'pending':
+      return t('Pending payment')
+    case 'paid':
+      return t('Paid')
+    case 'failed':
+      return t('Failed')
+    case 'refunded':
+      return t('Refunded')
+    case 'partial_refunded':
+      return t('Partially refunded')
+    case 'expired':
+      return t('Expired')
+    default:
+      return status
+  }
+}
+
+function PrepaidOrdersCard() {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const { topupInfo } = useTopupInfo()
+  const payMethods = useMemo(
+    () => topupInfo?.pay_methods ?? [],
+    [topupInfo]
+  )
+  const [name, setName] = useState('')
+  const [count, setCount] = useState('1')
+  const [unitAmount, setUnitAmount] = useState('')
+  const [expiresAt, setExpiresAt] = useState('')
+  const [paymentMethod, setPaymentMethod] = useState('')
+
+  const ordersQuery = useQuery({
+    queryKey: ['tenant', 'prepaid-orders'],
+    queryFn: () => getTenantPrepaidOrders(1, 50),
+  })
+
+  useEffect(() => {
+    if (!paymentMethod && payMethods.length > 0) {
+      setPaymentMethod(payMethods[0].type)
+    }
+  }, [payMethods, paymentMethod])
+
+  const createMutation = useMutation({
+    mutationFn: () => {
+      const unitMinor = Math.round(Number(unitAmount) * 100)
+      const expiresUnix = expiresAt
+        ? Math.floor(new Date(expiresAt).getTime() / 1000)
+        : 0
+      return createTenantPrepaidOrder({
+        name: name.trim(),
+        count: Number(count),
+        unit_amount_minor: unitMinor,
+        expired_time: expiresUnix,
+        payment_method: paymentMethod,
+      })
+    },
+    onSuccess: async (result) => {
+      toast.success(t('Prepaid order created'))
+      if (result.pay_url && result.pay_params) {
+        submitPaymentForm(result.pay_url, result.pay_params)
+      }
+      setName('')
+      setCount('1')
+      setUnitAmount('')
+      setExpiresAt('')
+      await queryClient.invalidateQueries({
+        queryKey: ['tenant', 'prepaid-orders'],
+      })
+    },
+    onError: (error) =>
+      handleServerError(error, t('Create prepaid order failed')),
+  })
+
+  const refundMutation = useMutation({
+    mutationFn: (id: number) => refundTenantPrepaidOrder(id),
+    onSuccess: async () => {
+      toast.success(t('Prepaid order refunded'))
+      await queryClient.invalidateQueries({
+        queryKey: ['tenant', 'prepaid-orders'],
+      })
+    },
+    onError: (error) =>
+      handleServerError(error, t('Refund prepaid order failed')),
+  })
+
+  const unitMinor = Math.round(Number(unitAmount) * 100)
+  const canSubmit =
+    name.trim().length > 0 &&
+    Number.isInteger(Number(count)) &&
+    Number(count) > 0 &&
+    unitMinor > 0 &&
+    paymentMethod.length > 0 &&
+    !createMutation.isPending
+
+  const renderOrders = () => {
+    if (ordersQuery.isLoading) {
+      return <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
+    }
+    const orders: TenantPrepaidOrder[] = ordersQuery.data?.items ?? []
+    if (orders.length === 0) {
+      return (
+        <p className='text-muted-foreground text-sm'>
+          {t('No prepaid orders')}
+        </p>
+      )
+    }
+    return orders.map((order) => {
+      const refundable =
+        order.status === 'paid' || order.status === 'partial_refunded'
+      return (
+        <div
+          key={order.id}
+          className='flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'
+        >
+          <span className='font-medium'>{order.name || order.trade_no}</span>
+          <span>
+            {t('Status')}: {prepaidOrderStatusLabel(order.status, t)}
+          </span>
+          <span>
+            {t('Quantity')}: {order.count}
+          </span>
+          <span>
+            {t('Unit price')}: ¥{(order.unit_amount_minor / 100).toFixed(2)}
+          </span>
+          {refundable && (
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={refundMutation.isPending}
+              onClick={() => refundMutation.mutate(order.id)}
+            >
+              {t('Refund')}
+            </Button>
+          )}
+        </div>
+      )
+    })
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('Prepaid Orders')}</CardTitle>
+      </CardHeader>
+      <CardContent className='space-y-4'>
+        <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
+          <div className='space-y-1'>
+            <Label htmlFor='prepaid-order-name'>{t('Name')}</Label>
+            <Input
+              id='prepaid-order-name'
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder={t('Prepaid order name')}
+            />
+          </div>
+          <div className='space-y-1'>
+            <Label htmlFor='prepaid-order-count'>{t('Quantity')}</Label>
+            <Input
+              id='prepaid-order-count'
+              type='number'
+              min={1}
+              value={count}
+              onChange={(event) => setCount(event.target.value)}
+            />
+          </div>
+          <div className='space-y-1'>
+            <Label htmlFor='prepaid-order-unit'>
+              {t('Unit price (CNY)')}
+            </Label>
+            <Input
+              id='prepaid-order-unit'
+              type='number'
+              min={0.01}
+              step={0.01}
+              value={unitAmount}
+              onChange={(event) => setUnitAmount(event.target.value)}
+            />
+          </div>
+          <div className='space-y-1'>
+            <Label htmlFor='prepaid-order-expiry'>
+              {t('Expiration time (optional)')}
+            </Label>
+            <Input
+              id='prepaid-order-expiry'
+              type='datetime-local'
+              value={expiresAt}
+              onChange={(event) => setExpiresAt(event.target.value)}
+            />
+          </div>
+          <div className='space-y-1'>
+            <Label htmlFor='prepaid-order-method'>{t('Payment method')}</Label>
+            <select
+              id='prepaid-order-method'
+              className='border-input h-9 w-full rounded-md border bg-transparent px-2 text-sm'
+              value={paymentMethod}
+              onChange={(event) => setPaymentMethod(event.target.value)}
+            >
+              {payMethods.length === 0 && (
+                <option value=''>{t('No payment methods available')}</option>
+              )}
+              {payMethods.map((method) => (
+                <option key={method.type} value={method.type}>
+                  {method.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <Button
+          size='sm'
+          disabled={!canSubmit}
+          onClick={() => createMutation.mutate()}
+        >
+          {t('Create prepaid order')}
+        </Button>
+        <div className='space-y-2'>{renderOrders()}</div>
+      </CardContent>
+    </Card>
+  )
+}
+
 function RedemptionsSection() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -343,12 +575,15 @@ function RedemptionsSection() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('Tenant Redemptions')}</CardTitle>
-      </CardHeader>
-      <CardContent className='space-y-2'>{body}</CardContent>
-    </Card>
+    <div className='space-y-4'>
+      <PrepaidOrdersCard />
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('Tenant Redemptions')}</CardTitle>
+        </CardHeader>
+        <CardContent className='space-y-2'>{body}</CardContent>
+      </Card>
+    </div>
   )
 }
 

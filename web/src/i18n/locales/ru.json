@@ -8072,6 +8072,25 @@
     "Wallet administration (Root)": "Управление кошельком (Root)",
     "Wallet holds": "Заморозки кошелька",
     "minor units": "минорные единицы",
-    "This API key has no quota limit. Requests still require available wallet quota.": "У этого API-ключа нет лимита. Для запросов по-прежнему нужен доступный баланс кошелька."
+    "This API key has no quota limit. Requests still require available wallet quota.": "У этого API-ключа нет лимита. Для запросов по-прежнему нужен доступный баланс кошелька.",
+    "Pending payment": "Ожидает оплаты",
+    "Paid": "Оплачен",
+    "Refunded": "Возвращён",
+    "Partially refunded": "Частично возвращён",
+    "Prepaid order created": "Предоплаченный заказ создан",
+    "Create prepaid order failed": "Не удалось создать предоплаченный заказ",
+    "Prepaid order refunded": "Предоплаченный заказ возвращён",
+    "Refund prepaid order failed": "Не удалось вернуть предоплаченный заказ",
+    "No prepaid orders": "Нет предоплаченных заказов",
+    "Unit price": "Цена за единицу",
+    "Prepaid order name": "Название предоплаченного заказа",
+    "Unit price (CNY)": "Цена за единицу (CNY)",
+    "Expiration time (optional)": "Срок действия (необязательно)",
+    "Payment method": "Способ оплаты",
+    "No payment methods available": "Нет доступных способов оплаты",
+    "Create prepaid order": "Создать предоплаченный заказ",
+    "Prepaid Orders": "Предоплаченные заказы",
+    "Usage Deduction": "Списание за использование",
+    "Local playground session: real sending is enabled in a later phase": "Локальная сессия: реальная отправка будет включена на следующем этапе"
   }
 }

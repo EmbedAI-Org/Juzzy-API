@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 
 import { tenantCode } from '@/lib/tenant-path'
 
@@ -39,7 +39,10 @@ export function usePlaygroundCenters(params: {
     queryFn: () => getUserModelCenters(model),
     enabled: isPlatform && model !== '',
   })
-  const centers: ComputeCenterOption[] = centersQuery.data ?? []
+  const centers = useMemo<ComputeCenterOption[]>(
+    () => centersQuery.data ?? [],
+    [centersQuery.data]
+  )
 
   useEffect(() => {
     if (!isPlatform) {

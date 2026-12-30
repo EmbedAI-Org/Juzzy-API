@@ -44,6 +44,7 @@ import {
   updateTenantModel,
   upsertAdminTenantModelSource,
 } from './api'
+import { tenantModelStatusLabel } from './labels'
 import type {
   TenantModelRow,
   TenantModelSource,
@@ -56,22 +57,6 @@ const MODEL_STATUS_OPTIONS: TenantModelStatus[] = [
   'hidden',
   'delisted',
 ]
-
-export function tenantModelStatusLabel(
-  t: (key: string) => string,
-  status: string
-): string {
-  switch (status) {
-    case 'listed':
-      return t('Listed')
-    case 'hidden':
-      return t('Hidden')
-    case 'delisted':
-      return t('Delisted')
-    default:
-      return status
-  }
-}
 
 function ModelRowEditor(props: {
   row: TenantModelRow
@@ -217,9 +202,7 @@ function ModelRowEditor(props: {
             disabled={!editable}
           >
             <SelectTrigger aria-label={t('Status')}>
-              <SelectValue>
-                {tenantModelStatusLabel(t, status)}
-              </SelectValue>
+              <SelectValue>{tenantModelStatusLabel(t, status)}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               {MODEL_STATUS_OPTIONS.map((option) => (

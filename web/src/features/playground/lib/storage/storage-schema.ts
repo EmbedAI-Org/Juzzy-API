@@ -90,3 +90,17 @@ const messageSchema = z.object({
 })
 
 export const messagesSchema = z.array(messageSchema)
+
+export const modelSnapshotSchema = z.object({
+  model: z.string(),
+  display_name: z.string().optional(),
+  status: z.string().optional(),
+  center: z.string().optional(),
+  snapshot_at: z.number().optional(),
+})
+
+export const playgroundSessionSchema = z.object({
+  conversation_id: z.string().min(1),
+  model_snapshot: modelSnapshotSchema.optional(),
+  updated_at: z.number().optional(),
+})

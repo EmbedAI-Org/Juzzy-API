@@ -8072,6 +8072,25 @@
     "Wallet administration (Root)": "錢包管理（Root）",
     "Wallet holds": "錢包凍結",
     "minor units": "分",
-    "This API key has no quota limit. Requests still require available wallet quota.": "此權杖不限額，請求仍受錢包餘額限制。"
+    "This API key has no quota limit. Requests still require available wallet quota.": "此權杖不限額，請求仍受錢包餘額限制。",
+    "Pending payment": "待付款",
+    "Paid": "已付款",
+    "Refunded": "已退款",
+    "Partially refunded": "部分退款",
+    "Prepaid order created": "預付訂單已建立",
+    "Create prepaid order failed": "建立預付訂單失敗",
+    "Prepaid order refunded": "預付訂單已退款",
+    "Refund prepaid order failed": "預付訂單退款失敗",
+    "No prepaid orders": "尚無預付訂單",
+    "Unit price": "單價",
+    "Prepaid order name": "預付訂單名稱",
+    "Unit price (CNY)": "單價（人民幣）",
+    "Expiration time (optional)": "有效期（選填）",
+    "Payment method": "付款方式",
+    "No payment methods available": "尚無可用付款方式",
+    "Create prepaid order": "建立預付訂單",
+    "Prepaid Orders": "預付訂單",
+    "Usage Deduction": "用量扣減",
+    "Local playground session: real sending is enabled in a later phase": "目前為本地工作階段，實際傳送將在後續階段啟用"
   }
 }

@@ -92,3 +92,16 @@ export function tenantSettingLabel(t: Translate, key: string): string {
   const label = SETTING_LABELS[key]
   return label ? t(label) : key
 }
+
+export function tenantModelStatusLabel(t: Translate, status: string): string {
+  switch (status) {
+    case 'listed':
+      return t('Listed')
+    case 'hidden':
+      return t('Hidden')
+    case 'delisted':
+      return t('Delisted')
+    default:
+      return status
+  }
+}

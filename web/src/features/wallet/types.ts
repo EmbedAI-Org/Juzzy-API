@@ -101,6 +101,8 @@ export interface WalletLedgerItem {
   source_type?: string
   amount_quota?: number
   quota?: number
+  quota_delta?: number
+  commissionable_delta?: number
   credited_quota?: number
   repaid_quota?: number
   wallet_quota?: number

@@ -16,26 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { api } from '@/lib/api'
-import {
-  DEFAULT_CURRENCY_CONFIG,
-  useSystemConfigStore,
-} from '@/stores/system-config-store'
-
 import { RedemptionsExportDialog } from '../redemptions-export-dialog'
-import { RedemptionsMutateDrawer } from '../redemptions-mutate-drawer'
-import { RedemptionsProvider } from '../redemptions-provider'
 
 type Download = { filename: string; blob: Blob }
 
@@ -71,20 +56,8 @@ function readDownload(download: Download): Promise<string> {
   })
 }
 
-function CreateDrawer() {
-  const [open, setOpen] = useState(true)
-  return (
-    <RedemptionsProvider>
-      <RedemptionsMutateDrawer open={open} onOpenChange={setOpen} />
-    </RedemptionsProvider>
-  )
-}
-
 afterEach(() => {
   vi.unstubAllGlobals()
-  useSystemConfigStore
-    .getState()
-    .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
   localStorage.clear()
 })
 
@@ -176,85 +149,6 @@ test('keeps names containing table delimiters and markup inside one Markdown cel
   expect(await readDownload(downloads[0])).toBe(
     '| Name | Code | Quota |\n| --- | --- | --- |\n| A \\| \\[B\\] \\<x\\> | codeA | $10 |\n'
   )
-})
-
-test('successful batch creation opens export with returned codes and the configured currency', async () => {
-  const downloads = captureDownloads()
-  const user = userEvent.setup()
-  useSystemConfigStore.getState().setConfig({
-    currency: {
-      ...DEFAULT_CURRENCY_CONFIG,
-      quotaDisplayType: 'CNY',
-      usdExchangeRate: 7.2,
-    },
-  })
-  vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: true, data: ['createdA', 'createdB'] },
-  })
-  render(<CreateDrawer />)
-  const createDialog = screen.getByRole('dialog', {
-    name: 'Create Redemption Code',
-  })
-  fireEvent.change(within(createDialog).getByLabelText('Name'), {
-    target: { value: 'batch' },
-  })
-  fireEvent.change(within(createDialog).getByLabelText('Quantity'), {
-    target: { value: '2' },
-  })
-  fireEvent.change(within(createDialog).getByLabelText('Quota (CNY)'), {
-    target: { value: '2000' },
-  })
-  await user.click(
-    within(createDialog).getByRole('button', { name: 'Save changes' })
-  )
-  const exportDialog = await screen.findByRole('dialog', {
-    name: 'Redemption codes created',
-  })
-  expect(exportDialog).toHaveTextContent(
-    'Successfully created 2 redemption codes'
-  )
-  await waitFor(() =>
-    expect(
-      screen.queryByRole('dialog', { name: 'Create Redemption Code' })
-    ).not.toBeInTheDocument()
-  )
-  await user.click(
-    within(exportDialog).getByRole('checkbox', { name: 'Save as a file' })
-  )
-  await user.click(
-    within(exportDialog).getByRole('radio', { name: 'Save as TXT' })
-  )
-  expect(downloads).toHaveLength(0)
-  await user.click(within(exportDialog).getByRole('button', { name: 'Done' }))
-  await waitFor(() =>
-    expect(
-      screen.queryByRole('dialog', { name: 'Redemption codes created' })
-    ).not.toBeInTheDocument()
-  )
-  expect(await readDownload(downloads[0])).toBe(
-    'batch\tcreatedA\t¥2,000\nbatch\tcreatedB\t¥2,000\n'
-  )
-})
-
-test('failed creation does not open a success export dialog', async () => {
-  const user = userEvent.setup()
-  vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: false, message: 'Creation failed' },
-  })
-  render(<CreateDrawer />)
-  fireEvent.change(screen.getByLabelText('Name'), {
-    target: { value: 'batch' },
-  })
-  await user.click(screen.getByRole('button', { name: 'Save changes' }))
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled()
-  )
-  expect(
-    screen.queryByRole('dialog', { name: 'Redemption codes created' })
-  ).not.toBeInTheDocument()
-  expect(
-    screen.getByRole('dialog', { name: 'Create Redemption Code' })
-  ).toBeVisible()
 })
 
 test('completion defaults to no file and closes without downloading', async () => {

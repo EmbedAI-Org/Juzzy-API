@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Label } from '@/components/ui/label'
@@ -29,8 +29,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { listTenants } from '@/features/tenants/api'
-import { TenantModelCatalog } from '@/features/tenants/model-catalog'
 import { tenantTypeLabel } from '@/features/tenants/labels'
+import { TenantModelCatalog } from '@/features/tenants/model-catalog'
 
 export function TenantModelsAdmin() {
   const { t } = useTranslation()
@@ -39,7 +39,7 @@ export function TenantModelsAdmin() {
     queryKey: ['admin', 'tenants'],
     queryFn: listTenants,
   })
-  const tenants = tenantsQuery.data ?? []
+  const tenants = useMemo(() => tenantsQuery.data ?? [], [tenantsQuery.data])
 
   useEffect(() => {
     if (selectedId == null && tenants.length > 0) {
