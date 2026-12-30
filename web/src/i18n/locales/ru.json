@@ -8129,6 +8129,13 @@
     "Single limit (CNY)": "Лимит за операцию (CNY)",
     "Monthly limit (CNY)": "Месячный лимит (CNY)",
     "Enter a non-negative CNY amount with at most 2 decimal places": "Введите неотрицательную сумму в CNY не более чем с 2 знаками после запятой",
-    "Single limit cannot exceed monthly limit": "Лимит за операцию не может превышать месячный лимит"
+    "Single limit cannot exceed monthly limit": "Лимит за операцию не может превышать месячный лимит",
+    "Select tenant": "Выберите арендатора",
+    "Search tenant by name, code or ID": "Поиск по названию, коду или ID",
+    "No matching tenants": "Подходящие арендаторы не найдены",
+    "Search user by username or ID": "Поиск по имени пользователя или ID",
+    "Select a tenant first": "Сначала выберите арендатора",
+    "No matching users": "Подходящие пользователи не найдены",
+    "Please select a tenant and user": "Пожалуйста, выберите арендатора и пользователя"
   }
 }

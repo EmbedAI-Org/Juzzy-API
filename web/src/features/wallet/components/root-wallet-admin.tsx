@@ -17,15 +17,28 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  useComboboxAnchor,
+} from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { listTenants } from '@/features/tenants/api'
+import type { Tenant } from '@/features/tenants/types'
+import { listRootUsers, type RootUserRow } from '@/features/users/root-api'
+import { useDebounce } from '@/hooks/use-debounce'
 import { handleServerError } from '@/lib/handle-server-error'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -101,6 +114,9 @@ export function RootWalletAdmin() {
   const [monthlyLimit, setMonthlyLimit] = useState('')
   const [compTenant, setCompTenant] = useState('')
   const [compUser, setCompUser] = useState('')
+  const [compUserOpen, setCompUserOpen] = useState(false)
+  const [compUserSearch, setCompUserSearch] = useState('')
+  const [selectedCompUserLabel, setSelectedCompUserLabel] = useState('')
   const [compAmountCny, setCompAmountCny] = useState('')
   const [compReason, setCompReason] = useState('')
   const [reconcileTenant, setReconcileTenant] = useState('')
@@ -109,6 +125,52 @@ export function RootWalletAdmin() {
   const [resolveTarget, setResolveTarget] = useState<number | null>(null)
   const [resolveReason, setResolveReason] = useState('')
   const [resolveNote, setResolveNote] = useState('')
+  const compUserAnchor = useComboboxAnchor()
+  const debouncedCompUserSearch = useDebounce(compUserSearch, 250)
+
+  const tenantsQuery = useQuery({
+    queryKey: ['admin', 'tenants'],
+    queryFn: listTenants,
+    enabled: isRoot,
+  })
+  const tenants: Tenant[] = useMemo(
+    () => tenantsQuery.data ?? [],
+    [tenantsQuery.data]
+  )
+  const tenantOptions = useMemo(
+    () =>
+      tenants.map((tenant) => ({
+        value: String(tenant.id),
+        label: `${tenant.name} (${tenant.code} #${tenant.id})`,
+      })),
+    [tenants]
+  )
+
+  const compUsersQuery = useQuery({
+    queryKey: [
+      'admin',
+      'wallet',
+      'compensation-users',
+      compTenant,
+      debouncedCompUserSearch,
+    ],
+    queryFn: () =>
+      listRootUsers({
+        tenant_id: Number(compTenant),
+        keyword: debouncedCompUserSearch.trim() || undefined,
+        p: 1,
+        page_size: 50,
+      }),
+    enabled: isRoot && compTenant !== '',
+  })
+  const compUsers: RootUserRow[] = useMemo(
+    () => compUsersQuery.data?.items ?? [],
+    [compUsersQuery.data]
+  )
+  const selectedCompUser = useMemo(
+    () => compUsers.find((u) => String(u.id) === compUser) ?? null,
+    [compUsers, compUser]
+  )
 
   const limitsQuery = useQuery({
     queryKey: ['admin', 'wallet', 'compensation-limits'],
@@ -283,22 +345,106 @@ export function RootWalletAdmin() {
           </div>
           <div className='flex flex-wrap items-end gap-2'>
             <div className='space-y-1'>
-              <Label>{t('Tenant ID')}</Label>
-              <Input
-                className='w-28'
-                inputMode='numeric'
+              <Label>{t('Tenant')}</Label>
+              <Combobox
+                className='w-60'
+                options={tenantOptions}
                 value={compTenant}
-                onChange={(event) => setCompTenant(event.target.value)}
+                onValueChange={(value) => {
+                  const next = value ?? ''
+                  setCompTenant(next)
+                  setCompUser('')
+                  setCompUserSearch('')
+                  setSelectedCompUserLabel('')
+                }}
+                placeholder={t('Select tenant')}
+                searchPlaceholder={t('Search tenant by name, code or ID')}
+                emptyText={t('No matching tenants')}
+                aria-label={t('Tenant')}
+                openOnFocus
               />
             </div>
             <div className='space-y-1'>
-              <Label>{t('User ID')}</Label>
-              <Input
-                className='w-28'
-                inputMode='numeric'
-                value={compUser}
-                onChange={(event) => setCompUser(event.target.value)}
-              />
+              <Label>{t('User')}</Label>
+              <Combobox<RootUserRow>
+                items={compUsers}
+                value={selectedCompUser}
+                disabled={!compTenant}
+                open={compUserOpen && Boolean(compTenant)}
+                inputValue={
+                  compUserOpen
+                    ? compUserSearch
+                    : selectedCompUser
+                      ? `${selectedCompUser.username} (#${selectedCompUser.id})`
+                      : selectedCompUserLabel
+                }
+                onInputValueChange={(value, details) => {
+                  if (details.reason === 'input-change') {
+                    setCompUserSearch(value)
+                  }
+                }}
+                onOpenChange={(nextOpen, details) => {
+                  setCompUserOpen(nextOpen)
+                  if (details.reason !== 'input-change') {
+                    setCompUserSearch('')
+                  }
+                }}
+                onValueChange={(user) => {
+                  if (user) {
+                    setCompUser(String(user.id))
+                    setSelectedCompUserLabel(`${user.username} (#${user.id})`)
+                  }
+                }}
+                filter={(user, query) => {
+                  const term = query.trim().toLowerCase()
+                  if (!term) return true
+                  return (
+                    user.username.toLowerCase().includes(term) ||
+                    String(user.id).includes(term) ||
+                    (user.email?.toLowerCase().includes(term) ?? false) ||
+                    (user.display_name?.toLowerCase().includes(term) ?? false)
+                  )
+                }}
+                isItemEqualToValue={(a, b) => a.id === b.id}
+              >
+                <div ref={compUserAnchor} className='w-56 min-w-0'>
+                  <ComboboxInput
+                    disabled={!compTenant}
+                    onFocus={() => {
+                      if (compTenant) setCompUserOpen(true)
+                    }}
+                    aria-label={t('User')}
+                    triggerAriaLabel={t('User')}
+                    placeholder={
+                      compTenant
+                        ? t('Search user by username or ID')
+                        : t('Select a tenant first')
+                    }
+                    className='h-full min-h-8 w-full'
+                  />
+                </div>
+                <ComboboxContent anchor={compUserAnchor}>
+                  <ComboboxEmpty>
+                    {compUsersQuery.isLoading
+                      ? t('Loading...')
+                      : t('No matching users')}
+                  </ComboboxEmpty>
+                  <ComboboxList>
+                    {(user: RootUserRow) => (
+                      <ComboboxItem key={user.id} value={user}>
+                        <span className='min-w-0 break-words'>
+                          {`${user.username} (#${user.id})`}
+                          {user.email ? (
+                            <span className='text-muted-foreground block text-xs break-all'>
+                              {user.email}
+                            </span>
+                          ) : null}
+                        </span>
+                      </ComboboxItem>
+                    )}
+                  </ComboboxList>
+                </ComboboxContent>
+              </Combobox>
             </div>
             <div className='space-y-1'>
               <Label>{t('Amount (CNY)')}</Label>
@@ -322,6 +468,10 @@ export function RootWalletAdmin() {
               size='sm'
               disabled={compensateMutation.isPending}
               onClick={() => {
+                if (!compTenant || !compUser) {
+                  toast.error(t('Please select a tenant and user'))
+                  return
+                }
                 const minor = parsePositiveCnyToMinor(compAmountCny)
                 if (minor === null) {
                   toast.error(

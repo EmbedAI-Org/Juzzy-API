@@ -8129,6 +8129,13 @@
     "Single limit (CNY)": "Hạn mức mỗi lần (CNY)",
     "Monthly limit (CNY)": "Hạn mức hàng tháng (CNY)",
     "Enter a non-negative CNY amount with at most 2 decimal places": "Vui lòng nhập số tiền CNY không âm có tối đa 2 chữ số thập phân",
-    "Single limit cannot exceed monthly limit": "Hạn mức mỗi lần không được vượt quá hạn mức hàng tháng"
+    "Single limit cannot exceed monthly limit": "Hạn mức mỗi lần không được vượt quá hạn mức hàng tháng",
+    "Select tenant": "Chọn đối tác",
+    "Search tenant by name, code or ID": "Tìm theo tên, mã hoặc ID",
+    "No matching tenants": "Không có đối tác phù hợp",
+    "Search user by username or ID": "Tìm theo tên người dùng hoặc ID",
+    "Select a tenant first": "Vui lòng chọn đối tác trước",
+    "No matching users": "Không có người dùng phù hợp",
+    "Please select a tenant and user": "Vui lòng chọn đối tác và người dùng"
   }
 }

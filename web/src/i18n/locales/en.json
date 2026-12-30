@@ -8129,6 +8129,13 @@
     "Single limit (CNY)": "Single limit (CNY)",
     "Monthly limit (CNY)": "Monthly limit (CNY)",
     "Enter a non-negative CNY amount with at most 2 decimal places": "Enter a non-negative CNY amount with at most 2 decimal places",
-    "Single limit cannot exceed monthly limit": "Single limit cannot exceed monthly limit"
+    "Single limit cannot exceed monthly limit": "Single limit cannot exceed monthly limit",
+    "Select tenant": "Select tenant",
+    "Search tenant by name, code or ID": "Search tenant by name, code or ID",
+    "No matching tenants": "No matching tenants",
+    "Search user by username or ID": "Search user by username or ID",
+    "Select a tenant first": "Select a tenant first",
+    "No matching users": "No matching users",
+    "Please select a tenant and user": "Please select a tenant and user"
   }
 }

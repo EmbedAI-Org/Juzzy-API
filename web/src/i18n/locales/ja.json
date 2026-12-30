@@ -8129,6 +8129,13 @@
     "Single limit (CNY)": "1回あたりの上限（元）",
     "Monthly limit (CNY)": "月間上限（元）",
     "Enter a non-negative CNY amount with at most 2 decimal places": "0 以上かつ小数点以下 2 桁以内の人民元金額を入力してください",
-    "Single limit cannot exceed monthly limit": "1回あたりの上限は月間上限を超えることはできません"
+    "Single limit cannot exceed monthly limit": "1回あたりの上限は月間上限を超えることはできません",
+    "Select tenant": "テナントを選択",
+    "Search tenant by name, code or ID": "テナント名・コード・ID で検索",
+    "No matching tenants": "一致するテナントがありません",
+    "Search user by username or ID": "ユーザー名または ID で検索",
+    "Select a tenant first": "先にテナントを選択してください",
+    "No matching users": "一致するユーザーがいません",
+    "Please select a tenant and user": "テナントとユーザーを選択してください"
   }
 }

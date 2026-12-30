@@ -8129,6 +8129,13 @@
     "Single limit (CNY)": "单笔限额（元）",
     "Monthly limit (CNY)": "月限额（元）",
     "Enter a non-negative CNY amount with at most 2 decimal places": "请输入不小于 0 且最多两位小数的人民币金额",
-    "Single limit cannot exceed monthly limit": "单笔限额不能高于月限额"
+    "Single limit cannot exceed monthly limit": "单笔限额不能高于月限额",
+    "Select tenant": "选择租户",
+    "Search tenant by name, code or ID": "输入租户名称、编号或 ID 搜索",
+    "No matching tenants": "无匹配租户",
+    "Search user by username or ID": "输入用户名或 ID 搜索",
+    "Select a tenant first": "请先选择租户",
+    "No matching users": "无匹配用户",
+    "Please select a tenant and user": "请先选择租户和用户"
   }
 }

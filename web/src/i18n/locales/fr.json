@@ -8129,6 +8129,13 @@
     "Single limit (CNY)": "Limite par opération (CNY)",
     "Monthly limit (CNY)": "Limite mensuelle (CNY)",
     "Enter a non-negative CNY amount with at most 2 decimal places": "Veuillez saisir un montant non négatif en CNY avec au maximum 2 décimales",
-    "Single limit cannot exceed monthly limit": "La limite par opération ne peut pas dépasser la limite mensuelle"
+    "Single limit cannot exceed monthly limit": "La limite par opération ne peut pas dépasser la limite mensuelle",
+    "Select tenant": "Sélectionner un locataire",
+    "Search tenant by name, code or ID": "Rechercher par nom, code ou ID",
+    "No matching tenants": "Aucun locataire correspondant",
+    "Search user by username or ID": "Rechercher par nom d'utilisateur ou ID",
+    "Select a tenant first": "Sélectionnez d'abord un locataire",
+    "No matching users": "Aucun utilisateur correspondant",
+    "Please select a tenant and user": "Veuillez sélectionner un locataire et un utilisateur"
   }
 }
