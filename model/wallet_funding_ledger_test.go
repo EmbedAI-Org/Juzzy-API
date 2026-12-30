@@ -100,3 +100,151 @@ func TestWalletLedgerDoesNotLeakAcrossUsers(t *testing.T) {
 	}
 }
 
+func TestWalletLedgerHidesLegacyMerchantPrepaidWithoutMutatingHistory(t *testing.T) {
+	f := setupAccountIsolation(t)
+	user := &User{Username: "legacy-ledger-user", Password: "offlineQA", Status: common.UserStatusEnabled, TenantId: f.tenantA.Id, AffCode: "llu"}
+	require.NoError(t, f.db.Create(user).Error)
+
+	require.NoError(t, f.db.Transaction(func(tx *gorm.DB) error {
+		_, err := DebitWalletLotsTx(tx, DebitWalletLotsRequest{
+			TenantId:    user.TenantId,
+			UserId:      user.Id,
+			OperationId: "legacy-ledger-debt",
+			Amount:      100000,
+			AllowDebt:   true,
+		})
+		return err
+	}))
+
+	_, err := CreditWalletWithLotTx(f.db, CreditWalletLotRequest{
+		TenantId:          user.TenantId,
+		UserId:            user.Id,
+		SourceType:        WalletLotSourceCustomerPaid,
+		SourceKey:         "topup:legacy-ledger-visible",
+		RefType:           "topup",
+		RefId:             1,
+		NetCollectedMinor: 60,
+		IssuedQuota:       300000,
+	})
+	require.NoError(t, err)
+
+	_, err = CreditWalletWithLotTx(f.db, CreditWalletLotRequest{
+		TenantId:    user.TenantId,
+		UserId:      user.Id,
+		SourceType:  WalletLotSourceManualCompensation,
+		SourceKey:   "compensation:legacy-ledger-visible",
+		RefType:     "compensation",
+		RefId:       2,
+		IssuedQuota: 50000,
+	})
+	require.NoError(t, err)
+
+	_, err = CreditWalletWithLotTx(f.db, CreditWalletLotRequest{
+		TenantId:          user.TenantId,
+		UserId:            user.Id,
+		SourceType:        WalletLotSourceMerchantPrepaid,
+		SourceKey:         "redemption:legacy-ledger",
+		RefType:           "redemption",
+		RefId:             7,
+		NetCollectedMinor: 100,
+		IssuedQuota:       500000,
+		RepayDebt:         true,
+	})
+	require.NoError(t, err)
+
+	summary, err := GetWalletSummary(user.TenantId, user.Id)
+	require.NoError(t, err)
+	require.EqualValues(t, 750000, summary.Quota)
+	require.EqualValues(t, 300000, summary.CustomerPaidQuota)
+	require.EqualValues(t, 50000, summary.ManualCompensationQuota)
+	require.EqualValues(t, 400000, summary.MerchantPrepaidQuota)
+	require.Zero(t, summary.OutstandingDebtQuota)
+	require.Len(t, summary.Lots, 2)
+	for _, lot := range summary.Lots {
+		require.NotEqual(t, WalletLotSourceMerchantPrepaid, lot.SourceType)
+	}
+
+	pageOne, total, err := ListWalletFundingActions(user.TenantId, user.Id, 1, 2)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, total)
+	require.Len(t, pageOne, 2)
+	require.Equal(t, WalletActionCompensation, pageOne[0].ActionType)
+	require.Equal(t, WalletActionCredit, pageOne[1].ActionType)
+	require.Equal(t, WalletLotSourceCustomerPaid, pageOne[1].SourceType)
+
+	pageTwo, total, err := ListWalletFundingActions(user.TenantId, user.Id, 2, 2)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, total)
+	require.Len(t, pageTwo, 1)
+	require.Equal(t, WalletActionDebtIncurred, pageTwo[0].ActionType)
+
+	emptyPage, total, err := ListWalletFundingActions(user.TenantId, user.Id, 3, 2)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, total)
+	require.Empty(t, emptyPage)
+
+	var legacyLots int64
+	require.NoError(t, f.db.Model(&WalletFundingLot{}).
+		Where("tenant_id = ? AND user_id = ? AND source_type = ?", user.TenantId, user.Id, WalletLotSourceMerchantPrepaid).
+		Count(&legacyLots).Error)
+	require.EqualValues(t, 1, legacyLots)
+
+	var legacyLot WalletFundingLot
+	require.NoError(t, f.db.Where("source_key = ?", "redemption:legacy-ledger").First(&legacyLot).Error)
+	require.EqualValues(t, 400000, legacyLot.IssuedQuota)
+	require.EqualValues(t, 400000, legacyLot.RemainingQuota)
+
+	var legacyActions int64
+	require.NoError(t, f.db.Model(&WalletFundingAction{}).
+		Where("tenant_id = ? AND user_id = ? AND source_type = ?", user.TenantId, user.Id, WalletLotSourceMerchantPrepaid).
+		Count(&legacyActions).Error)
+	require.EqualValues(t, 2, legacyActions)
+
+	var storedQuota int64
+	require.NoError(t, f.db.Model(&User{}).Where("id = ?", user.Id).Select("quota").Scan(&storedQuota).Error)
+	require.EqualValues(t, 750000, storedQuota)
+}
+
+func TestWalletLedgerHidesMerchantPrepaidOnlyHistory(t *testing.T) {
+	f := setupAccountIsolation(t)
+	user := &User{Username: "legacy-only-user", Password: "offlineQA", Status: common.UserStatusEnabled, TenantId: f.tenantA.Id, AffCode: "lou"}
+	require.NoError(t, f.db.Create(user).Error)
+
+	_, err := CreditWalletWithLotTx(f.db, CreditWalletLotRequest{
+		TenantId:          user.TenantId,
+		UserId:            user.Id,
+		SourceType:        WalletLotSourceMerchantPrepaid,
+		SourceKey:         "redemption:legacy-only",
+		RefType:           "redemption",
+		RefId:             8,
+		NetCollectedMinor: 100,
+		IssuedQuota:       500000,
+	})
+	require.NoError(t, err)
+
+	summary, err := GetWalletSummary(user.TenantId, user.Id)
+	require.NoError(t, err)
+	require.EqualValues(t, 500000, summary.Quota)
+	require.EqualValues(t, 500000, summary.MerchantPrepaidQuota)
+	require.Zero(t, summary.CustomerPaidQuota)
+	require.Zero(t, summary.ManualCompensationQuota)
+	require.NotNil(t, summary.Lots)
+	require.Empty(t, summary.Lots)
+
+	items, total, err := ListWalletFundingActions(user.TenantId, user.Id, 1, 10)
+	require.NoError(t, err)
+	require.Zero(t, total)
+	require.Empty(t, items)
+
+	var legacyLotCount int64
+	require.NoError(t, f.db.Model(&WalletFundingLot{}).
+		Where("user_id = ? AND source_type = ?", user.Id, WalletLotSourceMerchantPrepaid).
+		Count(&legacyLotCount).Error)
+	require.EqualValues(t, 1, legacyLotCount)
+
+	var legacyActionCount int64
+	require.NoError(t, f.db.Model(&WalletFundingAction{}).
+		Where("user_id = ? AND source_type = ?", user.Id, WalletLotSourceMerchantPrepaid).
+		Count(&legacyActionCount).Error)
+	require.EqualValues(t, 1, legacyActionCount)
+}

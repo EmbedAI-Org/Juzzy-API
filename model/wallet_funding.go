@@ -1612,7 +1612,7 @@ func GetWalletSummary(tenantID int64, userID int) (*WalletSummary, error) {
 	if err := DB.Where("tenant_id = ? AND user_id = ?", user.TenantId, user.Id).Order("id desc").Find(&lots).Error; err != nil {
 		return nil, err
 	}
-	summary.Lots = lots
+	summary.Lots = make([]WalletFundingLot, 0, len(lots))
 	for _, lot := range lots {
 		switch lot.SourceType {
 		case WalletLotSourceCustomerPaid:
@@ -1621,6 +1621,9 @@ func GetWalletSummary(tenantID int64, userID int) (*WalletSummary, error) {
 			summary.MerchantPrepaidQuota += lot.RemainingQuota
 		case WalletLotSourceManualCompensation:
 			summary.ManualCompensationQuota += lot.RemainingQuota
+		}
+		if lot.SourceType != WalletLotSourceMerchantPrepaid {
+			summary.Lots = append(summary.Lots, lot)
 		}
 	}
 	var debtSum int64
@@ -1656,7 +1659,9 @@ func ListWalletFundingActions(tenantID int64, userID int, page int, pageSize int
 	if pageSize <= 0 || pageSize > 100 {
 		pageSize = 20
 	}
-	q := DB.Model(&WalletFundingAction{}).Where("tenant_id = ? AND user_id = ?", tenantID, userID)
+	q := DB.Model(&WalletFundingAction{}).
+		Where("tenant_id = ? AND user_id = ?", tenantID, userID).
+		Where("COALESCE(source_type, '') <> ?", WalletLotSourceMerchantPrepaid)
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err

@@ -174,6 +174,12 @@ export function RootWalletAdmin() {
     () => compUsers.find((u) => String(u.id) === compUser) ?? null,
     [compUsers, compUser]
   )
+  const selectedCompUserDisplay = selectedCompUser
+    ? `${selectedCompUser.username} (#${selectedCompUser.id})`
+    : selectedCompUserLabel
+  const compUserInputValue = compUserOpen
+    ? compUserSearch
+    : selectedCompUserDisplay
 
   const limitsQuery = useQuery({
     queryKey: ['admin', 'wallet', 'compensation-limits'],
@@ -384,13 +390,7 @@ export function RootWalletAdmin() {
                 value={selectedCompUser}
                 disabled={!compTenant}
                 open={compUserOpen && Boolean(compTenant)}
-                inputValue={
-                  compUserOpen
-                    ? compUserSearch
-                    : selectedCompUser
-                      ? `${selectedCompUser.username} (#${selectedCompUser.id})`
-                      : selectedCompUserLabel
-                }
+                inputValue={compUserInputValue}
                 onInputValueChange={(value, details) => {
                   if (details.reason === 'input-change') {
                     setCompUserSearch(value)
