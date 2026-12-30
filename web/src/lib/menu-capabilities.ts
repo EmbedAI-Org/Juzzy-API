@@ -1,5 +1,5 @@
 import { hasPermission } from '@/lib/admin-permissions'
-import { ROLE } from '@/lib/roles'
+import { ROLE, isTenantOwnerUser } from '@/lib/roles'
 import type { AuthUser } from '@/stores/auth-store'
 
 export interface RouteCapability {
@@ -86,9 +86,7 @@ const ROUTE_ACCESS_RULES: RouteAccessRule[] = [
 export function isTenantOwnerConsole(
   user: AuthUser | null | undefined
 ): boolean {
-  if (!user) return false
-  if (user.role >= ROLE.ADMIN) return false
-  return user.is_management_account === true
+  return isTenantOwnerUser(user)
 }
 
 function matchesPrefix(pathname: string, prefix: string): boolean {

@@ -140,6 +140,7 @@ async function fetchStatus(): Promise<StatusData | null> {
   if (status) {
     try {
       useSystemConfigStore.getState().setConfig(mapStatusDataToConfig(status))
+      useSystemConfigStore.getState().setLoading(false)
     } catch (err) {
       if (import.meta.env.DEV) {
         // eslint-disable-next-line no-console

@@ -98,6 +98,7 @@ describe('tenant page i18n coverage', () => {
     expect(zh['Distributor']).toBe('分销租户')
     expect(zh['Compute Center']).toBe('算力中心')
     expect(zh['Platform']).toBe('平台')
+    expect(zh['Tenant Owner']).toBe('租户负责人')
   })
 
   it('translates validation issues including their params', () => {

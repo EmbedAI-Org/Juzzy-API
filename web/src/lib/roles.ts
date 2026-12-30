@@ -27,6 +27,11 @@ export const ROLE = {
 
 export type RoleValue = (typeof ROLE)[keyof typeof ROLE]
 
+export type RoleIdentity = {
+  role?: number
+  is_management_account?: boolean
+}
+
 const DEFAULT_ROLE = ROLE.GUEST
 
 const ROLE_LABEL_KEYS: Record<RoleValue, string> = {
@@ -42,4 +47,14 @@ export function getRoleLabelKey(role?: number): string {
 
 export function getRoleLabel(role?: number): string {
   return t(getRoleLabelKey(role))
+}
+
+export function isTenantOwnerUser(user?: RoleIdentity | null): boolean {
+  if (!user || typeof user.role !== 'number') return false
+  return user.role < ROLE.ADMIN && user.is_management_account === true
+}
+
+export function getRoleLabelForUser(user?: RoleIdentity | null): string {
+  if (isTenantOwnerUser(user)) return t('Tenant Owner')
+  return getRoleLabel(user?.role)
 }

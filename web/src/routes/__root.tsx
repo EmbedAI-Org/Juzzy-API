@@ -48,7 +48,7 @@ function RootComponent() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
-  useSystemConfig()
+  useSystemConfig({ autoLoad: true })
 
   useEffect(() => {
     const aff = new URLSearchParams(window.location.search).get('aff')?.trim()

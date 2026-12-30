@@ -155,6 +155,16 @@ describe('shared status query deduplication', () => {
     expect(statusRequests).toHaveLength(1)
   })
 
+  test('clears the system config loading state once status loads', async () => {
+    stubStatusEndpoint('loaded')
+    const queryClient = createQueryClient()
+    expect(useSystemConfigStore.getState().loading).toBe(true)
+
+    await ensureStatus(queryClient)
+
+    expect(useSystemConfigStore.getState().loading).toBe(false)
+  })
+
   test('returns a stale entry immediately and refreshes it in the background', async () => {
     stubStatusEndpoint('refreshed')
     const queryClient = createQueryClient()
