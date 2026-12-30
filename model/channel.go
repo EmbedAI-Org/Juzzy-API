@@ -61,7 +61,7 @@ type Channel struct {
 	// ProviderTenantId identifies the tenant that supplies this channel.
 	// Every creation path writes the real supplying tenant; access decisions
 	// reject rows whose provider is 0 or unknown.
-	ProviderTenantId int64 `json:"provider_tenant_id" gorm:"not null;index"`
+	ProviderTenantId int64 `json:"provider_tenant_id" gorm:"not null;default:0;index"`
 
 	// cache info
 	Keys []string `json:"-" gorm:"-"`
