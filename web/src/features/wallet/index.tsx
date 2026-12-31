@@ -20,14 +20,17 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
+import { useIsAdmin } from '@/hooks/use-admin'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
+import { BankTransferManagementDialog } from './components/dialogs/bank-transfer-management-dialog'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
+import { RefundManagementDialog } from './components/dialogs/refund-management-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
@@ -41,11 +44,18 @@ import {
   useCreemPayment,
   useWaffoPayment,
   useWaffoPancakePayment,
+  useAlipayPayment,
+  useWechatPayment,
 } from './hooks'
+import { useBankTransferPendingCount } from './hooks/use-bank-transfer-pending-count'
+import { useRefundPendingCount } from './hooks/use-refund-pending-count'
 import {
   getDefaultPaymentType,
   getMinTopupAmount,
   dispatchSelectedPayment,
+  isAlipayDirectPayment,
+  isWechatDirectPayment,
+  isBankTransferPayment,
 } from './lib'
 import type {
   UserWalletData,
@@ -74,6 +84,13 @@ export function Wallet(props: WalletProps) {
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false)
   const [billingDialogOpen, setBillingDialogOpen] = useState(false)
+  const [billingHistoryRefreshKey, setBillingHistoryRefreshKey] = useState(0)
+  const [refundDialogOpen, setRefundDialogOpen] = useState(false)
+  const [bankTransferDialogOpen, setBankTransferDialogOpen] = useState(false)
+  const [bankTransferMode, setBankTransferMode] = useState(false)
+  const [bankTransferTradeNo, setBankTransferTradeNo] = useState<string | null>(
+    null
+  )
   const [redemptionCode, setRedemptionCode] = useState('')
   const [creemDialogOpen, setCreemDialogOpen] = useState(false)
   const [selectedCreemProduct, setSelectedCreemProduct] =
@@ -83,6 +100,27 @@ export function Wallet(props: WalletProps) {
   const { status } = useStatus()
   const { currency } = useSystemConfig()
   const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
+  const isAdmin = useIsAdmin()
+  const { pendingRefundCount, refreshPendingRefundCount } =
+    useRefundPendingCount(isAdmin)
+  const { pendingBankTransferCount, refreshPendingBankTransferCount } =
+    useBankTransferPendingCount(isAdmin)
+
+  const handleOpenRefundManagement = useCallback(() => {
+    setRefundDialogOpen(true)
+    void refreshPendingRefundCount()
+  }, [refreshPendingRefundCount])
+
+  const handleOpenBankTransferManagement = useCallback(() => {
+    setBankTransferDialogOpen(true)
+    void refreshPendingBankTransferCount()
+  }, [refreshPendingBankTransferCount])
+
+  const handleOpenBankTransferOrder = useCallback((tradeNo: string) => {
+    setBillingDialogOpen(false)
+    setBankTransferTradeNo(tradeNo)
+    setBankTransferMode(true)
+  }, [])
 
   // Calculate effective exchange rate - when display type is USD, use rate of 1
   const effectiveUsdExchangeRate = useMemo(() => {
@@ -108,6 +146,10 @@ export function Wallet(props: WalletProps) {
   const { processing: waffoProcessing, processWaffoPayment } = useWaffoPayment()
   const { processing: pancakeProcessing, processWaffoPancakePayment } =
     useWaffoPancakePayment()
+  const { processing: alipayProcessing, startAlipayPayment } =
+    useAlipayPayment()
+  const { processing: wechatProcessing, startWechatPayment } =
+    useWechatPayment()
 
   // Fetch and refresh user data
   const fetchUser = useCallback(async () => {
@@ -127,6 +169,24 @@ export function Wallet(props: WalletProps) {
 
   useEffect(() => {
     fetchUser()
+  }, [fetchUser])
+
+  useEffect(() => {
+    // 新标签页支付成功后通知当前钱包页刷新余额。
+    const handlePaymentSuccess = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return
+      if (
+        event.data &&
+        typeof event.data === 'object' &&
+        (event.data.type === 'alipay-payment-success' ||
+          event.data.type === 'wechat-payment-success')
+      ) {
+        void fetchUser()
+        setBillingHistoryRefreshKey((key) => key + 1)
+      }
+    }
+    window.addEventListener('message', handlePaymentSuccess)
+    return () => window.removeEventListener('message', handlePaymentSuccess)
   }, [fetchUser])
 
   useEffect(() => {
@@ -171,6 +231,21 @@ export function Wallet(props: WalletProps) {
 
   // Handle payment method selection
   const handlePaymentMethodSelect = async (method: PaymentMethod) => {
+    if (isBankTransferPayment(method.type)) {
+      setSelectedPaymentMethod(method)
+      setSelectedWaffoMethodIndex(null)
+      setBankTransferTradeNo(null)
+      setBankTransferMode(true)
+      setPaymentLoading(method.type)
+      try {
+        await calculatePaymentAmount(topupAmount, method.type)
+      } finally {
+        setPaymentLoading(null)
+      }
+      return
+    }
+    setBankTransferMode(false)
+    setBankTransferTradeNo(null)
     setSelectedPaymentMethod(method)
     setSelectedWaffoMethodIndex(null)
     setPaymentLoading(method.type)
@@ -193,6 +268,22 @@ export function Wallet(props: WalletProps) {
   // Handle payment confirmation
   const handlePaymentConfirm = async () => {
     if (!selectedPaymentMethod) return
+
+    if (isAlipayDirectPayment(selectedPaymentMethod.type)) {
+      const started = await startAlipayPayment(topupAmount)
+      if (started) {
+        setConfirmDialogOpen(false)
+      }
+      return
+    }
+
+    if (isWechatDirectPayment(selectedPaymentMethod.type)) {
+      const started = await startWechatPayment(topupAmount)
+      if (started) {
+        setConfirmDialogOpen(false)
+      }
+      return
+    }
 
     const success = await dispatchSelectedPayment(
       selectedPaymentMethod,
@@ -318,6 +409,18 @@ export function Wallet(props: WalletProps) {
                   priceRatio={(status?.price as number) || 1}
                   usdExchangeRate={effectiveUsdExchangeRate}
                   onOpenBilling={() => setBillingDialogOpen(true)}
+                  onOpenRefundManagement={
+                    isAdmin ? handleOpenRefundManagement : undefined
+                  }
+                  pendingRefundCount={isAdmin ? pendingRefundCount : undefined}
+                  onOpenBankTransferManagement={
+                    isAdmin ? handleOpenBankTransferManagement : undefined
+                  }
+                  pendingBankTransferCount={
+                    isAdmin ? pendingBankTransferCount : undefined
+                  }
+                  bankTransferMode={bankTransferMode}
+                  bankTransferTradeNo={bankTransferTradeNo}
                   creemProducts={topupInfo?.creem_products}
                   enableCreemTopup={topupInfo?.enable_creem_topup}
                   onCreemProductSelect={handleCreemProductSelect}
@@ -360,7 +463,13 @@ export function Wallet(props: WalletProps) {
         paymentAmount={paymentAmount}
         paymentMethod={selectedPaymentMethod}
         calculating={calculating}
-        processing={processing || waffoProcessing || pancakeProcessing}
+        processing={
+          processing ||
+          waffoProcessing ||
+          pancakeProcessing ||
+          alipayProcessing ||
+          wechatProcessing
+        }
         discountRate={getDiscountRate()}
         usdExchangeRate={effectiveUsdExchangeRate}
       />
@@ -376,7 +485,25 @@ export function Wallet(props: WalletProps) {
       <BillingHistoryDialog
         open={billingDialogOpen}
         onOpenChange={setBillingDialogOpen}
+        refreshKey={billingHistoryRefreshKey}
+        onOpenBankTransfer={handleOpenBankTransferOrder}
+        onWalletRefresh={fetchUser}
       />
+
+      {isAdmin && (
+        <>
+          <RefundManagementDialog
+            open={refundDialogOpen}
+            onOpenChange={setRefundDialogOpen}
+            onChanged={() => void refreshPendingRefundCount()}
+          />
+          <BankTransferManagementDialog
+            open={bankTransferDialogOpen}
+            onOpenChange={setBankTransferDialogOpen}
+            onChanged={() => void refreshPendingBankTransferCount()}
+          />
+        </>
+      )}
 
       <CreemConfirmDialog
         open={creemDialogOpen}

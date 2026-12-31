@@ -59,6 +59,9 @@ var accessTokenExemptRoutes = []string{
 	"POST /api/user/auth/logout",
 
 	// Payment callbacks.
+	"POST /api/alipay/notify",
+	"POST /api/wechat/notify",
+	"POST /api/wechat/refund-notify",
 	"POST /api/stripe/webhook",
 	"POST /api/creem/webhook",
 	"POST /api/waffo/webhook",
@@ -236,5 +239,23 @@ func TestAccessTokenVerificationScopesAreAllListed(t *testing.T) {
 	for _, scope := range scopes {
 		_, listed := service.AccessTokenVerificationScope(scope)
 		assert.True(t, listed, "verification scope %s has no access token rule", scope)
+	}
+}
+
+func TestWechatPaymentRoutesUseWalletScopes(t *testing.T) {
+	for key, wantScope := range map[string]string{
+		"POST /api/user/wechat/pay":      "wallet:write",
+		"GET /api/user/wechat/status":    "wallet:read",
+		"POST /api/wechat/notify":        "",
+		"POST /api/wechat/refund-notify": "",
+	} {
+		rule, ok := middleware.AccessTokenRouteRule(key)
+		if wantScope == "" {
+			assert.False(t, ok, "anonymous callback %s must not require an access-token scope", key)
+			continue
+		}
+		require.True(t, ok, key)
+		assert.Equal(t, "scope", rule.Kind(), key)
+		assert.Equal(t, wantScope, rule.Scope(), key)
 	}
 }

@@ -96,7 +96,7 @@ func GetOptions(c *gin.Context) {
 			strings.HasSuffix(k, "secret") ||
 			strings.HasSuffix(k, "api_key") ||
 			strings.HasSuffix(k, "private_key")
-		if isSensitiveKey {
+		if isSensitiveKey || k == "WechatPayPublicKeyPEM" {
 			continue
 		}
 		options = append(options, &model.Option{
@@ -107,9 +107,20 @@ func GetOptions(c *gin.Context) {
 			optionValues[k] = value
 		}
 	}
-	options = append(options, &model.Option{
-		Key: "ResendKeyConfigured", Value: strconv.FormatBool(strings.TrimSpace(common.OptionMap["ResendApiKey"]) != ""),
-	})
+	callbackBase := operation_setting.CustomCallbackAddress
+	if strings.TrimSpace(callbackBase) == "" {
+		callbackBase = system_setting.ServerAddress
+	}
+	effectiveWechatNotifyURL := setting.ResolveWechatNotifyURL(setting.WechatNotifyURL, callbackBase)
+	serverWechatNotifyURL := setting.ResolveWechatNotifyURL("", system_setting.ServerAddress)
+	options = append(options,
+		&model.Option{Key: "ResendKeyConfigured", Value: strconv.FormatBool(strings.TrimSpace(common.OptionMap["ResendApiKey"]) != "")},
+		&model.Option{Key: "WechatPayPrivateKeyConfigured", Value: strconv.FormatBool(strings.TrimSpace(setting.WechatPayPrivateKey) != "")},
+		&model.Option{Key: "WechatPayAPIv3KeyConfigured", Value: strconv.FormatBool(len([]byte(strings.TrimSpace(setting.WechatPayAPIv3Key))) == 32)},
+		&model.Option{Key: "WechatPayPublicKeyPEMConfigured", Value: strconv.FormatBool(strings.TrimSpace(setting.WechatPayPublicKeyPEM) != "")},
+		&model.Option{Key: "WechatNotifyURLValid", Value: strconv.FormatBool(setting.ValidateWechatNotifyURL(effectiveWechatNotifyURL) == nil)},
+		&model.Option{Key: "WechatServerAddressNotifyURLValid", Value: strconv.FormatBool(setting.ValidateWechatNotifyURL(serverWechatNotifyURL) == nil)},
+	)
 	common.OptionMapRWMutex.Unlock()
 	// Display the same effective expressions used by pricing and settlement,
 	// including built-in defaults absent from persisted administrator options.

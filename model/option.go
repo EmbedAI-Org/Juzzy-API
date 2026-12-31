@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"maps"
 	"strconv"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/config"
@@ -95,6 +97,35 @@ func InitOptionMap() {
 	common.OptionMap["Price"] = strconv.FormatFloat(operation_setting.Price, 'f', -1, 64)
 	common.OptionMap["USDExchangeRate"] = strconv.FormatFloat(operation_setting.USDExchangeRate, 'f', -1, 64)
 	common.OptionMap["MinTopUp"] = strconv.Itoa(operation_setting.MinTopUp)
+	common.OptionMap["AlipayEnabled"] = strconv.FormatBool(setting.AlipayEnabled)
+	common.OptionMap["AlipaySandbox"] = strconv.FormatBool(setting.AlipaySandbox)
+	common.OptionMap["AlipayAppID"] = setting.AlipayAppID
+	common.OptionMap["AlipayPrivateKey"] = setting.AlipayPrivateKey
+	common.OptionMap["AlipayAppCert"] = setting.AlipayAppCert
+	common.OptionMap["AlipayRootCert"] = setting.AlipayRootCert
+	common.OptionMap["AlipayPublicCert"] = setting.AlipayPublicCert
+	common.OptionMap["AlipayNotifyURL"] = setting.AlipayNotifyURL
+	common.OptionMap["AlipayMinTopUp"] = strconv.Itoa(setting.AlipayMinTopUp)
+	common.OptionMap["AlipayLatePaymentGraceHours"] = strconv.Itoa(setting.AlipayLatePaymentGraceHours)
+	common.OptionMap["WechatPayEnabled"] = strconv.FormatBool(setting.WechatPayEnabled)
+	common.OptionMap["WechatPayMchID"] = setting.WechatPayMchID
+	common.OptionMap["WechatPayAppID"] = setting.WechatPayAppID
+	common.OptionMap["WechatPaySerialNo"] = setting.WechatPaySerialNo
+	common.OptionMap["WechatPayPrivateKey"] = setting.WechatPayPrivateKey
+	common.OptionMap["WechatPayAPIv3Key"] = setting.WechatPayAPIv3Key
+	common.OptionMap["WechatPayPublicKeyPEM"] = setting.WechatPayPublicKeyPEM
+	common.OptionMap["WechatPayPublicKeyID"] = setting.WechatPayPublicKeyID
+	common.OptionMap["WechatNotifyURL"] = setting.WechatNotifyURL
+	common.OptionMap["WechatRefundNotifyURL"] = setting.WechatRefundNotifyURL
+	common.OptionMap["WechatMinTopUp"] = strconv.Itoa(setting.WechatMinTopUp)
+	common.OptionMap["WechatLatePaymentGraceHours"] = strconv.Itoa(setting.WechatLatePaymentGraceHours)
+	common.OptionMap["BankTransferEnabled"] = strconv.FormatBool(setting.BankTransferEnabled)
+	common.OptionMap["BankTransferAccountName"] = setting.BankTransferAccountName
+	common.OptionMap["BankTransferBankName"] = setting.BankTransferBankName
+	common.OptionMap["BankTransferAccountNumber"] = setting.BankTransferAccountNumber
+	common.OptionMap["BankTransferBankCode"] = setting.BankTransferBankCode
+	common.OptionMap["BankTransferInstructions"] = setting.BankTransferInstructions
+	common.OptionMap["BankTransferMinTopUp"] = strconv.Itoa(setting.BankTransferMinTopUp)
 	common.OptionMap["StripeMinTopUp"] = strconv.Itoa(setting.StripeMinTopUp)
 	common.OptionMap["StripeApiSecret"] = setting.StripeApiSecret
 	common.OptionMap["StripeWebhookSecret"] = setting.StripeWebhookSecret
@@ -246,6 +277,15 @@ func validateOptionValue(key string, value string) error {
 	if err := operation_setting.ValidateEpaySignOption(key, value); err != nil {
 		return err
 	}
+	if err := setting.ValidateAlipayOption(key, value); err != nil {
+		return err
+	}
+	if err := setting.ValidateWechatOption(key, value); err != nil {
+		return err
+	}
+	if err := setting.ValidateBankTransferOption(key, value); err != nil {
+		return err
+	}
 	if err := operation_setting.ValidateModelSquareOption(key, value); err != nil {
 		return err
 	}
@@ -288,6 +328,234 @@ func validateOptionValue(key string, value string) error {
 	return nil
 }
 
+func isAlipayNotifyConfigOption(key string) bool {
+	switch key {
+	case "AlipayEnabled", "AlipaySandbox", "AlipayNotifyURL", "ServerAddress", "CustomCallbackAddress":
+		return true
+	default:
+		return false
+	}
+}
+
+// validateAlipayNotifyTransition validates the effective Alipay configuration
+// after applying the given option overrides. Production mode must have a
+// public http(s) notify URL so settlement does not rely solely on polling.
+func validateAlipayNotifyTransition(overrides map[string]string) error {
+	if len(overrides) == 0 {
+		return nil
+	}
+	relevant := false
+	for key := range overrides {
+		if isAlipayNotifyConfigOption(key) {
+			relevant = true
+			break
+		}
+	}
+	if !relevant {
+		return nil
+	}
+
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+
+	enabled := setting.AlipayEnabled
+	if value, ok := overrides["AlipayEnabled"]; ok {
+		enabled = value == "true"
+	}
+	sandbox := setting.AlipaySandbox
+	if value, ok := overrides["AlipaySandbox"]; ok {
+		sandbox = value == "true"
+	}
+	if !enabled || sandbox {
+		return nil
+	}
+
+	notifyURL := setting.AlipayNotifyURL
+	if value, ok := overrides["AlipayNotifyURL"]; ok {
+		notifyURL = value
+	}
+	callbackBase := operation_setting.CustomCallbackAddress
+	if value, ok := overrides["CustomCallbackAddress"]; ok {
+		callbackBase = value
+	}
+	if strings.TrimSpace(callbackBase) == "" {
+		callbackBase = system_setting.ServerAddress
+		if value, ok := overrides["ServerAddress"]; ok {
+			callbackBase = value
+		}
+	}
+	return setting.ValidateAlipayProductionNotifyURL(setting.ResolveAlipayNotifyURL(notifyURL, callbackBase))
+}
+
+func isWechatConfigOption(key string) bool {
+	switch key {
+	case "WechatPayEnabled", "WechatNotifyURL", "WechatRefundNotifyURL", "ServerAddress", "CustomCallbackAddress",
+		"WechatPayMchID", "WechatPayAppID", "WechatPaySerialNo", "WechatPayPrivateKey",
+		"WechatPayAPIv3Key", "WechatPayPublicKeyPEM", "WechatPayPublicKeyID":
+		return true
+	default:
+		return false
+	}
+}
+
+func effectiveOptionOverride(overrides map[string]string, key string, current string) string {
+	if value, ok := overrides[key]; ok {
+		return value
+	}
+	return current
+}
+
+func effectiveWechatEnabled(overrides map[string]string) bool {
+	if value, ok := overrides["WechatPayEnabled"]; ok {
+		return value == "true"
+	}
+	return setting.WechatPayEnabled
+}
+
+// missingWechatEnabledOptions 返回启用微信支付时缺失或无效的必填配置 key，
+// 按管理员定位配置的固定顺序输出，通知地址缺失或非公网 HTTPS 也计入。
+func missingWechatEnabledOptions(overrides map[string]string) []string {
+	missing := make([]string, 0, 8)
+	mchID := strings.TrimSpace(effectiveOptionOverride(overrides, "WechatPayMchID", setting.WechatPayMchID))
+	if mchID == "" {
+		missing = append(missing, "WechatPayMchID")
+	}
+	appID := strings.TrimSpace(effectiveOptionOverride(overrides, "WechatPayAppID", setting.WechatPayAppID))
+	if appID == "" {
+		missing = append(missing, "WechatPayAppID")
+	}
+	serialNo := strings.TrimSpace(effectiveOptionOverride(overrides, "WechatPaySerialNo", setting.WechatPaySerialNo))
+	if serialNo == "" {
+		missing = append(missing, "WechatPaySerialNo")
+	}
+	privateKey := strings.TrimSpace(effectiveOptionOverride(overrides, "WechatPayPrivateKey", setting.WechatPayPrivateKey))
+	if privateKey == "" {
+		missing = append(missing, "WechatPayPrivateKey")
+	}
+	apiV3Key := strings.TrimSpace(effectiveOptionOverride(overrides, "WechatPayAPIv3Key", setting.WechatPayAPIv3Key))
+	if len([]byte(apiV3Key)) != 32 {
+		missing = append(missing, "WechatPayAPIv3Key")
+	}
+	publicKeyPEM := strings.TrimSpace(effectiveOptionOverride(overrides, "WechatPayPublicKeyPEM", setting.WechatPayPublicKeyPEM))
+	if publicKeyPEM == "" {
+		missing = append(missing, "WechatPayPublicKeyPEM")
+	}
+	publicKeyID := strings.TrimSpace(effectiveOptionOverride(overrides, "WechatPayPublicKeyID", setting.WechatPayPublicKeyID))
+	if publicKeyID == "" {
+		missing = append(missing, "WechatPayPublicKeyID")
+	}
+	callbackBase := effectiveOptionOverride(overrides, "CustomCallbackAddress", operation_setting.CustomCallbackAddress)
+	if strings.TrimSpace(callbackBase) == "" {
+		callbackBase = effectiveOptionOverride(overrides, "ServerAddress", system_setting.ServerAddress)
+	}
+	notifyURL := effectiveOptionOverride(overrides, "WechatNotifyURL", setting.WechatNotifyURL)
+	resolvedNotify := setting.ResolveWechatNotifyURL(notifyURL, callbackBase)
+	if resolvedNotify == "" || setting.ValidateWechatNotifyURL(resolvedNotify) != nil {
+		missing = append(missing, "WechatNotifyURL")
+	}
+	return missing
+}
+
+// validateWechatConfigTransition 按本次 overrides 覆盖后的生效配置校验微信支付启停：
+// 生效开关关闭时允许保存（包括清空配置），开启时必须满足完整凭据与有效公网通知地址。
+func validateWechatConfigTransition(overrides map[string]string) error {
+	if len(overrides) == 0 {
+		return nil
+	}
+	relevant := false
+	for key := range overrides {
+		if isWechatConfigOption(key) {
+			relevant = true
+			break
+		}
+	}
+	if !relevant {
+		return nil
+	}
+
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	if !effectiveWechatEnabled(overrides) {
+		return nil
+	}
+	missing := missingWechatEnabledOptions(overrides)
+	if len(missing) == 0 {
+		return nil
+	}
+	_ = i18n.Init()
+	message := i18n.Translate(common.DefaultLanguage, i18n.MsgWechatPayConfigIncomplete, map[string]any{
+		"Fields": strings.Join(missing, ", "),
+	})
+	return errors.New(message)
+}
+
+func isBankTransferConfigOption(key string) bool {
+	switch key {
+	case "BankTransferEnabled", "BankTransferAccountName", "BankTransferBankName",
+		"BankTransferAccountNumber", "BankTransferBankCode", "BankTransferInstructions",
+		"BankTransferMinTopUp":
+		return true
+	default:
+		return false
+	}
+}
+
+func effectiveBankTransferEnabled(overrides map[string]string) bool {
+	if value, ok := overrides["BankTransferEnabled"]; ok {
+		return value == "true"
+	}
+	return setting.BankTransferEnabled
+}
+
+func missingBankTransferEnabledOptions(overrides map[string]string) []string {
+	missing := make([]string, 0, 3)
+	accountName := strings.TrimSpace(effectiveOptionOverride(overrides, "BankTransferAccountName", setting.BankTransferAccountName))
+	if accountName == "" {
+		missing = append(missing, "BankTransferAccountName")
+	}
+	bankName := strings.TrimSpace(effectiveOptionOverride(overrides, "BankTransferBankName", setting.BankTransferBankName))
+	if bankName == "" {
+		missing = append(missing, "BankTransferBankName")
+	}
+	accountNumber := strings.TrimSpace(effectiveOptionOverride(overrides, "BankTransferAccountNumber", setting.BankTransferAccountNumber))
+	if !setting.IsBankTransferAccountNumberValid(accountNumber) {
+		missing = append(missing, "BankTransferAccountNumber")
+	}
+	return missing
+}
+
+// validateBankTransferConfigTransition 按本次 overrides 覆盖后的生效配置校验公对公转账开关：
+// 生效开关关闭时允许保存（包括清空配置），开启时必须填写完整有效的收款信息。
+func validateBankTransferConfigTransition(overrides map[string]string) error {
+	if len(overrides) == 0 {
+		return nil
+	}
+	relevant := false
+	for key := range overrides {
+		if isBankTransferConfigOption(key) {
+			relevant = true
+			break
+		}
+	}
+	if !relevant {
+		return nil
+	}
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	if !effectiveBankTransferEnabled(overrides) {
+		return nil
+	}
+	missing := missingBankTransferEnabledOptions(overrides)
+	if len(missing) == 0 {
+		return nil
+	}
+	_ = i18n.Init()
+	message := i18n.Translate(common.DefaultLanguage, i18n.MsgBankTransferConfigIncomplete, map[string]any{
+		"Fields": strings.Join(missing, ", "),
+	})
+	return errors.New(message)
+}
+
 func UpdateOption(key string, value string) error {
 	if IsRequestPolicyOption(key) {
 		return UpdateRequestPolicyOptions(map[string]string{key: value})
@@ -300,6 +568,15 @@ func UpdateOption(key string, value string) error {
 		return UpdateModelPricingOptions(map[string]string{key: value})
 	}
 	if err := validateOptionValue(key, value); err != nil {
+		return err
+	}
+	if err := validateAlipayNotifyTransition(map[string]string{key: value}); err != nil {
+		return err
+	}
+	if err := validateWechatConfigTransition(map[string]string{key: value}); err != nil {
+		return err
+	}
+	if err := validateBankTransferConfigTransition(map[string]string{key: value}); err != nil {
 		return err
 	}
 	// Save to database first
@@ -337,6 +614,15 @@ func UpdateOptionsBulk(values map[string]string) error {
 		if err := validateOptionValue(key, value); err != nil {
 			return err
 		}
+	}
+	if err := validateAlipayNotifyTransition(values); err != nil {
+		return err
+	}
+	if err := validateWechatConfigTransition(values); err != nil {
+		return err
+	}
+	if err := validateBankTransferConfigTransition(values); err != nil {
+		return err
 	}
 	var policySnapshot *RequestPolicySnapshot
 	for key := range values {
@@ -468,6 +754,12 @@ func updateOptionMap(key string, value string) (err error) {
 		case "TaskPluginEnabled":
 			constant.TaskPluginEnabled = boolValue
 			jsplugin.DefaultRegistry.SetEnabled(boolValue)
+		case "AlipayEnabled":
+			setting.AlipayEnabled = boolValue
+		case "WechatPayEnabled":
+			setting.WechatPayEnabled = boolValue
+		case "BankTransferEnabled":
+			setting.BankTransferEnabled = boolValue
 		case "DataExportEnabled":
 			common.DataExportEnabled = boolValue
 		case "DefaultCollapseSidebar":
@@ -549,6 +841,58 @@ func updateOptionMap(key string, value string) (err error) {
 		operation_setting.USDExchangeRate, _ = strconv.ParseFloat(value, 64)
 	case "MinTopUp":
 		operation_setting.MinTopUp, _ = strconv.Atoi(value)
+	case "AlipaySandbox":
+		setting.AlipaySandbox = value == "true"
+	case "AlipayAppID":
+		setting.AlipayAppID = value
+	case "AlipayPrivateKey":
+		setting.AlipayPrivateKey = value
+	case "AlipayAppCert":
+		setting.AlipayAppCert = value
+	case "AlipayRootCert":
+		setting.AlipayRootCert = value
+	case "AlipayPublicCert":
+		setting.AlipayPublicCert = value
+	case "AlipayNotifyURL":
+		setting.AlipayNotifyURL = value
+	case "AlipayMinTopUp":
+		setting.AlipayMinTopUp, _ = strconv.Atoi(value)
+	case "AlipayLatePaymentGraceHours":
+		setting.AlipayLatePaymentGraceHours, _ = strconv.Atoi(value)
+	case "WechatPayMchID":
+		setting.WechatPayMchID = value
+	case "WechatPayAppID":
+		setting.WechatPayAppID = value
+	case "WechatPaySerialNo":
+		setting.WechatPaySerialNo = value
+	case "WechatPayPrivateKey":
+		setting.WechatPayPrivateKey = value
+	case "WechatPayAPIv3Key":
+		setting.WechatPayAPIv3Key = value
+	case "WechatPayPublicKeyPEM":
+		setting.WechatPayPublicKeyPEM = value
+	case "WechatPayPublicKeyID":
+		setting.WechatPayPublicKeyID = value
+	case "WechatNotifyURL":
+		setting.WechatNotifyURL = value
+	case "WechatRefundNotifyURL":
+		setting.WechatRefundNotifyURL = value
+	case "WechatMinTopUp":
+		setting.WechatMinTopUp, _ = strconv.Atoi(value)
+	case "WechatLatePaymentGraceHours":
+		setting.WechatLatePaymentGraceHours, _ = strconv.Atoi(value)
+	case "BankTransferAccountName":
+		setting.BankTransferAccountName = value
+	case "BankTransferBankName":
+		setting.BankTransferBankName = value
+	case "BankTransferAccountNumber":
+		setting.BankTransferAccountNumber = value
+	case "BankTransferBankCode":
+		setting.BankTransferBankCode = value
+	case "BankTransferInstructions":
+		setting.BankTransferInstructions = value
+	case "BankTransferMinTopUp":
+		setting.BankTransferMinTopUp, _ = strconv.Atoi(value)
 	case "StripeApiSecret":
 		setting.StripeApiSecret = value
 	case "StripeWebhookSecret":

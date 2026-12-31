@@ -16,11 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Gift, ExternalLink, Loader2, Receipt, WalletCards } from 'lucide-react'
+import {
+  Gift,
+  ExternalLink,
+  Landmark,
+  Loader2,
+  Receipt,
+  RotateCcw,
+  WalletCards,
+} from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
@@ -43,6 +52,7 @@ import {
   getPaymentIcon,
   getMinTopupAmount,
   calculatePresetPricing,
+  isBankTransferPayment,
 } from '../lib'
 import type {
   PaymentMethod,
@@ -51,6 +61,7 @@ import type {
   CreemProduct,
   WaffoPayMethod,
 } from '../types'
+import { BankTransferPanel } from './bank-transfer-panel'
 import { CreemProductsSection } from './creem-products-section'
 
 interface RechargeFormCardProps {
@@ -73,6 +84,12 @@ interface RechargeFormCardProps {
   priceRatio?: number
   usdExchangeRate?: number
   onOpenBilling?: () => void
+  onOpenRefundManagement?: () => void
+  pendingRefundCount?: number
+  onOpenBankTransferManagement?: () => void
+  pendingBankTransferCount?: number
+  bankTransferMode?: boolean
+  bankTransferTradeNo?: string | null
   creemProducts?: CreemProduct[]
   enableCreemTopup?: boolean
   onCreemProductSelect?: (product: CreemProduct) => void
@@ -103,6 +120,12 @@ export function RechargeFormCard({
   priceRatio = 1,
   usdExchangeRate = 1,
   onOpenBilling,
+  onOpenRefundManagement,
+  pendingRefundCount,
+  onOpenBankTransferManagement,
+  pendingBankTransferCount,
+  bankTransferMode = false,
+  bankTransferTradeNo = null,
   creemProducts,
   enableCreemTopup,
   onCreemProductSelect,
@@ -132,6 +155,9 @@ export function RechargeFormCard({
 
   const hasConfigurableTopup =
     topupInfo?.enable_online_topup ||
+    topupInfo?.enable_alipay_topup ||
+    topupInfo?.enable_wechat_topup ||
+    topupInfo?.enable_bank_transfer_topup ||
     topupInfo?.enable_stripe_topup ||
     enableWaffoTopup ||
     enableWaffoPancakeTopup
@@ -202,26 +228,72 @@ export function RechargeFormCard({
       iconTone='success'
       disableHoverEffect
       action={
-        onOpenBilling ? (
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={onOpenBilling}
-            className='w-full gap-2 sm:w-auto'
-          >
-            <Receipt className='h-4 w-4' />
-            {t('Order History')}
-          </Button>
+        onOpenBilling ||
+        onOpenRefundManagement ||
+        onOpenBankTransferManagement ? (
+          <div className='flex flex-wrap items-center gap-2'>
+            {onOpenBankTransferManagement && (
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={onOpenBankTransferManagement}
+                className='w-full gap-2 sm:w-auto'
+              >
+                <Landmark className='h-4 w-4' />
+                {t('Bank Transfer Management')}
+                {(pendingBankTransferCount ?? 0) > 0 && (
+                  <Badge variant='secondary'>{pendingBankTransferCount}</Badge>
+                )}
+              </Button>
+            )}
+            {onOpenRefundManagement && (
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={onOpenRefundManagement}
+                className='w-full gap-2 sm:w-auto'
+              >
+                <RotateCcw className='h-4 w-4' />
+                {t('Refund Management')}
+                {(pendingRefundCount ?? 0) > 0 && (
+                  <Badge variant='secondary'>{pendingRefundCount}</Badge>
+                )}
+              </Button>
+            )}
+            {onOpenBilling && (
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={onOpenBilling}
+                className='w-full gap-2 sm:w-auto'
+              >
+                <Receipt className='h-4 w-4' />
+                {t('Order History')}
+              </Button>
+            )}
+          </div>
         ) : null
       }
       contentClassName='space-y-4 sm:space-y-6'
     >
+      {bankTransferMode && (
+        <BankTransferPanel
+          topupInfo={topupInfo}
+          localAmount={localAmount}
+          onAmountChange={handleAmountChange}
+          topupAmount={topupAmount}
+          paymentAmount={paymentAmount}
+          calculating={calculating}
+          tradeNo={bankTransferTradeNo}
+        />
+      )}
+
       {/* Online Topup Section */}
       {hasAnyTopup ? (
         <div className='space-y-4 sm:space-y-6'>
           {hasConfigurableTopup && (
             <>
-              {presetAmounts.length > 0 && (
+              {!bankTransferMode && presetAmounts.length > 0 && (
                 <div className='space-y-2.5 sm:space-y-3'>
                   <Label className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
                     {t('Amount')}
@@ -291,37 +363,41 @@ export function RechargeFormCard({
                 </div>
               )}
 
-              <div className='space-y-2.5 sm:space-y-3'>
-                <Label
-                  htmlFor='topup-amount'
-                  className='text-muted-foreground text-xs font-medium tracking-wider uppercase'
-                >
-                  {t('Custom Amount')}
-                </Label>
-                <div className='grid grid-cols-[minmax(0,1fr)_minmax(110px,0.55fr)] gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center'>
-                  <Input
-                    id='topup-amount'
-                    type='number'
-                    value={localAmount}
-                    onChange={(e) => handleAmountChange(e.target.value)}
-                    min={minTopup}
-                    placeholder={t('Minimum {{amount}}', { amount: minTopup })}
-                    className='h-9 text-base sm:h-10 sm:text-lg'
-                  />
-                  <div className='bg-muted/30 flex min-h-9 items-center justify-between gap-2 rounded-md border px-3 lg:min-w-52'>
-                    <span className='text-muted-foreground truncate text-xs'>
-                      {t('Amount to pay:')}
-                    </span>
-                    {calculating ? (
-                      <Skeleton className='h-5 w-16' />
-                    ) : (
-                      <span className='text-sm font-semibold'>
-                        {formatCurrency(paymentAmount)}
+              {!bankTransferMode && (
+                <div className='space-y-2.5 sm:space-y-3'>
+                  <Label
+                    htmlFor='topup-amount'
+                    className='text-muted-foreground text-xs font-medium tracking-wider uppercase'
+                  >
+                    {t('Custom Amount')}
+                  </Label>
+                  <div className='flex flex-wrap items-center gap-2'>
+                    <Input
+                      id='topup-amount'
+                      type='number'
+                      value={localAmount}
+                      onChange={(e) => handleAmountChange(e.target.value)}
+                      min={minTopup}
+                      placeholder={t('Minimum {{amount}}', {
+                        amount: minTopup,
+                      })}
+                      className='h-9 w-full text-base sm:h-10 sm:w-52 sm:text-lg'
+                    />
+                    <div className='bg-muted/30 flex min-h-9 w-full items-center justify-between gap-2 rounded-md border px-3 sm:min-h-10 sm:w-48'>
+                      <span className='text-muted-foreground truncate text-xs'>
+                        {t('Amount to pay:')}
                       </span>
-                    )}
+                      {calculating ? (
+                        <Skeleton className='h-5 w-16' />
+                      ) : (
+                        <span className='text-sm font-semibold'>
+                          {formatCurrency(paymentAmount)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               <div className='space-y-2.5 sm:space-y-3'>
                 <Label className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
@@ -334,7 +410,8 @@ export function RechargeFormCard({
                         method.min_topup || 0,
                         getMinTopupAmount(topupInfo)
                       )
-                      const disabled = minTopup > topupAmount
+                      const isBankTransfer = isBankTransferPayment(method.type)
+                      const disabled = !isBankTransfer && minTopup > topupAmount
                       const disabledReason = disabled
                         ? t('Minimum topup amount: {{amount}}', {
                             amount: minTopup,
@@ -487,7 +564,8 @@ export function RechargeFormCard({
             </>
           )}
         </div>
-      ) : (
+      ) : null}
+      {!hasAnyTopup && !bankTransferMode && (
         <Alert>
           <AlertDescription>
             {t(

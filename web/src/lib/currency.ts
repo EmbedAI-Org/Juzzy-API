@@ -297,6 +297,32 @@ function adjustForMinimum(
   return value
 }
 
+// 将负号移动到货币符号之后，例如 -¥1 → ¥-1
+function moveMinusAfterCurrencySymbol(
+  formatter: Intl.NumberFormat,
+  value: number
+): string {
+  const parts = formatter.formatToParts(value)
+  const minusPart = parts.find((part) => part.type === 'minusSign')
+  if (!minusPart) {
+    return parts.map((part) => part.value).join('')
+  }
+  const withoutMinus = parts.filter((part) => part.type !== 'minusSign')
+  const currencyIndex = withoutMinus.findIndex(
+    (part) => part.type === 'currency'
+  )
+  if (currencyIndex === -1) {
+    return parts.map((part) => part.value).join('')
+  }
+  return [
+    ...withoutMinus.slice(0, currencyIndex + 1),
+    minusPart,
+    ...withoutMinus.slice(currencyIndex + 1),
+  ]
+    .map((part) => part.value)
+    .join('')
+}
+
 function formatCurrencyValue(
   value: number,
   options: ResolvedCurrencyFormatOptions,
@@ -325,32 +351,35 @@ function formatCurrencyValue(
   const adjustedValue = adjustForMinimum(value, digits, options.minimumNonZero)
 
   if (meta.kind === 'currency') {
+    const numberFormatter = new Intl.NumberFormat(options.locale, {
+      notation: options.compact ? 'compact' : 'standard',
+      minimumFractionDigits: 0,
+      maximumFractionDigits: options.compact ? 1 : digits,
+    })
     if (!options.showSymbol) {
-      return new Intl.NumberFormat(options.locale, {
-        notation: options.compact ? 'compact' : 'standard',
-        minimumFractionDigits: 0,
-        maximumFractionDigits: options.compact ? 1 : digits,
-      }).format(adjustedValue)
+      return numberFormatter.format(adjustedValue)
     }
 
-    const formatted = new Intl.NumberFormat(options.locale, {
+    const currencyFormatter = new Intl.NumberFormat(options.locale, {
       style: 'currency',
       currency: meta.currencyCode,
       currencyDisplay: 'narrowSymbol',
       notation: options.compact ? 'compact' : 'standard',
       minimumFractionDigits: 0,
       maximumFractionDigits: options.compact ? 1 : digits,
-    }).format(adjustedValue)
-    return formatted
+    })
+    return moveMinusAfterCurrencySymbol(currencyFormatter, adjustedValue)
   }
 
-  const decimal = new Intl.NumberFormat(options.locale, {
+  const numberFormatter = new Intl.NumberFormat(options.locale, {
     notation: options.compact ? 'compact' : 'standard',
     minimumFractionDigits: 0,
     maximumFractionDigits: options.compact ? 1 : digits,
-  }).format(adjustedValue)
-
-  return options.showSymbol ? `${meta.symbol} ${decimal}` : decimal
+  })
+  if (!options.showSymbol) {
+    return numberFormatter.format(adjustedValue)
+  }
+  return `${meta.symbol} ${numberFormatter.format(adjustedValue)}`
 }
 
 /**

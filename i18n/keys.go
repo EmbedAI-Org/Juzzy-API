@@ -120,4 +120,19 @@ const (
 	MsgChannelUpstreamUpdateRemovedModels   = "channel.upstream_update_removed_models"
 	MsgChannelUpstreamUpdateFailedChannels  = "channel.upstream_update_failed_channels"
 	MsgChannelUpstreamUpdateMoreOmitted     = "channel.upstream_update_more_omitted"
+
+	MsgTopupRefundRequestSubject = "topup.refund_request_subject"
+	MsgTopupRefundRequestContent = "topup.refund_request_content"
+
+	MsgWechatRefundRequestSubject  = "topup.wechat_refund_request_subject"
+	MsgWechatRefundRequestContent  = "topup.wechat_refund_request_content"
+	MsgWechatRefundAbnormalSubject = "topup.wechat_refund_abnormal_subject"
+	MsgWechatRefundAbnormalContent = "topup.wechat_refund_abnormal_content"
+	MsgWechatRefundFailedSubject   = "topup.wechat_refund_failed_subject"
+	MsgWechatRefundFailedContent   = "topup.wechat_refund_failed_content"
+
+	MsgWechatPayConfigIncomplete    = "topup.wechat_pay_config_incomplete"
+	MsgBankTransferConfigIncomplete = "topup.bank_transfer_config_incomplete"
+	MsgBankTransferSubmittedSubject = "topup.bank_transfer_submitted_subject"
+	MsgBankTransferSubmittedContent = "topup.bank_transfer_submitted_content"
 )

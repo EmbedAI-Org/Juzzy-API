@@ -30,6 +30,10 @@ import { Route as AuthenticatedChat2linkRouteImport } from './routes/_authentica
 import { Route as AuthenticatedSystemSettingsRouteRouteImport } from './routes/_authenticated/system-settings/route'
 import { Route as AboutIndexRouteImport } from './routes/about/index'
 import { Route as OauthProviderRouteImport } from './routes/oauth/$provider'
+import { Route as PaymentAlipayRouteImport } from './routes/payment/alipay'
+import { Route as PaymentAlipayResultRouteImport } from './routes/payment/alipay-result'
+import { Route as PaymentWechatRouteImport } from './routes/payment/wechat'
+import { Route as PaymentWechatResultRouteImport } from './routes/payment/wechat-result'
 import { Route as PricingIndexRouteImport } from './routes/pricing/index'
 import { Route as RankingsIndexRouteImport } from './routes/rankings/index'
 import { Route as SetupIndexRouteImport } from './routes/setup/index'
@@ -177,6 +181,26 @@ const AboutIndexRoute = AboutIndexRouteImport.update({
 const OauthProviderRoute = OauthProviderRouteImport.update({
   id: '/oauth/$provider',
   path: '/oauth/$provider',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PaymentAlipayRoute = PaymentAlipayRouteImport.update({
+  id: '/payment/alipay',
+  path: '/payment/alipay',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PaymentAlipayResultRoute = PaymentAlipayResultRouteImport.update({
+  id: '/payment/alipay-result',
+  path: '/payment/alipay-result',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PaymentWechatRoute = PaymentWechatRouteImport.update({
+  id: '/payment/wechat',
+  path: '/payment/wechat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PaymentWechatResultRoute = PaymentWechatResultRouteImport.update({
+  id: '/payment/wechat-result',
+  path: '/payment/wechat-result',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PricingIndexRoute = PricingIndexRouteImport.update({
@@ -455,6 +479,10 @@ export interface FileRoutesByFullPath {
   '/503': typeof errors503Route
   '/chat2link': typeof AuthenticatedChat2linkRoute
   '/oauth/$provider': typeof OauthProviderRoute
+  '/payment/alipay': typeof PaymentAlipayRoute
+  '/payment/alipay-result': typeof PaymentAlipayResultRoute
+  '/payment/wechat': typeof PaymentWechatRoute
+  '/payment/wechat-result': typeof PaymentWechatResultRoute
   '/about/': typeof AboutIndexRoute
   '/pricing/': typeof PricingIndexRoute
   '/rankings/': typeof RankingsIndexRoute
@@ -519,6 +547,10 @@ export interface FileRoutesByTo {
   '/503': typeof errors503Route
   '/chat2link': typeof AuthenticatedChat2linkRoute
   '/oauth/$provider': typeof OauthProviderRoute
+  '/payment/alipay': typeof PaymentAlipayRoute
+  '/payment/alipay-result': typeof PaymentAlipayResultRoute
+  '/payment/wechat': typeof PaymentWechatRoute
+  '/payment/wechat-result': typeof PaymentWechatResultRoute
   '/about': typeof AboutIndexRoute
   '/pricing': typeof PricingIndexRoute
   '/rankings': typeof RankingsIndexRoute
@@ -587,6 +619,10 @@ export interface FileRoutesById {
   '/(errors)/503': typeof errors503Route
   '/_authenticated/chat2link': typeof AuthenticatedChat2linkRoute
   '/oauth/$provider': typeof OauthProviderRoute
+  '/payment/alipay': typeof PaymentAlipayRoute
+  '/payment/alipay-result': typeof PaymentAlipayResultRoute
+  '/payment/wechat': typeof PaymentWechatRoute
+  '/payment/wechat-result': typeof PaymentWechatResultRoute
   '/about/': typeof AboutIndexRoute
   '/pricing/': typeof PricingIndexRoute
   '/rankings/': typeof RankingsIndexRoute
@@ -654,6 +690,10 @@ export interface FileRouteTypes {
     | '/503'
     | '/chat2link'
     | '/oauth/$provider'
+    | '/payment/alipay'
+    | '/payment/alipay-result'
+    | '/payment/wechat'
+    | '/payment/wechat-result'
     | '/about/'
     | '/pricing/'
     | '/rankings/'
@@ -718,6 +758,10 @@ export interface FileRouteTypes {
     | '/503'
     | '/chat2link'
     | '/oauth/$provider'
+    | '/payment/alipay'
+    | '/payment/alipay-result'
+    | '/payment/wechat'
+    | '/payment/wechat-result'
     | '/about'
     | '/pricing'
     | '/rankings'
@@ -785,6 +829,10 @@ export interface FileRouteTypes {
     | '/(errors)/503'
     | '/_authenticated/chat2link'
     | '/oauth/$provider'
+    | '/payment/alipay'
+    | '/payment/alipay-result'
+    | '/payment/wechat'
+    | '/payment/wechat-result'
     | '/about/'
     | '/pricing/'
     | '/rankings/'
@@ -844,6 +892,10 @@ export interface RootRouteChildren {
   errors500Route: typeof errors500Route
   errors503Route: typeof errors503Route
   OauthProviderRoute: typeof OauthProviderRoute
+  PaymentAlipayRoute: typeof PaymentAlipayRoute
+  PaymentAlipayResultRoute: typeof PaymentAlipayResultRoute
+  PaymentWechatRoute: typeof PaymentWechatRoute
+  PaymentWechatResultRoute: typeof PaymentWechatResultRoute
   AboutIndexRoute: typeof AboutIndexRoute
   PricingIndexRoute: typeof PricingIndexRoute
   RankingsIndexRoute: typeof RankingsIndexRoute
@@ -998,6 +1050,34 @@ declare module '@tanstack/react-router' {
       path: '/oauth/$provider'
       fullPath: '/oauth/$provider'
       preLoaderRoute: typeof OauthProviderRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/payment/alipay': {
+      id: '/payment/alipay'
+      path: '/payment/alipay'
+      fullPath: '/payment/alipay'
+      preLoaderRoute: typeof PaymentAlipayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/payment/alipay-result': {
+      id: '/payment/alipay-result'
+      path: '/payment/alipay-result'
+      fullPath: '/payment/alipay-result'
+      preLoaderRoute: typeof PaymentAlipayResultRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/payment/wechat': {
+      id: '/payment/wechat'
+      path: '/payment/wechat'
+      fullPath: '/payment/wechat'
+      preLoaderRoute: typeof PaymentWechatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/payment/wechat-result': {
+      id: '/payment/wechat-result'
+      path: '/payment/wechat-result'
+      fullPath: '/payment/wechat-result'
+      preLoaderRoute: typeof PaymentWechatResultRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pricing/': {
@@ -1473,6 +1553,10 @@ const rootRouteChildren: RootRouteChildren = {
   errors500Route: errors500Route,
   errors503Route: errors503Route,
   OauthProviderRoute: OauthProviderRoute,
+  PaymentAlipayRoute: PaymentAlipayRoute,
+  PaymentAlipayResultRoute: PaymentAlipayResultRoute,
+  PaymentWechatRoute: PaymentWechatRoute,
+  PaymentWechatResultRoute: PaymentWechatResultRoute,
   AboutIndexRoute: AboutIndexRoute,
   PricingIndexRoute: PricingIndexRoute,
   RankingsIndexRoute: RankingsIndexRoute,

@@ -323,6 +323,40 @@ export type BillingSettings = {
   'payment_setting.compliance_confirmed_at': number
   'payment_setting.compliance_confirmed_by': number
   'payment_setting.compliance_confirmed_ip': string
+  AlipayEnabled: boolean
+  AlipaySandbox: boolean
+  AlipayAppID: string
+  AlipayPrivateKey: string
+  AlipayAppCert: string
+  AlipayRootCert: string
+  AlipayPublicCert: string
+  AlipayNotifyURL: string
+  AlipayMinTopUp: number
+  AlipayLatePaymentGraceHours: number
+  WechatPayEnabled: boolean
+  WechatPayMchID: string
+  WechatPayAppID: string
+  WechatPaySerialNo: string
+  WechatPayPrivateKey: string
+  WechatPayAPIv3Key: string
+  WechatPayPublicKeyPEM: string
+  WechatPayPublicKeyID: string
+  WechatNotifyURL: string
+  WechatRefundNotifyURL: string
+  WechatMinTopUp: number
+  WechatLatePaymentGraceHours: number
+  WechatPayPrivateKeyConfigured: boolean
+  WechatPayAPIv3KeyConfigured: boolean
+  WechatPayPublicKeyPEMConfigured: boolean
+  WechatNotifyURLValid: boolean
+  WechatServerAddressNotifyURLValid: boolean
+  BankTransferEnabled: boolean
+  BankTransferAccountName: string
+  BankTransferBankName: string
+  BankTransferAccountNumber: string
+  BankTransferBankCode: string
+  BankTransferInstructions: string
+  BankTransferMinTopUp: number
   StripeApiSecret: string
   StripeWebhookSecret: string
   StripePriceId: string

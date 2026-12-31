@@ -19,8 +19,15 @@ For commercial licensing, please contact support@quantumnous.com
 import { describe, expect, test } from 'vitest'
 
 import { PAYMENT_TYPES } from '../constants'
+import type { TopupInfo } from '../types'
 import {
   dispatchSelectedPayment,
+  getMinTopupAmount,
+  isAlipayCheckoutUrl,
+  isAlipayDirectPayment,
+  isSafeHttpCheckoutUrl,
+  isWechatDirectPayment,
+  isWechatPayCodeUrl,
   isStripePayment,
   isWaffoPayment,
   isWaffoPancakePayment,
@@ -33,6 +40,80 @@ describe('payment type classification', () => {
     expect(isWaffoPancakePayment(PAYMENT_TYPES.WAFFO_PANCAKE)).toBe(true)
     expect(isWaffoPancakePayment(PAYMENT_TYPES.WAFFO)).toBe(false)
     expect(isStripePayment(PAYMENT_TYPES.STRIPE)).toBe(true)
+  })
+
+  test('recognizes Alipay direct separately from Epay Alipay', () => {
+    expect(isAlipayDirectPayment(PAYMENT_TYPES.ALIPAY_DIRECT)).toBe(true)
+    expect(isAlipayDirectPayment(PAYMENT_TYPES.ALIPAY)).toBe(false)
+  })
+
+  test('only allows http(s) checkout redirect URLs', () => {
+    expect(isSafeHttpCheckoutUrl('https://openapi.alipay.com/gateway.do')).toBe(
+      true
+    )
+    expect(isSafeHttpCheckoutUrl('http://pay.example.com/checkout')).toBe(true)
+    expect(isSafeHttpCheckoutUrl('javascript:alert(1)')).toBe(false)
+    expect(isSafeHttpCheckoutUrl('/relative/checkout')).toBe(false)
+    expect(isSafeHttpCheckoutUrl('')).toBe(false)
+  })
+
+  test('only allows Alipay production and sandbox gateway URLs', () => {
+    expect(
+      isAlipayCheckoutUrl('https://openapi.alipay.com/gateway.do?method=pay')
+    ).toBe(true)
+    expect(
+      isAlipayCheckoutUrl(
+        'https://openapi-sandbox.dl.alipaydev.com/gateway.do?method=pay'
+      )
+    ).toBe(true)
+    expect(isAlipayCheckoutUrl('http://openapi.alipay.com/gateway.do')).toBe(
+      false
+    )
+    expect(isAlipayCheckoutUrl('https://evil.example.com/gateway.do')).toBe(
+      false
+    )
+    expect(isAlipayCheckoutUrl('https://openapi.alipay.com/other')).toBe(false)
+  })
+
+  test('uses the Alipay direct minimum when it is the only method', () => {
+    const info = {
+      enable_online_topup: false,
+      enable_alipay_topup: true,
+      alipay_min_topup: 5,
+      enable_stripe_topup: false,
+      min_topup: 1,
+      stripe_min_topup: 1,
+      amount_options: [],
+      discount: {},
+      pay_methods: [],
+    } as TopupInfo
+    expect(getMinTopupAmount(info)).toBe(5)
+  })
+
+  test('recognizes WeChat direct and validates WeChat QR links', () => {
+    expect(isWechatDirectPayment(PAYMENT_TYPES.WECHAT_DIRECT)).toBe(true)
+    expect(isWechatDirectPayment(PAYMENT_TYPES.WECHAT)).toBe(false)
+    expect(isWechatPayCodeUrl('weixin://wxpay/bizpayurl?pr=test')).toBe(true)
+    expect(isWechatPayCodeUrl('https://wxpay.example.com/qr')).toBe(false)
+    expect(isWechatPayCodeUrl('weixin://wxpay/bizpayurl?pr=bad url')).toBe(
+      false
+    )
+    expect(isWechatPayCodeUrl('')).toBe(false)
+  })
+
+  test('uses the WeChat direct minimum when it is the only method', () => {
+    const info = {
+      enable_online_topup: false,
+      enable_wechat_topup: true,
+      wechat_min_topup: 3,
+      enable_stripe_topup: false,
+      min_topup: 1,
+      stripe_min_topup: 1,
+      amount_options: [],
+      discount: {},
+      pay_methods: [],
+    } as TopupInfo
+    expect(getMinTopupAmount(info)).toBe(3)
   })
 })
 

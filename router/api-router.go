@@ -61,6 +61,9 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/oauth/:provider", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), controller.HandleOAuth)
 		apiRouter.GET("/ratio_config", middleware.CriticalRateLimit(), controller.GetRatioConfig)
 
+		apiRouter.POST("/alipay/notify", anonymousRequestBodyLimit, controller.AlipayNotify)
+		apiRouter.POST("/wechat/notify", anonymousRequestBodyLimit, controller.WechatPayNotify)
+		apiRouter.POST("/wechat/refund-notify", anonymousRequestBodyLimit, controller.WechatRefundNotify)
 		apiRouter.POST("/stripe/webhook", anonymousRequestBodyLimit, controller.StripeWebhook)
 		apiRouter.POST("/creem/webhook", anonymousRequestBodyLimit, controller.CreemWebhook)
 		apiRouter.POST("/waffo/webhook", anonymousRequestBodyLimit, controller.WaffoWebhook)
@@ -122,8 +125,20 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/topup/info", controller.GetTopUpInfo)
 				selfRoute.GET("/topup/self", controller.GetUserTopUps)
 				selfRoute.POST("/topup", middleware.CriticalRateLimit(), controller.TopUp)
+				selfRoute.POST("/topup/refund/apply", middleware.CriticalRateLimit(), controller.ApplyAlipayTopUpRefund)
+				selfRoute.POST("/topup/resume", middleware.CriticalRateLimit(), controller.ResumeTopUp)
+				selfRoute.POST("/topup/close", middleware.CriticalRateLimit(), controller.CloseTopUp)
 				selfRoute.POST("/pay", middleware.CriticalRateLimit(), controller.RequestEpay)
 				selfRoute.POST("/amount", controller.RequestAmount)
+				selfRoute.POST("/alipay/pay", middleware.CriticalRateLimit(), controller.RequestAlipayPay)
+				selfRoute.GET("/alipay/status", controller.GetAlipayStatus)
+				selfRoute.POST("/wechat/pay", middleware.CriticalRateLimit(), controller.RequestWechatPay)
+				selfRoute.GET("/wechat/status", controller.GetWechatStatus)
+				selfRoute.POST("/bank-transfer/pay", middleware.CriticalRateLimit(), controller.RequestBankTransferPay)
+				selfRoute.GET("/bank-transfer/order/:trade_no", controller.GetBankTransferOrder)
+				selfRoute.POST("/bank-transfer/submit", middleware.CriticalRateLimit(), controller.SubmitBankTransferOrder)
+				selfRoute.POST("/bank-transfer/close", middleware.CriticalRateLimit(), controller.CloseBankTransferOrder)
+				selfRoute.GET("/bank-transfer/receipt/:trade_no", controller.GetBankTransferReceipt)
 				selfRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), controller.RequestStripePay)
 				selfRoute.POST("/stripe/amount", controller.RequestStripeAmount)
 				selfRoute.POST("/creem/pay", middleware.CriticalRateLimit(), controller.RequestCreemPay)
@@ -156,6 +171,10 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.GET("/", controller.GetAllUsers)
 				adminRoute.GET("/topup", controller.GetAllTopUps)
 				adminRoute.POST("/topup/complete", controller.AdminCompleteTopUp)
+				adminRoute.GET("/topup/refund/requests", controller.GetAlipayTopUpRefundRequests)
+				adminRoute.GET("/topup/refund/pending_count", controller.GetAlipayTopUpRefundPendingCount)
+				adminRoute.POST("/topup/refund/approve", controller.ApproveAlipayTopUpRefund)
+				adminRoute.POST("/topup/refund/reject", controller.RejectAlipayTopUpRefund)
 				adminRoute.GET("/search", controller.SearchUsers)
 				adminRoute.GET("/:id/oauth/bindings", controller.GetUserOAuthBindingsByAdmin)
 				adminRoute.DELETE("/:id/oauth/bindings/:provider_id", controller.UnbindCustomOAuthByAdmin)
@@ -171,6 +190,16 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.GET("/2fa/stats", controller.Admin2FAStats)
 				adminRoute.DELETE("/:id/2fa", controller.AdminDisable2FA)
 			}
+		}
+
+		adminBankTransferRoute := apiRouter.Group("/admin")
+		adminBankTransferRoute.Use(middleware.DisableCache(), middleware.AdminAuth())
+		{
+			adminBankTransferRoute.GET("/topup/bank-transfer/requests", controller.GetBankTransferRequests)
+			adminBankTransferRoute.GET("/topup/bank-transfer/pending_count", controller.GetBankTransferPendingCount)
+			adminBankTransferRoute.POST("/topup/bank-transfer/approve", controller.ApproveBankTransfer)
+			adminBankTransferRoute.POST("/topup/bank-transfer/reject", controller.RejectBankTransfer)
+			adminBankTransferRoute.GET("/topup/bank-transfer/receipt/:trade_no", controller.AdminGetBankTransferReceipt)
 		}
 
 		// Subscription billing (plans, purchase, admin management)

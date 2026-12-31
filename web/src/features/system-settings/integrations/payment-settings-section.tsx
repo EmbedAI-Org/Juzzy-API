@@ -105,6 +105,82 @@ function isHttpOriginUrl(value: string) {
   }
 }
 
+function isValidAlipayNotifyURL(value: string) {
+  const trimmed = value.trim()
+  if (!trimmed) return true
+
+  try {
+    const url = new URL(trimmed)
+    const isHttpProtocol = url.protocol === 'http:' || url.protocol === 'https:'
+    return isHttpProtocol && !!url.hostname && !url.search && !url.hash
+  } catch {
+    return false
+  }
+}
+
+function isPublicWechatNotifyURL(value: string) {
+  const trimmed = value.trim()
+  if (!trimmed) return false
+
+  try {
+    const url = new URL(trimmed)
+    if (
+      url.protocol !== 'https:' ||
+      !url.hostname ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      return false
+    }
+    const host = url.hostname.toLowerCase().replace(/\.$/, '')
+    if (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local')
+    ) {
+      return false
+    }
+    const unbracketed =
+      host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+    if (
+      unbracketed === '::1' ||
+      unbracketed === '::' ||
+      unbracketed.startsWith('::ffff:') ||
+      /^f[cd]/i.test(unbracketed) ||
+      /^fe80:/i.test(unbracketed)
+    ) {
+      return false
+    }
+    const parts = unbracketed.split('.')
+    if (parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part))) {
+      const octets = parts.map(Number)
+      if (octets.some((octet) => octet > 255)) return false
+      const [a, b] = octets
+      if (
+        a === 0 ||
+        a === 10 ||
+        a === 127 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        a >= 224
+      ) {
+        return false
+      }
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+function isValidWechatNotifyURL(value: string) {
+  const trimmed = value.trim()
+  return !trimmed || isPublicWechatNotifyURL(trimmed)
+}
+
 const paymentSchema = z.object({
   PayAddress: z.string().refine((value) => {
     const trimmed = value.trim()
@@ -155,6 +231,81 @@ const paymentSchema = z.object({
       })
     }
   }),
+  AlipayEnabled: z.boolean(),
+  AlipaySandbox: z.boolean(),
+  AlipayAppID: z.string(),
+  AlipayPrivateKey: z.string(),
+  AlipayAppCert: z.string(),
+  AlipayRootCert: z.string(),
+  AlipayPublicCert: z.string(),
+  AlipayNotifyURL: z
+    .string()
+    .refine(
+      isValidAlipayNotifyURL,
+      'Enter a valid http(s) Notify URL without query parameters or fragment'
+    ),
+  AlipayMinTopUp: z.coerce.number().min(1),
+  AlipayLatePaymentGraceHours: z.coerce
+    .number()
+    .int('Enter a whole number between 0 and 720')
+    .min(0, 'Enter a whole number between 0 and 720')
+    .max(720, 'Enter a whole number between 0 and 720'),
+  WechatPayEnabled: z.boolean(),
+  WechatPayMchID: z.string(),
+  WechatPayAppID: z.string(),
+  WechatPaySerialNo: z.string().refine((value) => {
+    const trimmed = value.trim()
+    return !trimmed || /^[0-9A-Za-z_-]{1,64}$/.test(trimmed)
+  }, 'The WeChat Pay merchant certificate serial number is invalid'),
+  WechatPayPrivateKey: z.string(),
+  WechatPayAPIv3Key: z.string().refine((value) => {
+    const trimmed = value.trim()
+    return !trimmed || new TextEncoder().encode(trimmed).length === 32
+  }, 'The WeChat Pay APIv3 key must be 32 bytes'),
+  WechatPayPublicKeyPEM: z.string(),
+  WechatPayPublicKeyID: z.string().refine((value) => {
+    const trimmed = value.trim()
+    return (
+      !trimmed ||
+      (trimmed.length <= 64 && /^PUB_KEY_ID_[0-9A-Za-z_]+$/.test(trimmed))
+    )
+  }, 'The WeChat Pay public key ID must start with PUB_KEY_ID_ and contain only letters, digits, or underscores'),
+  WechatNotifyURL: z
+    .string()
+    .refine(
+      isValidWechatNotifyURL,
+      'Enter a valid HTTPS Notify URL without query parameters or fragment'
+    ),
+  WechatRefundNotifyURL: z
+    .string()
+    .refine(
+      isValidWechatNotifyURL,
+      'Enter a valid HTTPS Notify URL without query parameters or fragment'
+    ),
+  WechatMinTopUp: z.coerce.number().min(1),
+  WechatLatePaymentGraceHours: z.coerce
+    .number()
+    .int('Enter a whole number between 0 and 720')
+    .min(0, 'Enter a whole number between 0 and 720')
+    .max(720, 'Enter a whole number between 0 and 720'),
+  WechatPayPrivateKeyConfigured: z.boolean(),
+  WechatPayAPIv3KeyConfigured: z.boolean(),
+  WechatPayPublicKeyPEMConfigured: z.boolean(),
+  WechatNotifyURLValid: z.boolean(),
+  WechatServerAddressNotifyURLValid: z.boolean(),
+  BankTransferEnabled: z.boolean(),
+  BankTransferAccountName: z.string(),
+  BankTransferBankName: z.string(),
+  BankTransferAccountNumber: z.string().refine((value) => {
+    const trimmed = value.trim()
+    return !trimmed || /^\d{6,32}$/.test(trimmed)
+  }, 'The bank transfer receiving account number is invalid'),
+  BankTransferBankCode: z.string().refine((value) => {
+    const trimmed = value.trim()
+    return !trimmed || /^\d{6,20}$/.test(trimmed)
+  }, 'The bank transfer bank code is invalid'),
+  BankTransferInstructions: z.string(),
+  BankTransferMinTopUp: z.coerce.number().min(1),
   StripeApiSecret: z.string(),
   StripeWebhookSecret: z.string(),
   StripePriceId: z.string(),
@@ -194,6 +345,69 @@ const paymentSchema = z.object({
 
 type PaymentFormValues = z.infer<typeof paymentSchema>
 type WaffoFormFieldValues = Omit<WaffoSettingsValues, 'WaffoPayMethods'>
+
+function getWechatMissingRequiredFieldKeys(values: PaymentFormValues) {
+  const missing: string[] = []
+  if (!values.WechatPayMchID.trim()) missing.push('Merchant ID (mchid)')
+  if (!values.WechatPayAppID.trim()) missing.push('App ID (appid)')
+  if (!values.WechatPaySerialNo.trim()) {
+    missing.push('Merchant certificate serial number')
+  }
+  if (
+    !values.WechatPayPrivateKey.trim() &&
+    !values.WechatPayPrivateKeyConfigured
+  ) {
+    missing.push('Merchant API private key')
+  }
+  const apiV3Key = values.WechatPayAPIv3Key.trim()
+  if (
+    apiV3Key
+      ? new TextEncoder().encode(apiV3Key).length !== 32
+      : !values.WechatPayAPIv3KeyConfigured
+  ) {
+    missing.push('APIv3 key')
+  }
+  if (
+    !values.WechatPayPublicKeyPEM.trim() &&
+    !values.WechatPayPublicKeyPEMConfigured
+  ) {
+    missing.push('WeChat Pay public key')
+  }
+  if (!values.WechatPayPublicKeyID.trim()) {
+    missing.push('WeChat Pay public key ID')
+  }
+  const notifyURL = values.WechatNotifyURL.trim()
+  let notifyValid = false
+  if (notifyURL) {
+    notifyValid = isPublicWechatNotifyURL(notifyURL)
+  } else {
+    const customBase = values.CustomCallbackAddress.trim()
+    if (customBase) {
+      notifyValid = isPublicWechatNotifyURL(
+        `${removeTrailingSlash(customBase)}/api/wechat/notify`
+      )
+    } else {
+      notifyValid = values.WechatServerAddressNotifyURLValid
+    }
+  }
+  if (!notifyValid) missing.push('WeChat Pay Notify URL')
+  return missing
+}
+
+function getBankTransferMissingRequiredFieldKeys(values: PaymentFormValues) {
+  const missing: string[] = []
+  if (!values.BankTransferAccountName.trim()) {
+    missing.push('Receiving account name')
+  }
+  if (!values.BankTransferBankName.trim()) {
+    missing.push('Bank name')
+  }
+  const accountNumber = values.BankTransferAccountNumber.trim()
+  if (!accountNumber || !/^\d{6,32}$/.test(accountNumber)) {
+    missing.push('Receiving account number')
+  }
+  return missing
+}
 type PaymentBaseFormValues = Omit<
   PaymentFormValues,
   keyof WaffoFormFieldValues | keyof WaffoPancakeSettingsValues
@@ -444,6 +658,35 @@ export function PaymentSettingsSection({
       PayMethods: values.PayMethods.trim(),
       AmountOptions: values.AmountOptions.trim(),
       AmountDiscount: values.AmountDiscount.trim(),
+      AlipayEnabled: values.AlipayEnabled,
+      AlipaySandbox: values.AlipaySandbox,
+      AlipayAppID: values.AlipayAppID.trim(),
+      AlipayPrivateKey: values.AlipayPrivateKey.trim(),
+      AlipayAppCert: values.AlipayAppCert.trim(),
+      AlipayRootCert: values.AlipayRootCert.trim(),
+      AlipayPublicCert: values.AlipayPublicCert.trim(),
+      AlipayNotifyURL: values.AlipayNotifyURL.trim(),
+      AlipayMinTopUp: values.AlipayMinTopUp,
+      AlipayLatePaymentGraceHours: values.AlipayLatePaymentGraceHours,
+      WechatPayEnabled: values.WechatPayEnabled,
+      WechatPayMchID: values.WechatPayMchID.trim(),
+      WechatPayAppID: values.WechatPayAppID.trim(),
+      WechatPaySerialNo: values.WechatPaySerialNo.trim(),
+      WechatPayPrivateKey: values.WechatPayPrivateKey.trim(),
+      WechatPayAPIv3Key: values.WechatPayAPIv3Key.trim(),
+      WechatPayPublicKeyPEM: values.WechatPayPublicKeyPEM.trim(),
+      WechatPayPublicKeyID: values.WechatPayPublicKeyID.trim(),
+      WechatNotifyURL: values.WechatNotifyURL.trim(),
+      WechatRefundNotifyURL: values.WechatRefundNotifyURL.trim(),
+      WechatMinTopUp: values.WechatMinTopUp,
+      WechatLatePaymentGraceHours: values.WechatLatePaymentGraceHours,
+      BankTransferEnabled: values.BankTransferEnabled,
+      BankTransferAccountName: values.BankTransferAccountName.trim(),
+      BankTransferBankName: values.BankTransferBankName.trim(),
+      BankTransferAccountNumber: values.BankTransferAccountNumber.trim(),
+      BankTransferBankCode: values.BankTransferBankCode.trim(),
+      BankTransferInstructions: values.BankTransferInstructions.trim(),
+      BankTransferMinTopUp: values.BankTransferMinTopUp,
       StripeApiSecret: values.StripeApiSecret.trim(),
       StripeWebhookSecret: values.StripeWebhookSecret.trim(),
       StripePriceId: values.StripePriceId.trim(),
@@ -491,6 +734,40 @@ export function PaymentSettingsSection({
       PayMethods: initialRef.current.PayMethods.trim(),
       AmountOptions: initialRef.current.AmountOptions.trim(),
       AmountDiscount: initialRef.current.AmountDiscount.trim(),
+      AlipayEnabled: initialRef.current.AlipayEnabled,
+      AlipaySandbox: initialRef.current.AlipaySandbox,
+      AlipayAppID: initialRef.current.AlipayAppID.trim(),
+      AlipayPrivateKey: initialRef.current.AlipayPrivateKey.trim(),
+      AlipayAppCert: initialRef.current.AlipayAppCert.trim(),
+      AlipayRootCert: initialRef.current.AlipayRootCert.trim(),
+      AlipayPublicCert: initialRef.current.AlipayPublicCert.trim(),
+      AlipayNotifyURL: initialRef.current.AlipayNotifyURL.trim(),
+      AlipayMinTopUp: initialRef.current.AlipayMinTopUp,
+      AlipayLatePaymentGraceHours:
+        initialRef.current.AlipayLatePaymentGraceHours,
+      WechatPayEnabled: initialRef.current.WechatPayEnabled,
+      WechatPayMchID: initialRef.current.WechatPayMchID.trim(),
+      WechatPayAppID: initialRef.current.WechatPayAppID.trim(),
+      WechatPaySerialNo: initialRef.current.WechatPaySerialNo.trim(),
+      WechatPayPrivateKey: initialRef.current.WechatPayPrivateKey.trim(),
+      WechatPayAPIv3Key: initialRef.current.WechatPayAPIv3Key.trim(),
+      WechatPayPublicKeyPEM: initialRef.current.WechatPayPublicKeyPEM.trim(),
+      WechatPayPublicKeyID: initialRef.current.WechatPayPublicKeyID.trim(),
+      WechatNotifyURL: initialRef.current.WechatNotifyURL.trim(),
+      WechatRefundNotifyURL: initialRef.current.WechatRefundNotifyURL.trim(),
+      WechatMinTopUp: initialRef.current.WechatMinTopUp,
+      WechatLatePaymentGraceHours:
+        initialRef.current.WechatLatePaymentGraceHours,
+      BankTransferEnabled: initialRef.current.BankTransferEnabled,
+      BankTransferAccountName:
+        initialRef.current.BankTransferAccountName.trim(),
+      BankTransferBankName: initialRef.current.BankTransferBankName.trim(),
+      BankTransferAccountNumber:
+        initialRef.current.BankTransferAccountNumber.trim(),
+      BankTransferBankCode: initialRef.current.BankTransferBankCode.trim(),
+      BankTransferInstructions:
+        initialRef.current.BankTransferInstructions.trim(),
+      BankTransferMinTopUp: initialRef.current.BankTransferMinTopUp,
       StripeApiSecret: initialRef.current.StripeApiSecret.trim(),
       StripeWebhookSecret: initialRef.current.StripeWebhookSecret.trim(),
       StripePriceId: initialRef.current.StripePriceId.trim(),
@@ -605,6 +882,198 @@ export function PaymentSettingsSection({
         key: 'payment_setting.amount_discount',
         value: sanitized.AmountDiscount,
       })
+    }
+
+    if (sanitized.AlipayAppID !== initial.AlipayAppID) {
+      updates.push({ key: 'AlipayAppID', value: sanitized.AlipayAppID })
+    }
+
+    if (
+      sanitized.AlipayPrivateKey &&
+      sanitized.AlipayPrivateKey !== initial.AlipayPrivateKey
+    ) {
+      updates.push({
+        key: 'AlipayPrivateKey',
+        value: sanitized.AlipayPrivateKey,
+      })
+    }
+
+    if (sanitized.AlipayAppCert !== initial.AlipayAppCert) {
+      updates.push({ key: 'AlipayAppCert', value: sanitized.AlipayAppCert })
+    }
+
+    if (sanitized.AlipayRootCert !== initial.AlipayRootCert) {
+      updates.push({ key: 'AlipayRootCert', value: sanitized.AlipayRootCert })
+    }
+
+    if (sanitized.AlipayPublicCert !== initial.AlipayPublicCert) {
+      updates.push({
+        key: 'AlipayPublicCert',
+        value: sanitized.AlipayPublicCert,
+      })
+    }
+
+    if (sanitized.AlipayNotifyURL !== initial.AlipayNotifyURL) {
+      updates.push({ key: 'AlipayNotifyURL', value: sanitized.AlipayNotifyURL })
+    }
+
+    if (sanitized.AlipayMinTopUp !== initial.AlipayMinTopUp) {
+      updates.push({ key: 'AlipayMinTopUp', value: sanitized.AlipayMinTopUp })
+    }
+
+    if (
+      sanitized.AlipayLatePaymentGraceHours !==
+      initial.AlipayLatePaymentGraceHours
+    ) {
+      updates.push({
+        key: 'AlipayLatePaymentGraceHours',
+        value: sanitized.AlipayLatePaymentGraceHours,
+      })
+    }
+
+    // Save sandbox/enabled last so the server validates the resulting
+    // production configuration against the already saved Notify URL.
+    if (sanitized.AlipaySandbox !== initial.AlipaySandbox) {
+      updates.push({ key: 'AlipaySandbox', value: sanitized.AlipaySandbox })
+    }
+
+    if (sanitized.AlipayEnabled !== initial.AlipayEnabled) {
+      updates.push({ key: 'AlipayEnabled', value: sanitized.AlipayEnabled })
+    }
+
+    // 关闭微信支付先于配置清理保存，开启则在全部微信配置之后保存，
+    // 保证关闭时可同时清空配置，开启时后端看到完整生效配置。
+    if (initial.WechatPayEnabled && !sanitized.WechatPayEnabled) {
+      updates.push({ key: 'WechatPayEnabled', value: false })
+    }
+
+    if (sanitized.WechatPayMchID !== initial.WechatPayMchID) {
+      updates.push({ key: 'WechatPayMchID', value: sanitized.WechatPayMchID })
+    }
+
+    if (sanitized.WechatPayAppID !== initial.WechatPayAppID) {
+      updates.push({ key: 'WechatPayAppID', value: sanitized.WechatPayAppID })
+    }
+
+    if (sanitized.WechatPaySerialNo !== initial.WechatPaySerialNo) {
+      updates.push({
+        key: 'WechatPaySerialNo',
+        value: sanitized.WechatPaySerialNo,
+      })
+    }
+
+    if (
+      sanitized.WechatPayPrivateKey &&
+      sanitized.WechatPayPrivateKey !== initial.WechatPayPrivateKey
+    ) {
+      updates.push({
+        key: 'WechatPayPrivateKey',
+        value: sanitized.WechatPayPrivateKey,
+      })
+    }
+
+    if (
+      sanitized.WechatPayAPIv3Key &&
+      sanitized.WechatPayAPIv3Key !== initial.WechatPayAPIv3Key
+    ) {
+      updates.push({
+        key: 'WechatPayAPIv3Key',
+        value: sanitized.WechatPayAPIv3Key,
+      })
+    }
+
+    if (
+      sanitized.WechatPayPublicKeyPEM &&
+      sanitized.WechatPayPublicKeyPEM !== initial.WechatPayPublicKeyPEM
+    ) {
+      updates.push({
+        key: 'WechatPayPublicKeyPEM',
+        value: sanitized.WechatPayPublicKeyPEM,
+      })
+    }
+
+    if (sanitized.WechatPayPublicKeyID !== initial.WechatPayPublicKeyID) {
+      updates.push({
+        key: 'WechatPayPublicKeyID',
+        value: sanitized.WechatPayPublicKeyID,
+      })
+    }
+
+    if (sanitized.WechatNotifyURL !== initial.WechatNotifyURL) {
+      updates.push({ key: 'WechatNotifyURL', value: sanitized.WechatNotifyURL })
+    }
+
+    if (sanitized.WechatRefundNotifyURL !== initial.WechatRefundNotifyURL) {
+      updates.push({
+        key: 'WechatRefundNotifyURL',
+        value: sanitized.WechatRefundNotifyURL,
+      })
+    }
+
+    if (sanitized.WechatMinTopUp !== initial.WechatMinTopUp) {
+      updates.push({ key: 'WechatMinTopUp', value: sanitized.WechatMinTopUp })
+    }
+
+    if (
+      sanitized.WechatLatePaymentGraceHours !==
+      initial.WechatLatePaymentGraceHours
+    ) {
+      updates.push({
+        key: 'WechatLatePaymentGraceHours',
+        value: sanitized.WechatLatePaymentGraceHours,
+      })
+    }
+
+    if (!initial.WechatPayEnabled && sanitized.WechatPayEnabled) {
+      updates.push({ key: 'WechatPayEnabled', value: true })
+    }
+
+    // 对公转账同样先关闭再清空配置、最后开启，保证后端按生效配置校验。
+    if (initial.BankTransferEnabled && !sanitized.BankTransferEnabled) {
+      updates.push({ key: 'BankTransferEnabled', value: false })
+    }
+    if (sanitized.BankTransferAccountName !== initial.BankTransferAccountName) {
+      updates.push({
+        key: 'BankTransferAccountName',
+        value: sanitized.BankTransferAccountName,
+      })
+    }
+    if (sanitized.BankTransferBankName !== initial.BankTransferBankName) {
+      updates.push({
+        key: 'BankTransferBankName',
+        value: sanitized.BankTransferBankName,
+      })
+    }
+    if (
+      sanitized.BankTransferAccountNumber !== initial.BankTransferAccountNumber
+    ) {
+      updates.push({
+        key: 'BankTransferAccountNumber',
+        value: sanitized.BankTransferAccountNumber,
+      })
+    }
+    if (sanitized.BankTransferBankCode !== initial.BankTransferBankCode) {
+      updates.push({
+        key: 'BankTransferBankCode',
+        value: sanitized.BankTransferBankCode,
+      })
+    }
+    if (
+      sanitized.BankTransferInstructions !== initial.BankTransferInstructions
+    ) {
+      updates.push({
+        key: 'BankTransferInstructions',
+        value: sanitized.BankTransferInstructions,
+      })
+    }
+    if (sanitized.BankTransferMinTopUp !== initial.BankTransferMinTopUp) {
+      updates.push({
+        key: 'BankTransferMinTopUp',
+        value: sanitized.BankTransferMinTopUp,
+      })
+    }
+    if (!initial.BankTransferEnabled && sanitized.BankTransferEnabled) {
+      updates.push({ key: 'BankTransferEnabled', value: true })
     }
 
     if (
@@ -925,9 +1394,14 @@ export function PaymentSettingsSection({
           />
           <Tabs defaultValue='general' className='min-w-0'>
             <div className='overflow-x-auto pb-1'>
-              <TabsList className='grid min-w-[44rem] grid-cols-6'>
+              <TabsList className='grid min-w-[64rem] grid-cols-9'>
                 <TabsTrigger value='general'>{t('General')}</TabsTrigger>
                 <TabsTrigger value='epay'>Epay</TabsTrigger>
+                <TabsTrigger value='alipay'>{t('Alipay')}</TabsTrigger>
+                <TabsTrigger value='wechat'>{t('WeChat Pay')}</TabsTrigger>
+                <TabsTrigger value='bank-transfer'>
+                  {t('Bank Transfer')}
+                </TabsTrigger>
                 <TabsTrigger value='stripe'>{t('Stripe')}</TabsTrigger>
                 <TabsTrigger value='creem'>Creem</TabsTrigger>
                 <TabsTrigger value='waffo-pancake'>Waffo Pancake</TabsTrigger>
@@ -1388,6 +1862,914 @@ export function PaymentSettingsSection({
               </div>
             </TabsContent>
 
+            <TabsContent value='alipay' className={paymentTabContentClassName}>
+              <div className='space-y-4'>
+                <div>
+                  <h3 className='text-lg font-medium'>
+                    {t('Alipay Direct Gateway')}
+                  </h3>
+                  <p className='text-muted-foreground text-sm'>
+                    {t('Configuration for Alipay direct (PC website payment)')}
+                  </p>
+                </div>
+
+                <div className='rounded-md bg-blue-50 p-4 text-sm text-blue-900 dark:bg-blue-950 dark:text-blue-100'>
+                  <p className='mb-2 font-medium'>
+                    {t('Callback Configuration:')}
+                  </p>
+                  <ul className='list-inside list-disc space-y-1'>
+                    <li>
+                      {t('Notify URL:')}{' '}
+                      <code className='rounded bg-blue-100 px-1 py-0.5 text-xs dark:bg-blue-900'>
+                        {'<ServerAddress>/api/alipay/notify'}
+                      </code>
+                    </li>
+                    <li>
+                      {t(
+                        'Enable Sandbox mode to use the Alipay sandbox gateway; disable it for production.'
+                      )}
+                    </li>
+                    <li>
+                      {t(
+                        'The Alipay merchant application must have the PC website payment product enabled.'
+                      )}
+                    </li>
+                    <li>
+                      {currentFormValues.AlipaySandbox
+                        ? t(
+                            'In sandbox mode an empty Notify URL is allowed, but settlement then relies on the backend reconciliation task. Configure a public HTTPS URL to test asynchronous notifications.'
+                          )
+                        : t(
+                            'In production mode, enabling Alipay requires a public http(s) Notify URL; when left blank, the server derives it from the callback address plus /api/alipay/notify. Localhost and private addresses are rejected.'
+                          )}
+                    </li>
+                  </ul>
+                </div>
+
+                <div className='grid gap-6 md:grid-cols-3'>
+                  <FormField
+                    control={form.control}
+                    name='AlipayEnabled'
+                    render={({ field }) => (
+                      <FormItem>
+                        <SettingsSwitchItem>
+                          <SettingsSwitchContent>
+                            <FormLabel>{t('Enable Alipay direct')}</FormLabel>
+                            <FormDescription>
+                              {t(
+                                'Show Alipay as a top-up method when credentials are configured'
+                              )}
+                            </FormDescription>
+                          </SettingsSwitchContent>
+                          <FormControl>
+                            <Switch
+                              checked={field.value}
+                              onCheckedChange={field.onChange}
+                            />
+                          </FormControl>
+                        </SettingsSwitchItem>
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipaySandbox'
+                    render={({ field }) => (
+                      <FormItem>
+                        <SettingsSwitchItem>
+                          <SettingsSwitchContent>
+                            <FormLabel>{t('Sandbox mode')}</FormLabel>
+                            <FormDescription>
+                              {t('Use the Alipay sandbox environment')}
+                            </FormDescription>
+                          </SettingsSwitchContent>
+                          <FormControl>
+                            <Switch
+                              checked={field.value}
+                              onCheckedChange={field.onChange}
+                            />
+                          </FormControl>
+                        </SettingsSwitchItem>
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayMinTopUp'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Minimum top-up')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            step='1'
+                            min={1}
+                            {...safeNumberFieldProps(field)}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Minimum top-up amount for Alipay direct')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                <div className='grid gap-6 md:grid-cols-2'>
+                  <FormField
+                    control={form.control}
+                    name='AlipayAppID'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Alipay App ID')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='2021000000000000'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Application App ID from the Alipay Open Platform'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayPrivateKey'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Application private key')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='password'
+                            placeholder={t(
+                              'RSA2 private key (leave blank unless updating)'
+                            )}
+                            autoComplete='new-password'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('RSA2 application private key generated locally')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayNotifyURL'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Notify URL')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='https://example.com/api/alipay/notify'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Leave blank to derive from the callback address plus /api/alipay/notify. Production mode requires a public URL.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayLatePaymentGraceHours'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Late payment grace period (hours)')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            step='1'
+                            min={0}
+                            max={720}
+                            {...safeNumberFieldProps(field)}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Auto-credit expired Alipay orders when a late payment succeeds within this many hours after order creation; 0 disables late auto-credit.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                <div className='grid gap-6 md:grid-cols-3'>
+                  <FormField
+                    control={form.control}
+                    name='AlipayAppCert'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Application public key certificate')}
+                        </FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={6}
+                            className='font-mono text-xs'
+                            placeholder='-----BEGIN CERTIFICATE-----'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('PEM content of appCertPublicKey_xxx.crt')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayRootCert'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Alipay root certificate')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={6}
+                            className='font-mono text-xs'
+                            placeholder='-----BEGIN CERTIFICATE-----'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('PEM content of alipayRootCert.crt')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='AlipayPublicCert'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Alipay public key certificate')}
+                        </FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={6}
+                            className='font-mono text-xs'
+                            placeholder='-----BEGIN CERTIFICATE-----'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('PEM content of alipayCertPublicKey_RSA2.crt')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              </div>
+            </TabsContent>
+
+            <TabsContent value='wechat' className={paymentTabContentClassName}>
+              <div className='space-y-4'>
+                <div>
+                  <h3 className='text-lg font-medium'>
+                    {t('WeChat Pay Native Gateway')}
+                  </h3>
+                  <p className='text-muted-foreground text-sm'>
+                    {t(
+                      'Configuration for WeChat Pay Native (ordinary merchant APIv3)'
+                    )}
+                  </p>
+                  <p className='text-muted-foreground mt-1 text-xs'>
+                    {t('* Required field')}
+                  </p>
+                </div>
+
+                <FormField
+                  control={form.control}
+                  name='WechatPayEnabled'
+                  render={({ field }) => (
+                    <FormItem>
+                      <div className='flex items-center gap-3'>
+                        <FormLabel>{t('Enable WeChat Pay')}</FormLabel>
+                        <FormControl>
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={(checked) => {
+                              if (checked) {
+                                const missing =
+                                  getWechatMissingRequiredFieldKeys(
+                                    form.getValues()
+                                  )
+                                if (missing.length > 0) {
+                                  toast.error(
+                                    t(
+                                      'Cannot enable WeChat Pay. Complete the following required fields: {{fields}}',
+                                      {
+                                        fields: missing
+                                          .map((key) => t(key))
+                                          .join(', '),
+                                      }
+                                    )
+                                  )
+                                  return
+                                }
+                              }
+                              field.onChange(checked)
+                            }}
+                          />
+                        </FormControl>
+                      </div>
+                      <FormDescription>
+                        {t(
+                          'Show WeChat Pay as a top-up method when enabled and configuration is complete'
+                        )}
+                      </FormDescription>
+                    </FormItem>
+                  )}
+                />
+
+                <div className='rounded-md bg-blue-50 p-4 text-sm text-blue-900 dark:bg-blue-950 dark:text-blue-100'>
+                  <p className='mb-2 font-medium'>
+                    {t('Callback Configuration:')}
+                  </p>
+                  <ul className='list-inside list-disc space-y-1'>
+                    <li>
+                      {t('Notify URL:')}{' '}
+                      <code className='rounded bg-blue-100 px-1 py-0.5 text-xs dark:bg-blue-900'>
+                        {'<ServerAddress>/api/wechat/notify'}
+                      </code>
+                    </li>
+                    <li>
+                      {t('Refund Notify URL:')}{' '}
+                      <code className='rounded bg-blue-100 px-1 py-0.5 text-xs dark:bg-blue-900'>
+                        {'<ServerAddress>/api/wechat/refund-notify'}
+                      </code>
+                    </li>
+                    <li>
+                      {t(
+                        'Notify URLs must be public HTTPS URLs without query parameters. Leave blank to derive from the callback address.'
+                      )}
+                    </li>
+                  </ul>
+                </div>
+
+                <div className='grid gap-6 md:grid-cols-3'>
+                  <FormField
+                    control={form.control}
+                    name='WechatPayMchID'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>
+                          {t('Merchant ID (mchid)')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='1900000109'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Merchant ID from the WeChat Pay merchant platform'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='WechatPayAppID'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>{t('App ID (appid)')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='wx0000000000000000'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('App ID bound to the merchant ID')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='WechatPaySerialNo'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>
+                          {t('Merchant certificate serial number')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='40-character certificate serial number'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Merchant API certificate serial number')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='WechatPayPublicKeyID'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>
+                          {t('WeChat Pay public key ID')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='PUB_KEY_ID_0000000000'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Keep the PUB_KEY_ID_ prefix when entering the ID'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='WechatMinTopUp'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Minimum top-up')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            step='1'
+                            min={1}
+                            {...safeNumberFieldProps(field)}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Minimum top-up amount for WeChat Pay')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='WechatLatePaymentGraceHours'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Late payment grace period (hours)')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            step='1'
+                            min={0}
+                            max={720}
+                            {...safeNumberFieldProps(field)}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Auto-credit expired WeChat Pay orders when a late payment succeeds within this many hours after order creation; 0 disables late auto-credit.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                <div className='grid gap-6 md:grid-cols-2'>
+                  <FormField
+                    control={form.control}
+                    name='WechatPayAPIv3Key'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>{t('APIv3 key')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='password'
+                            autoComplete='new-password'
+                            placeholder={t(
+                              '32-byte APIv3 key (leave blank unless updating)'
+                            )}
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('APIv3 key configured on the merchant platform')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='WechatNotifyURL'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Notify URL')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='https://example.com/api/wechat/notify'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Leave blank to derive from the callback address plus /api/wechat/notify. Must be a public HTTPS URL.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='WechatRefundNotifyURL'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Refund Notify URL')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='https://example.com/api/wechat/refund-notify'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Leave blank to derive from the callback address plus /api/wechat/refund-notify. Must be a public HTTPS URL.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                <div className='grid gap-6 md:grid-cols-2'>
+                  <FormField
+                    control={form.control}
+                    name='WechatPayPrivateKey'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>
+                          {t('Merchant API private key')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            type='password'
+                            className='font-mono text-xs'
+                            autoComplete='new-password'
+                            placeholder={t(
+                              'PEM private key (leave blank unless updating)'
+                            )}
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Private key from apiclient_key.pem; stored only on the server'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='WechatPayPublicKeyPEM'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>
+                          {t('WeChat Pay public key')}
+                        </FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={6}
+                            className='font-mono text-xs'
+                            spellCheck={false}
+                            placeholder={t(
+                              'PEM public key (leave blank unless updating)'
+                            )}
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('PEM content of the WeChat Pay public key')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              </div>
+            </TabsContent>
+
+            <TabsContent
+              value='bank-transfer'
+              className={paymentTabContentClassName}
+            >
+              <div className='space-y-4'>
+                <div>
+                  <h3 className='text-lg font-medium'>{t('Bank Transfer')}</h3>
+                  <p className='text-muted-foreground text-sm'>
+                    {t(
+                      'Configuration for corporate bank transfer top-up with manual review'
+                    )}
+                  </p>
+                  <p className='text-muted-foreground mt-1 text-xs'>
+                    {t('* Required field')}
+                  </p>
+                </div>
+
+                <FormField
+                  control={form.control}
+                  name='BankTransferEnabled'
+                  render={({ field }) => (
+                    <FormItem>
+                      <div className='flex items-center gap-3'>
+                        <FormLabel>{t('Enable Bank Transfer')}</FormLabel>
+                        <FormControl>
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={(checked) => {
+                              if (checked) {
+                                const missing =
+                                  getBankTransferMissingRequiredFieldKeys(
+                                    form.getValues()
+                                  )
+                                if (missing.length > 0) {
+                                  toast.error(
+                                    t(
+                                      'Cannot enable Bank Transfer. Complete the following required fields: {{fields}}',
+                                      {
+                                        fields: missing
+                                          .map((key) => t(key))
+                                          .join(', '),
+                                      }
+                                    )
+                                  )
+                                  return
+                                }
+                              }
+                              field.onChange(checked)
+                            }}
+                          />
+                        </FormControl>
+                      </div>
+                      <FormDescription>
+                        {t(
+                          'Show Bank Transfer as a top-up method when enabled and configuration is complete'
+                        )}
+                      </FormDescription>
+                    </FormItem>
+                  )}
+                />
+
+                <div className='rounded-md bg-blue-50 p-4 text-sm text-blue-900 dark:bg-blue-950 dark:text-blue-100'>
+                  <p>
+                    {t(
+                      'The receiving bank account information is shown to users after they create a bank transfer order. Receipt files are stored in a private directory.'
+                    )}
+                  </p>
+                </div>
+
+                <div className='grid gap-6 md:grid-cols-2'>
+                  <FormField
+                    control={form.control}
+                    name='BankTransferAccountName'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>
+                          {t('Receiving account name')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='Example Co., Ltd.'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Name of the company receiving the bank transfer')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='BankTransferBankName'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>{t('Bank name')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='Example Bank'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Name of the receiving bank branch')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='BankTransferAccountNumber'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>
+                          {t('Receiving account number')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            inputMode='numeric'
+                            placeholder='6222021234567890123'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Digits only, 6 to 32 characters')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='BankTransferBankCode'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Bank code')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            inputMode='numeric'
+                            placeholder='102100099996'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Optional 6 to 20 digit bank routing number')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='BankTransferInstructions'
+                    render={({ field }) => (
+                      <FormItem className='md:col-span-2'>
+                        <FormLabel>{t('Transfer instructions')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={3}
+                            placeholder={t(
+                              'Please include the order number in the transfer remarks.'
+                            )}
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Shown to users on the bank transfer payment panel'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='BankTransferMinTopUp'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Minimum top-up')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            step='1'
+                            min={1}
+                            {...safeNumberFieldProps(field)}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Minimum top-up amount for Bank Transfer')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              </div>
+            </TabsContent>
             <TabsContent value='stripe' className={paymentTabContentClassName}>
               <div className='space-y-4'>
                 <div>
