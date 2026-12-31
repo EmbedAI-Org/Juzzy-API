@@ -301,12 +301,24 @@ func RequestAlipayPay(c *gin.Context) {
 		paymentError(c, common.NewMessage("Failed to start payment"))
 		return
 	}
-	if strings.TrimSpace(payURL) == "" {
+	payURL = strings.TrimSpace(payURL)
+	if payURL == "" {
 		logger.LogError(ctx, common.LogText("Alipay page pay returned empty URL user_id=%d trade_no=%s amount=%d", id, tradeNo, req.Amount))
 		expirePendingAlipayTopUp(tradeNo)
 		paymentError(c, common.NewMessage("Failed to start payment"))
 		return
 	}
+	// 支付宝 page pay URL 可能超过旧 varchar(512) 长度，pay_url 已改为 TEXT 保存。
+	updateResult := model.DB.Model(&model.TopUp{}).
+		Where("id = ? AND status = ?", topUp.Id, common.TopUpStatusPending).
+		Update("pay_url", payURL)
+	if updateResult.Error != nil || updateResult.RowsAffected != 1 {
+		logger.LogError(ctx, common.LogText("Alipay failed to store pay_url trade_no=%s error=%q rows=%d", tradeNo, fmt.Sprintf("%v", updateResult.Error), updateResult.RowsAffected))
+		expirePendingAlipayTopUp(tradeNo)
+		paymentError(c, common.NewMessage("Failed to start payment"))
+		return
+	}
+	topUp.PayURL = payURL
 
 	logger.LogInfo(ctx, common.LogText("Alipay top-up order created user_id=%d trade_no=%s amount=%d money=%s", id, tradeNo, req.Amount, payAmount.StringFixed(2)))
 	c.JSON(http.StatusOK, gin.H{
@@ -388,10 +400,92 @@ func closeExpiredAlipayOrder(ctx context.Context, client *alipayv3.ClientV3, top
 }
 
 func currentAlipayOrderStatus(topUp *model.TopUp) string {
-	if topUp != nil && topUp.Status == common.TopUpStatusExpired {
-		return common.TopUpStatusExpired
+	if topUp == nil {
+		return common.TopUpStatusPending
 	}
-	return common.TopUpStatusPending
+	switch topUp.Status {
+	case common.TopUpStatusSuccess, common.TopUpStatusExpired, common.TopUpStatusFailed, common.TopUpStatusClosed:
+		return topUp.Status
+	default:
+		return common.TopUpStatusPending
+	}
+}
+
+// closeAlipayPendingTopUp 调用支付宝关单；订单已支付时按现有结算逻辑入账并返回 paid=true，
+// 渠道明确已关闭/订单不存在返回 closed=true，网络或结果不明确返回可重试错误。
+func closeAlipayPendingTopUp(ctx context.Context, client *alipayv3.ClientV3, topUp *model.TopUp, callerIp string) (closed bool, paid bool, err error) {
+	bm := gopay.BodyMap{}
+	bm.Set("out_trade_no", topUp.TradeNo)
+	closeCtx, cancel := context.WithTimeout(ctx, alipayQueryTimeout)
+	defer cancel()
+	rsp, err := client.TradeClose(closeCtx, bm)
+	if err != nil {
+		logger.LogWarn(ctx, common.LogText("Alipay user close trade failed trade_no=%s error=%q", topUp.TradeNo, err.Error()))
+		return false, false, errTopUpCloseRetry
+	}
+	if rsp == nil {
+		return false, false, errTopUpCloseRetry
+	}
+	if rsp.StatusCode == http.StatusOK {
+		return true, false, nil
+	}
+	code := strings.TrimSpace(rsp.ErrResponse.Code)
+	if strings.EqualFold(code, alipayTradeNotExistCode) {
+		return true, false, nil
+	}
+	logger.LogWarn(ctx, common.LogText("Alipay user close trade rejected trade_no=%s status_code=%d code=%q message=%q", topUp.TradeNo, rsp.StatusCode, code, rsp.ErrResponse.Message))
+
+	queryBM := gopay.BodyMap{}
+	queryBM.Set("out_trade_no", topUp.TradeNo)
+	queryCtx, queryCancel := context.WithTimeout(ctx, alipayQueryTimeout)
+	defer queryCancel()
+	queryRsp, queryErr := client.TradeQuery(queryCtx, queryBM)
+	if queryErr != nil || queryRsp == nil {
+		if queryErr != nil {
+			logger.LogWarn(ctx, common.LogText("Alipay close fallback query failed trade_no=%s error=%q", topUp.TradeNo, queryErr.Error()))
+		}
+		return false, false, errTopUpCloseRetry
+	}
+	if queryRsp.StatusCode != http.StatusOK {
+		queryCode := strings.TrimSpace(queryRsp.ErrResponse.Code)
+		if strings.EqualFold(queryCode, alipayTradeNotExistCode) {
+			return true, false, nil
+		}
+		logger.LogWarn(ctx, common.LogText("Alipay close fallback query rejected trade_no=%s status_code=%d code=%q message=%q", topUp.TradeNo, queryRsp.StatusCode, queryCode, queryRsp.ErrResponse.Message))
+		return false, false, errTopUpCloseRetry
+	}
+	switch queryRsp.TradeStatus {
+	case alipayTradeStatusSuccess, alipayTradeStatusFinished:
+		alreadyDone, late, settleErr := model.RechargeAlipay(topUp.TradeNo, queryRsp.TotalAmount, callerIp)
+		if settleErr != nil {
+			if errors.Is(settleErr, model.ErrTopUpStatusInvalid) {
+				fresh := model.GetTopUpByTradeNo(topUp.TradeNo)
+				if fresh != nil && fresh.Status == common.TopUpStatusSuccess {
+					return false, true, nil
+				}
+				if fresh != nil && fresh.Status == common.TopUpStatusClosed {
+					return true, false, nil
+				}
+			}
+			logger.LogError(ctx, common.LogText("Alipay close fallback settlement failed trade_no=%s error=%q", topUp.TradeNo, settleErr.Error()))
+			return false, false, errTopUpCloseRetry
+		}
+		alipayStatusQueryTimes.Delete(topUp.TradeNo)
+		if alreadyDone {
+			logger.LogInfo(ctx, common.LogText("Alipay close fallback duplicate settlement ignored trade_no=%s", topUp.TradeNo))
+		} else if late {
+			logger.LogWarn(ctx, common.LogText("Alipay close fallback LATE top-up succeeded trade_no=%s", topUp.TradeNo))
+		} else {
+			logger.LogInfo(ctx, common.LogText("Alipay close fallback top-up succeeded trade_no=%s", topUp.TradeNo))
+		}
+		return false, true, nil
+	case alipayTradeStatusClosed:
+		return true, false, nil
+	case alipayTradeStatusWaitBuyerPay:
+		return false, false, errTopUpCloseRetry
+	default:
+		return false, false, errTopUpCloseRetry
+	}
 }
 
 func queryAlipayOrderAndSettle(ctx context.Context, topUp *model.TopUp, callerIp string) string {
@@ -416,6 +510,9 @@ func queryAlipayOrderAndSettle(ctx context.Context, topUp *model.TopUp, callerIp
 // re-check: transient query or database failures return false so a later pass
 // retries the order.
 func settleAlipayOrderByQuery(ctx context.Context, client *alipayv3.ClientV3, topUp *model.TopUp, callerIp string) (string, bool) {
+	if topUp != nil && (topUp.Status == common.TopUpStatusSuccess || topUp.Status == common.TopUpStatusClosed || topUp.Status == common.TopUpStatusFailed) {
+		return currentAlipayOrderStatus(topUp), true
+	}
 	bm := gopay.BodyMap{}
 	bm.Set("out_trade_no", topUp.TradeNo)
 	queryCtx, cancel := context.WithTimeout(ctx, alipayQueryTimeout)

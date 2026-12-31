@@ -66,6 +66,9 @@ function bankTransferPayableAmount(record: BankTransferRequestRecord): number {
 }
 
 function bankTransferReviewStatus(record: BankTransferRequestRecord) {
+  if (record.status === 'closed') {
+    return { label: 'Closed', variant: 'neutral' as const }
+  }
   switch (record.bank_transfer?.review_status) {
     case 'approved':
       return { label: 'Approved', variant: 'success' as const }
@@ -74,7 +77,7 @@ function bankTransferReviewStatus(record: BankTransferRequestRecord) {
     case 'pending':
       return { label: 'Pending review', variant: 'info' as const }
     default:
-      return { label: 'Pending transfer', variant: 'warning' as const }
+      return { label: 'Pending submission', variant: 'warning' as const }
   }
 }
 

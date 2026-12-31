@@ -42,7 +42,12 @@ export function AlipayPaymentPage(props: AlipayPaymentPageProps) {
 
   useEffect(() => {
     if (!valid) return
-    if (status === 'success' || status === 'expired' || status === 'failed') {
+    if (
+      status === 'success' ||
+      status === 'expired' ||
+      status === 'failed' ||
+      status === 'closed'
+    ) {
       const resultUrl = new URL(
         '/payment/alipay-result',
         window.location.origin

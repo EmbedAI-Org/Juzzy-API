@@ -99,6 +99,21 @@ describe('AlipayPaymentPage', () => {
     )
   })
 
+  it('redirects to the result page when the order is closed', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: { trade_no: 'order-closed', status: 'closed' },
+      },
+    })
+    render(<AlipayPaymentPage tradeNo='order-closed' payUrl={PAY_URL} />)
+    await waitFor(() =>
+      expect(window.location.replace).toHaveBeenCalledWith(
+        'https://merchant.example.com/payment/alipay-result?trade_no=order-closed'
+      )
+    )
+  })
+
   it('shows an invalid link message when the pay URL is not an Alipay gateway', async () => {
     const request = vi.spyOn(api, 'get')
     render(

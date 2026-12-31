@@ -61,7 +61,14 @@ import { formatNumber, formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
+import {
+  closeBankTransferOrder,
+  closeTopUp,
+  isApiSuccess,
+  resumeTopUp,
+} from '../../api'
 import { useBillingHistory } from '../../hooks/use-billing-history'
+import { isAlipayCheckoutUrl, isWechatPayCodeUrl } from '../../lib'
 import {
   calculateRefundQuota,
   getOrderDisplayStatus,
@@ -76,6 +83,7 @@ interface BillingHistoryDialogProps {
   onOpenChange: (open: boolean) => void
   refreshKey?: number
   onOpenBankTransfer?: (tradeNo: string) => void
+  onWalletRefresh?: () => void
 }
 
 export function BillingHistoryDialog({
@@ -83,6 +91,7 @@ export function BillingHistoryDialog({
   onOpenChange,
   refreshKey = 0,
   onOpenBankTransfer,
+  onWalletRefresh,
 }: BillingHistoryDialogProps) {
   const { t } = useTranslation()
   const {
@@ -102,6 +111,7 @@ export function BillingHistoryDialog({
     handleRefundStatusFilterChange,
     handleCompleteOrder,
     handleApplyRefund,
+    refresh,
   } = useBillingHistory({ open, refreshKey })
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
@@ -116,6 +126,9 @@ export function BillingHistoryDialog({
     money: number
     refundQuota: number
   } | null>(null)
+  const [resumingTradeNo, setResumingTradeNo] = useState<string | null>(null)
+  const [closingRecord, setClosingRecord] = useState<TopupRecord | null>(null)
+  const [closing, setClosing] = useState(false)
   const currencyConfig = useSystemConfigStore((state) => state.config.currency)
   const { copyToClipboard, copiedText } = useCopyToClipboard({ notify: false })
 
@@ -182,6 +195,110 @@ export function BillingHistoryDialog({
       handleServerError(error, t('Failed to fetch latest balance'))
     } finally {
       setRefundPreparingTradeNo(null)
+    }
+  }
+
+  const handleResumePayment = async (record: TopupRecord) => {
+    if (resumingTradeNo || closing) return
+    setResumingTradeNo(record.trade_no)
+    // 同步打开空白标签页，避免异步恢复请求后被浏览器拦截弹窗。
+    const payWindow = window.open('', '_blank')
+    try {
+      const response = await resumeTopUp({ trade_no: record.trade_no })
+      if (isApiSuccess(response) && response.data) {
+        const data = response.data
+        if (data.status === 'pending') {
+          const paymentMethod = data.payment_method || record.payment_method
+          let paymentUrl: string | null = null
+          if (paymentMethod === 'alipay_direct') {
+            const payUrl = (data.pay_url ?? '').trim()
+            if (isAlipayCheckoutUrl(payUrl)) {
+              const url = new URL('/payment/alipay', window.location.origin)
+              url.searchParams.set('trade_no', data.trade_no || record.trade_no)
+              url.hash = new URLSearchParams({ pay_url: payUrl }).toString()
+              paymentUrl = url.toString()
+            }
+          } else if (paymentMethod === 'wechat_direct') {
+            const codeUrl = (data.code_url ?? '').trim()
+            if (isWechatPayCodeUrl(codeUrl)) {
+              const url = new URL('/payment/wechat', window.location.origin)
+              url.searchParams.set('trade_no', data.trade_no || record.trade_no)
+              const hashParams = new URLSearchParams({ code_url: codeUrl })
+              if (
+                typeof data.expires_at === 'number' &&
+                Number.isFinite(data.expires_at)
+              ) {
+                hashParams.set('expires_at', String(data.expires_at))
+              }
+              url.hash = hashParams.toString()
+              paymentUrl = url.toString()
+            }
+          }
+          if (!paymentUrl) {
+            payWindow?.close()
+            toast.error(t('Invalid payment link'))
+            await refresh()
+            return
+          }
+          if (payWindow) {
+            payWindow.location.replace(paymentUrl)
+          } else {
+            window.location.href = paymentUrl
+          }
+          return
+        }
+        payWindow?.close()
+        if (data.status === 'success') {
+          // 恢复接口确认已支付并完成入账，刷新钱包顶部余额。
+          onWalletRefresh?.()
+          toast.success(t('Payment successful'))
+        } else if (data.status === 'expired') {
+          toast.error(t('Order expired'))
+        } else if (data.status === 'closed') {
+          toast.error(t('Order closed'))
+        } else if (data.status === 'failed') {
+          toast.error(t('Payment failed'))
+        } else {
+          toast.error(t('Failed to resume payment'))
+        }
+        await refresh()
+        return
+      }
+      payWindow?.close()
+      handleServerError(response, t('Failed to resume payment'))
+      await refresh()
+    } catch (error) {
+      payWindow?.close()
+      handleServerError(error, t('Failed to resume payment'))
+      await refresh()
+    } finally {
+      setResumingTradeNo(null)
+    }
+  }
+
+  const handleConfirmClose = async () => {
+    if (!closingRecord || closing) return
+    setClosing(true)
+    try {
+      const response =
+        closingRecord.payment_method === 'bank_transfer'
+          ? await closeBankTransferOrder({ trade_no: closingRecord.trade_no })
+          : await closeTopUp({ trade_no: closingRecord.trade_no })
+      // 渠道可能已支付并由后端完成入账，关闭成功或失败响应后都刷新钱包余额。
+      onWalletRefresh?.()
+      if (isApiSuccess(response)) {
+        toast.success(t('Order closed'))
+        setClosingRecord(null)
+        await refresh()
+        return
+      }
+      handleServerError(response, t('Failed to close order'))
+      await refresh()
+    } catch (error) {
+      handleServerError(error, t('Failed to close order'))
+      await refresh()
+    } finally {
+      setClosing(false)
     }
   }
 
@@ -463,20 +580,62 @@ export function BillingHistoryDialog({
 
                       {!isAdmin &&
                         canOperateBankTransfer &&
-                        onOpenBankTransfer && (
-                          <div className='mt-4 flex justify-end'>
+                        (onOpenBankTransfer ||
+                          (record.status === 'pending' &&
+                            record.bank_transfer?.review_status === '')) && (
+                          <div className='mt-4 flex flex-wrap justify-end gap-2'>
+                            {onOpenBankTransfer && (
+                              <Button
+                                size='sm'
+                                variant='outline'
+                                onClick={() => {
+                                  onOpenChange(false)
+                                  onOpenBankTransfer(record.trade_no)
+                                }}
+                              >
+                                {record.bank_transfer?.review_status ===
+                                'rejected'
+                                  ? t('Resubmit payment info')
+                                  : t('Fill in payment info')}
+                              </Button>
+                            )}
+                            {record.status === 'pending' &&
+                              record.bank_transfer?.review_status === '' && (
+                                <Button
+                                  size='sm'
+                                  variant='outline'
+                                  onClick={() => setClosingRecord(record)}
+                                  disabled={closing}
+                                >
+                                  {t('Close order')}
+                                </Button>
+                              )}
+                          </div>
+                        )}
+
+                      {!isAdmin &&
+                        (record.payment_method === 'alipay_direct' ||
+                          record.payment_method === 'wechat_direct') &&
+                        record.status === 'pending' && (
+                          <div className='mt-4 flex flex-wrap justify-end gap-2'>
                             <Button
                               size='sm'
                               variant='outline'
-                              onClick={() => {
-                                onOpenChange(false)
-                                onOpenBankTransfer(record.trade_no)
-                              }}
+                              onClick={() => void handleResumePayment(record)}
+                              disabled={!!resumingTradeNo || closing}
                             >
-                              {record.bank_transfer?.review_status ===
-                              'rejected'
-                                ? t('Resubmit payment info')
-                                : t('Fill in payment info')}
+                              {resumingTradeNo === record.trade_no && (
+                                <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                              )}
+                              {t('Continue payment')}
+                            </Button>
+                            <Button
+                              size='sm'
+                              variant='outline'
+                              onClick={() => setClosingRecord(record)}
+                              disabled={!!resumingTradeNo || closing}
+                            >
+                              {t('Close order')}
                             </Button>
                           </div>
                         )}
@@ -661,6 +820,36 @@ export function BillingHistoryDialog({
         isLoading={applyingRefund}
         disabled={applyingRefund}
         handleConfirm={() => void handleConfirmRefund()}
+      />
+
+      <ConfirmDialog
+        open={!!closingRecord}
+        onOpenChange={(open) => {
+          if (!open && !closing) setClosingRecord(null)
+        }}
+        title={t('Close order')}
+        desc={
+          <div className='space-y-2'>
+            <p>
+              {t(
+                'Are you sure you want to close this order? You will not be able to continue paying it.'
+              )}
+            </p>
+            {closingRecord && (
+              <div className='flex items-center justify-between gap-4'>
+                <span>{t('Order number')}</span>
+                <span className='font-mono text-xs break-all'>
+                  {closingRecord.trade_no}
+                </span>
+              </div>
+            )}
+          </div>
+        }
+        confirmText={t('Confirm')}
+        destructive
+        isLoading={closing}
+        disabled={closing}
+        handleConfirm={() => void handleConfirmClose()}
       />
     </>
   )

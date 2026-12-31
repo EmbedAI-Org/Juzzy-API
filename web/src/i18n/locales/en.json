@@ -8066,7 +8066,6 @@
     "Payment receipt must be a JPEG, PNG, or PDF file up to 5MB": "Payment receipt must be a JPEG, PNG, or PDF file up to 5MB",
     "Payment receipt not found": "Payment receipt not found",
     "Pending review": "Pending review",
-    "Pending transfer": "Pending transfer",
     "Please include the order number in the transfer remarks.": "Please include the order number in the transfer remarks.",
     "Received amount does not match the order amount": "Received amount does not match the order amount",
     "Received amount is invalid": "Received amount is invalid",
@@ -8097,6 +8096,21 @@
     "Failed to load payment receipt": "Failed to load payment receipt",
     "Transfer remark (to be filled by user)": "Transfer remark (to be filled by user)",
     "Review information": "Review information",
-    "User-submitted bank transaction number": "User-submitted bank transaction number"
+    "User-submitted bank transaction number": "User-submitted bank transaction number",
+    "Only Alipay or WeChat Pay orders can be resumed": "Only Alipay or WeChat Pay orders can be resumed",
+    "Only Alipay or WeChat Pay orders can be closed": "Only Alipay or WeChat Pay orders can be closed",
+    "Payment link is unavailable for this order. Please close it and create a new order.": "Payment link is unavailable for this order. Please close it and create a new order.",
+    "Failed to query payment status. Please try again.": "Failed to query payment status. Please try again.",
+    "Order has been paid and cannot be closed": "Order has been paid and cannot be closed",
+    "Only unsubmitted bank transfer orders can be closed": "Only unsubmitted bank transfer orders can be closed",
+    "Failed to close order. Please try again.": "Failed to close order. Please try again.",
+    "Pending submission": "Pending submission",
+    "Closed": "Closed",
+    "Order closed": "Order closed",
+    "Continue payment": "Continue payment",
+    "Close order": "Close order",
+    "Are you sure you want to close this order? You will not be able to continue paying it.": "Are you sure you want to close this order? You will not be able to continue paying it.",
+    "Failed to resume payment": "Failed to resume payment",
+    "Failed to close order": "Failed to close order"
   }
 }

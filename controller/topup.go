@@ -24,6 +24,26 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+var errTopUpCloseRetry = errors.New("top-up close retry")
+
+type TopUpActionRequest struct {
+	TradeNo string `json:"trade_no"`
+}
+
+func readTopUpActionTradeNo(c *gin.Context) (string, bool) {
+	var req TopUpActionRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		paymentError(c, common.NewMessage("Invalid parameters"))
+		return "", false
+	}
+	tradeNo := strings.TrimSpace(req.TradeNo)
+	if tradeNo == "" {
+		paymentError(c, common.NewMessage("Invalid parameters"))
+		return "", false
+	}
+	return tradeNo, true
+}
+
 func GetTopUpInfo(c *gin.Context) {
 	complianceConfirmed := operation_setting.IsPaymentComplianceConfirmed()
 
@@ -743,4 +763,216 @@ func AdminCompleteTopUp(c *gin.Context) {
 		})
 	}
 	common.ApiSuccess(c, nil)
+}
+
+// ResumeTopUp 恢复本人未过期的支付宝/微信待支付订单并返回已保存的支付链接；
+// 已超过本地有效期的 pending 订单先向渠道查单结算或收敛为终态。
+func ResumeTopUp(c *gin.Context) {
+	ctx := c.Request.Context()
+	tradeNo, ok := readTopUpActionTradeNo(c)
+	if !ok {
+		return
+	}
+	userId := c.GetInt("id")
+	topUp := model.GetTopUpByTradeNo(tradeNo)
+	if topUp == nil || topUp.UserId != userId {
+		paymentError(c, common.NewMessage("Top-up order does not exist"))
+		return
+	}
+	if topUp.PaymentProvider != model.PaymentProviderAlipay && topUp.PaymentProvider != model.PaymentProviderWechat {
+		paymentError(c, common.NewMessage("Only Alipay or WeChat Pay orders can be resumed"))
+		return
+	}
+	switch topUp.Status {
+	case common.TopUpStatusPending:
+	case common.TopUpStatusSuccess, common.TopUpStatusClosed, common.TopUpStatusExpired, common.TopUpStatusFailed:
+		common.ApiSuccess(c, gin.H{
+			"trade_no":       topUp.TradeNo,
+			"status":         topUp.Status,
+			"payment_method": topUp.PaymentMethod,
+		})
+		return
+	default:
+		paymentError(c, common.NewMessage("Top-up order does not exist"))
+		return
+	}
+
+	validDuration := alipayPayValidDuration
+	expired := isAlipayOrderExpired(topUp)
+	if topUp.PaymentProvider == model.PaymentProviderWechat {
+		validDuration = wechatPayValidDuration
+		expired = isWechatOrderExpired(topUp)
+	}
+	if !expired {
+		payURL := strings.TrimSpace(topUp.PayURL)
+		if payURL == "" {
+			paymentError(c, common.NewMessage("Payment link is unavailable for this order. Please close it and create a new order."))
+			return
+		}
+		data := gin.H{
+			"trade_no":       topUp.TradeNo,
+			"status":         common.TopUpStatusPending,
+			"payment_method": topUp.PaymentMethod,
+			"expires_at":     time.Unix(topUp.CreateTime, 0).Add(validDuration).Unix(),
+		}
+		if topUp.PaymentProvider == model.PaymentProviderAlipay {
+			data["pay_url"] = payURL
+		} else {
+			data["code_url"] = payURL
+		}
+		common.ApiSuccess(c, data)
+		return
+	}
+
+	var status string
+	var final bool
+	if topUp.PaymentProvider == model.PaymentProviderAlipay {
+		client := alipayClientProvider()
+		if client == nil {
+			paymentError(c, common.NewMessage("Failed to query payment status. Please try again."))
+			return
+		}
+		status, final = settleAlipayOrderByQuery(ctx, client, topUp, c.ClientIP())
+	} else {
+		client := wechatClientProvider()
+		if client == nil {
+			paymentError(c, common.NewMessage("Failed to query payment status. Please try again."))
+			return
+		}
+		status, final = settleWechatOrderByQuery(ctx, client, topUp, c.ClientIP())
+	}
+	fresh := model.GetTopUpByTradeNo(tradeNo)
+	if fresh != nil && model.IsTerminalTopUpStatus(fresh.Status) {
+		common.ApiSuccess(c, gin.H{
+			"trade_no":       fresh.TradeNo,
+			"status":         fresh.Status,
+			"payment_method": fresh.PaymentMethod,
+		})
+		return
+	}
+	if !final || !model.IsTerminalTopUpStatus(status) {
+		paymentError(c, common.NewMessage("Failed to query payment status. Please try again."))
+		return
+	}
+	paymentError(c, common.NewMessage("Failed to query payment status. Please try again."))
+}
+
+// CloseTopUp 关闭本人待支付的支付宝/微信订单：先向渠道关单，成功后条件更新本地状态为 closed。
+func CloseTopUp(c *gin.Context) {
+	ctx := c.Request.Context()
+	tradeNo, ok := readTopUpActionTradeNo(c)
+	if !ok {
+		return
+	}
+	userId := c.GetInt("id")
+	topUp := model.GetTopUpByTradeNo(tradeNo)
+	if topUp == nil || topUp.UserId != userId {
+		paymentError(c, common.NewMessage("Top-up order does not exist"))
+		return
+	}
+	if topUp.PaymentProvider != model.PaymentProviderAlipay && topUp.PaymentProvider != model.PaymentProviderWechat {
+		paymentError(c, common.NewMessage("Only Alipay or WeChat Pay orders can be closed"))
+		return
+	}
+
+	LockOrder(tradeNo)
+	defer UnlockOrder(tradeNo)
+
+	topUp = model.GetTopUpByTradeNo(tradeNo)
+	if topUp == nil || topUp.UserId != userId {
+		paymentError(c, common.NewMessage("Top-up order does not exist"))
+		return
+	}
+	respondStatus := func(status string, paymentMethod string) {
+		common.ApiSuccess(c, gin.H{
+			"trade_no":       topUp.TradeNo,
+			"status":         status,
+			"payment_method": paymentMethod,
+		})
+	}
+	switch topUp.Status {
+	case common.TopUpStatusSuccess:
+		paymentError(c, common.NewMessage("Order has been paid and cannot be closed"))
+		return
+	case common.TopUpStatusClosed, common.TopUpStatusExpired, common.TopUpStatusFailed:
+		respondStatus(topUp.Status, topUp.PaymentMethod)
+		return
+	case common.TopUpStatusPending:
+	default:
+		paymentError(c, common.NewMessage("Top-up order does not exist"))
+		return
+	}
+
+	if topUp.PaymentProvider == model.PaymentProviderAlipay {
+		client := alipayClientProvider()
+		if client == nil {
+			paymentError(c, common.NewMessage("Failed to close order. Please try again."))
+			return
+		}
+		closed, paid, err := closeAlipayPendingTopUp(ctx, client, topUp, c.ClientIP())
+		if err != nil {
+			if errors.Is(err, errTopUpCloseRetry) {
+				paymentError(c, common.NewMessage("Failed to close order. Please try again."))
+				return
+			}
+			paymentError(c, err)
+			return
+		}
+		if paid {
+			paymentError(c, common.NewMessage("Order has been paid and cannot be closed"))
+			return
+		}
+		if !closed {
+			paymentError(c, common.NewMessage("Failed to close order. Please try again."))
+			return
+		}
+	} else {
+		client := wechatClientProvider()
+		if client == nil {
+			paymentError(c, common.NewMessage("Failed to close order. Please try again."))
+			return
+		}
+		closed, paid, err := closeWechatPendingTopUp(ctx, client, topUp, c.ClientIP())
+		if err != nil {
+			if errors.Is(err, errTopUpCloseRetry) {
+				paymentError(c, common.NewMessage("Failed to close order. Please try again."))
+				return
+			}
+			paymentError(c, err)
+			return
+		}
+		if paid {
+			paymentError(c, common.NewMessage("Order has been paid and cannot be closed"))
+			return
+		}
+		if !closed {
+			paymentError(c, common.NewMessage("Failed to close order. Please try again."))
+			return
+		}
+	}
+
+	if err := model.UpdatePendingTopUpStatus(tradeNo, topUp.PaymentProvider, common.TopUpStatusClosed); err != nil {
+		fresh := model.GetTopUpByTradeNo(tradeNo)
+		if fresh != nil {
+			switch fresh.Status {
+			case common.TopUpStatusSuccess:
+				paymentError(c, common.NewMessage("Order has been paid and cannot be closed"))
+				return
+			case common.TopUpStatusClosed, common.TopUpStatusExpired, common.TopUpStatusFailed:
+				respondStatus(fresh.Status, fresh.PaymentMethod)
+				return
+			}
+		}
+		logger.LogWarn(ctx, common.LogText("failed to mark top-up order closed trade_no=%s provider=%s error=%q", tradeNo, topUp.PaymentProvider, err.Error()))
+		paymentError(c, common.NewMessage("Failed to close order. Please try again."))
+		return
+	}
+	if topUp.PaymentProvider == model.PaymentProviderAlipay {
+		alipayStatusQueryTimes.Delete(tradeNo)
+		logger.LogInfo(ctx, common.LogText("Alipay top-up order closed by user trade_no=%s user_id=%d", tradeNo, topUp.UserId))
+	} else {
+		wechatStatusQueryTimes.Delete(tradeNo)
+		logger.LogInfo(ctx, common.LogText("WeChat top-up order closed by user trade_no=%s user_id=%d", tradeNo, topUp.UserId))
+	}
+	respondStatus(common.TopUpStatusClosed, topUp.PaymentMethod)
 }

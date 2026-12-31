@@ -593,3 +593,133 @@ func TestBankTransferAdminListHidesUnsubmittedOrders(t *testing.T) {
 	assert.EqualValues(t, 1, listRequests("rejected")["total"])
 	assert.Zero(t, pendingCount())
 }
+
+func TestBankTransferCloseUnsubmittedOrderAndConcurrency(t *testing.T) {
+	setupBankTransferTest(t)
+	insertAlipayControllerTestUser(t, 407, 0)
+	insertAlipayControllerTestUser(t, 408, 0)
+
+	callClose := func(userId int, tradeNo string) map[string]any {
+		return callBankTransferJSON(t, http.MethodPost, CloseBankTransferOrder, userId, "user", "/api/user/bank-transfer/close", map[string]any{"trade_no": tradeNo})
+	}
+
+	payResponse := callBankTransferPay(t, 407, 2)
+	require.Equal(t, "success", payResponse["message"], fmt.Sprint(payResponse))
+	tradeNo := payResponse["data"].(map[string]any)["trade_no"].(string)
+
+	// 非本人不能关闭。
+	response := callClose(408, tradeNo)
+	assert.NotEqual(t, true, response["success"])
+	assert.Equal(t, "Bank transfer order does not exist", response["message_key"])
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo(tradeNo).Status)
+
+	// 未提交订单可关闭；重复关闭幂等。
+	response = callClose(407, tradeNo)
+	require.Equal(t, true, response["success"], fmt.Sprint(response))
+	assert.Equal(t, common.TopUpStatusClosed, response["data"].(map[string]any)["status"])
+	assert.Equal(t, common.TopUpStatusClosed, model.GetTopUpByTradeNo(tradeNo).Status)
+	assert.Equal(t, 0, getUserQuotaInControllerTest(t, 407))
+	response = callClose(407, tradeNo)
+	require.Equal(t, true, response["success"], fmt.Sprint(response))
+	assert.Equal(t, common.TopUpStatusClosed, response["data"].(map[string]any)["status"])
+
+	// 关闭后不出现在管理员对公列表/待审核计数，但用户历史仍可见。
+	listResponse := callBankTransferJSON(t, http.MethodGet, GetBankTransferRequests, 9001, "bank-admin", "/api/admin/topup/bank-transfer/requests", nil)
+	require.Equal(t, true, listResponse["success"])
+	assert.EqualValues(t, 0, listResponse["data"].(map[string]any)["total"])
+	countResponse := callBankTransferJSON(t, http.MethodGet, GetBankTransferPendingCount, 9001, "bank-admin", "/api/admin/topup/bank-transfer/pending_count", nil)
+	require.Equal(t, true, countResponse["success"])
+	assert.Zero(t, countResponse["data"])
+	historyResponse := callBankTransferJSON(t, http.MethodGet, GetUserTopUps, 407, "user", "/api/user/topup/self", nil)
+	require.Equal(t, true, historyResponse["success"])
+	historyData := historyResponse["data"].(map[string]any)
+	assert.EqualValues(t, 1, historyData["total"])
+	historyItem := historyData["items"].([]any)[0].(map[string]any)
+	assert.Equal(t, tradeNo, historyItem["trade_no"])
+	assert.Equal(t, common.TopUpStatusClosed, historyItem["status"])
+
+	// 关闭后不能再提交回单。
+	_, submitResponse := bankTransferSubmitAndParse(t, 407, tradeNo, map[string]string{"payer_company": "Late Payer"}, "late.png", validPNGBytes("closed"))
+	assert.Equal(t, "error", submitResponse["message"])
+	assert.Equal(t, "Bank transfer order cannot be submitted in its current status", submitResponse["message_key"])
+	assert.Equal(t, common.TopUpStatusClosed, model.GetTopUpByTradeNo(tradeNo).Status)
+	assert.Empty(t, model.GetBankTransferDetailByTradeNo(tradeNo).ReviewStatus)
+
+	// 已提交待审核与已拒绝订单不能关闭。
+	submittedPay := callBankTransferPay(t, 407, 2)
+	submittedTradeNo := submittedPay["data"].(map[string]any)["trade_no"].(string)
+	_, submitResponse = bankTransferSubmitAndParse(t, 407, submittedTradeNo, map[string]string{"payer_company": "Payer 407"}, "receipt.png", validPNGBytes("submitted"))
+	require.Equal(t, "success", submitResponse["message"], fmt.Sprint(submitResponse))
+	bankTransferNotifies.Wait()
+	response = callClose(407, submittedTradeNo)
+	assert.NotEqual(t, true, response["success"])
+	assert.Equal(t, "Only unsubmitted bank transfer orders can be closed", response["message_key"])
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo(submittedTradeNo).Status)
+	rejectResponse := callBankTransferJSON(t, http.MethodPost, RejectBankTransfer, 9001, "bank-admin", "/api/admin/topup/bank-transfer/reject", map[string]any{
+		"trade_no": submittedTradeNo,
+		"reason":   "Invalid receipt",
+	})
+	require.Equalf(t, true, rejectResponse["success"], "%+v", rejectResponse)
+	response = callClose(407, submittedTradeNo)
+	assert.NotEqual(t, true, response["success"])
+	assert.Equal(t, "Only unsubmitted bank transfer orders can be closed", response["message_key"])
+	assert.Equal(t, common.TopUpStatusFailed, model.GetTopUpByTradeNo(submittedTradeNo).Status)
+
+	// 已通过订单不能关闭。
+	approvedPay := callBankTransferPay(t, 408, 2)
+	approvedTradeNo := approvedPay["data"].(map[string]any)["trade_no"].(string)
+	_, submitResponse = bankTransferSubmitAndParse(t, 408, approvedTradeNo, map[string]string{
+		"payer_company": "Payer 408",
+		"bank_txn_no":   "TXN-CLOSE-408",
+	}, "approved.png", validPNGBytes("approved"))
+	require.Equal(t, "success", submitResponse["message"], fmt.Sprint(submitResponse))
+	bankTransferNotifies.Wait()
+	approveResponse := callBankTransferJSON(t, http.MethodPost, ApproveBankTransfer, 9001, "bank-admin", "/api/admin/topup/bank-transfer/approve", map[string]any{
+		"trade_no":        approvedTradeNo,
+		"received_amount": "2.00",
+		"bank_txn_no":     "TXN-CLOSE-408",
+	})
+	require.Equal(t, true, approveResponse["success"], fmt.Sprint(approveResponse))
+	response = callClose(408, approvedTradeNo)
+	assert.NotEqual(t, true, response["success"])
+	assert.Equal(t, "Only unsubmitted bank transfer orders can be closed", response["message_key"])
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo(approvedTradeNo).Status)
+
+	// 关闭与提交回单并发时只能一方成功。
+	racePay := callBankTransferPay(t, 407, 2)
+	raceTradeNo := racePay["data"].(map[string]any)["trade_no"].(string)
+	submission := model.BankTransferSubmission{
+		PayerCompany:    "Race Payer",
+		ReceiptFileName: "receipt.png",
+		ReceiptSize:     100,
+	}
+	closeErrCh := make(chan error, 1)
+	submitErrCh := make(chan error, 1)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		_, _, err := model.CloseBankTransferOrder(407, raceTradeNo)
+		closeErrCh <- err
+	})
+	wg.Go(func() {
+		_, _, _, err := model.SubmitBankTransferOrder(407, raceTradeNo, submission)
+		submitErrCh <- err
+	})
+	wg.Wait()
+	close(closeErrCh)
+	close(submitErrCh)
+	closeErr := <-closeErrCh
+	submitErr := <-submitErrCh
+	assert.True(t, (closeErr == nil) != (submitErr == nil), "closeErr=%v submitErr=%v", closeErr, submitErr)
+	raceTopUp := model.GetTopUpByTradeNo(raceTradeNo)
+	raceDetail := model.GetBankTransferDetailByTradeNo(raceTradeNo)
+	if closeErr == nil {
+		assert.Error(t, submitErr)
+		assert.Equal(t, common.TopUpStatusClosed, raceTopUp.Status)
+		assert.Empty(t, raceDetail.ReviewStatus)
+	} else {
+		assert.NoError(t, submitErr)
+		assert.Equal(t, common.TopUpStatusPending, raceTopUp.Status)
+		assert.Equal(t, model.BankTransferReviewStatusPending, raceDetail.ReviewStatus)
+	}
+	assert.Equal(t, 0, getUserQuotaInControllerTest(t, 407))
+}

@@ -21,6 +21,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyButton } from '@/components/copy-button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -30,6 +31,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
+  closeBankTransferOrder,
   getBankTransferOrder,
   getBankTransferReceiptBlob,
   isApiSuccess,
@@ -70,6 +72,8 @@ export function BankTransferPanel(props: BankTransferPanelProps) {
   const [orderError, setOrderError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const [closeConfirmOpen, setCloseConfirmOpen] = useState(false)
   const [payerCompany, setPayerCompany] = useState('')
   const [payerBank, setPayerBank] = useState('')
   const [bankTxnNo, setBankTxnNo] = useState('')
@@ -233,9 +237,40 @@ export function BankTransferPanel(props: BankTransferPanelProps) {
     }
   }
 
+  const handleCloseOrder = async () => {
+    if (!order || closing) return
+    setClosing(true)
+    try {
+      const response = await closeBankTransferOrder({
+        trade_no: order.trade_no,
+      })
+      if (isApiSuccess(response) && response.data) {
+        setOrder((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: response.data?.status ?? 'closed',
+                can_submit: false,
+              }
+            : prev
+        )
+        setCloseConfirmOpen(false)
+        toast.success(t('Order closed'))
+        return
+      }
+      handleServerError(response, t('Failed to close order'))
+    } catch (error) {
+      handleServerError(error, t('Failed to close order'))
+    } finally {
+      setClosing(false)
+    }
+  }
+
   let inactiveOrderMessage = ''
   if (order) {
-    if (order.review_status === 'pending') {
+    if (order.status === 'closed') {
+      inactiveOrderMessage = t('Order closed')
+    } else if (order.review_status === 'pending') {
       inactiveOrderMessage = t(
         'Order is under review and cannot be resubmitted'
       )
@@ -283,7 +318,7 @@ export function BankTransferPanel(props: BankTransferPanelProps) {
           >
             {t('Custom Amount')}
           </Label>
-          <div className='grid grid-cols-[minmax(0,1fr)_minmax(110px,0.55fr)] gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center'>
+          <div className='flex flex-wrap items-center gap-2'>
             <Input
               id='bank-transfer-amount'
               type='number'
@@ -291,9 +326,9 @@ export function BankTransferPanel(props: BankTransferPanelProps) {
               onChange={(event) => props.onAmountChange(event.target.value)}
               min={bankMinTopup}
               placeholder={t('Minimum {{amount}}', { amount: bankMinTopup })}
-              className='h-9 text-base sm:h-10 sm:text-lg'
+              className='h-9 w-full text-base sm:h-10 sm:w-52 sm:text-lg'
             />
-            <div className='bg-muted/30 flex min-h-9 items-center justify-between gap-2 rounded-md border px-3 lg:min-w-52'>
+            <div className='bg-muted/30 flex min-h-9 w-full items-center justify-between gap-2 rounded-md border px-3 sm:min-h-10 sm:w-48'>
               <span className='text-muted-foreground truncate text-xs'>
                 {t('Amount to pay:')}
               </span>
@@ -524,16 +559,31 @@ export function BankTransferPanel(props: BankTransferPanelProps) {
                   </div>
                 ) : null}
               </div>
-              <Button
-                type='button'
-                onClick={() => void handleSubmit()}
-                disabled={submitting}
-              >
-                {submitting && (
-                  <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+              <div className='flex flex-wrap items-center gap-2'>
+                <Button
+                  type='button'
+                  onClick={() => void handleSubmit()}
+                  disabled={submitting || closing}
+                >
+                  {submitting && (
+                    <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                  )}
+                  {submitting ? t('Submitting...') : t('Submit for review')}
+                </Button>
+                {order.status === 'pending' && order.review_status === '' && (
+                  <Button
+                    type='button'
+                    variant='outline'
+                    onClick={() => setCloseConfirmOpen(true)}
+                    disabled={submitting || closing}
+                  >
+                    {closing && (
+                      <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                    )}
+                    {t('Close order')}
+                  </Button>
                 )}
-                {submitting ? t('Submitting...') : t('Submit for review')}
-              </Button>
+              </div>
             </div>
           ) : (
             <Alert>
@@ -542,6 +592,22 @@ export function BankTransferPanel(props: BankTransferPanelProps) {
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={closeConfirmOpen}
+        onOpenChange={(open) => {
+          if (!open && !closing) setCloseConfirmOpen(false)
+        }}
+        title={t('Close order')}
+        desc={t(
+          'Are you sure you want to close this order? You will not be able to continue paying it.'
+        )}
+        confirmText={t('Confirm')}
+        destructive
+        isLoading={closing}
+        disabled={closing}
+        handleConfirm={() => void handleCloseOrder()}
+      />
     </div>
   )
 }

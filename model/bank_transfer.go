@@ -633,6 +633,58 @@ func RejectBankTransferOrder(tradeNo string, reason string, reviewerID int) (*To
 	return topUp, detail, nil
 }
 
+// CloseBankTransferOrder 关闭从未提交审核的本人公对公待转账订单。
+// 事务内先锁订单再锁明细，与提交回单互斥；已关闭订单重复调用保持幂等。
+func CloseBankTransferOrder(userId int, tradeNo string) (*TopUp, *BankTransferOrderDetail, error) {
+	tradeNo = strings.TrimSpace(tradeNo)
+	if userId <= 0 || tradeNo == "" {
+		return nil, nil, common.NewMessage("Bank transfer order does not exist")
+	}
+	var topUp *TopUp
+	var detail *BankTransferOrderDetail
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		row := &TopUp{}
+		if err := lockForUpdate(tx).Where("trade_no = ?", tradeNo).First(row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.NewMessage("Bank transfer order does not exist")
+			}
+			return err
+		}
+		if row.UserId != userId || row.PaymentProvider != PaymentProviderBankTransfer {
+			return common.NewMessage("Bank transfer order does not exist")
+		}
+		lockedDetail, err := lockBankTransferDetail(tx, row.Id)
+		if err != nil {
+			return err
+		}
+		if row.Status == common.TopUpStatusClosed {
+			topUp = row
+			detail = lockedDetail
+			return nil
+		}
+		if row.Status != common.TopUpStatusPending || lockedDetail.ReviewStatus != "" {
+			return common.NewMessage("Only unsubmitted bank transfer orders can be closed")
+		}
+		result := tx.Model(&TopUp{}).
+			Where("id = ? AND status = ?", row.Id, common.TopUpStatusPending).
+			Update("status", common.TopUpStatusClosed)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return common.NewMessage("Bank transfer order cannot be closed in its current status")
+		}
+		row.Status = common.TopUpStatusClosed
+		topUp = row
+		detail = lockedDetail
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return topUp, detail, nil
+}
+
 // GetBankTransferRequests 分页查询公对公转账订单，支持关键词与审核状态筛选。
 func GetBankTransferRequests(keyword string, status string, pageInfo *common.PageInfo) ([]*BankTransferRequest, int64, error) {
 	status = strings.TrimSpace(status)

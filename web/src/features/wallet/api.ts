@@ -41,6 +41,9 @@ import type {
   BankTransferPendingCountResponse,
   BankTransferApproveRequest,
   BankTransferRejectRequest,
+  TopupActionRequest,
+  TopupResumeResponse,
+  TopupCloseResponse,
   AffiliateCodeResponse,
   AffiliateTransferResponse,
   BillingHistoryResponse,
@@ -324,6 +327,36 @@ export function getAdminBankTransferReceiptBlob(
     `/api/admin/topup/bank-transfer/receipt/${encodeURIComponent(tradeNo)}`,
     signal
   )
+}
+
+/** 恢复本人未过期的支付宝/微信待支付订单 */
+export async function resumeTopUp(
+  request: TopupActionRequest
+): Promise<TopupResumeResponse> {
+  const res = await api.post('/api/user/topup/resume', request, {
+    skipBusinessError: true,
+  } as Record<string, unknown>)
+  return res.data
+}
+
+/** 关闭本人待支付的支付宝/微信订单 */
+export async function closeTopUp(
+  request: TopupActionRequest
+): Promise<TopupCloseResponse> {
+  const res = await api.post('/api/user/topup/close', request, {
+    skipBusinessError: true,
+  } as Record<string, unknown>)
+  return res.data
+}
+
+/** 关闭本人未提交审核的公对公订单 */
+export async function closeBankTransferOrder(
+  request: TopupActionRequest
+): Promise<TopupCloseResponse> {
+  const res = await api.post('/api/user/bank-transfer/close', request, {
+    skipBusinessError: true,
+  } as Record<string, unknown>)
+  return res.data
 }
 
 export async function getBankTransferRequests(

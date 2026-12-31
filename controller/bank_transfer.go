@@ -559,6 +559,26 @@ func GetBankTransferReceipt(c *gin.Context) {
 	serveBankTransferReceipt(c, model.GetBankTransferDetailByTradeNo(tradeNo))
 }
 
+// CloseBankTransferOrder 关闭本人从未提交审核的公对公待转账订单，不调用外部接口。
+func CloseBankTransferOrder(c *gin.Context) {
+	ctx := c.Request.Context()
+	tradeNo, ok := readTopUpActionTradeNo(c)
+	if !ok {
+		return
+	}
+	userId := c.GetInt("id")
+	topUp, _, err := model.CloseBankTransferOrder(userId, tradeNo)
+	if err != nil {
+		paymentError(c, err)
+		return
+	}
+	logger.LogInfo(ctx, common.LogText("Bank transfer order closed by user user_id=%d trade_no=%s", userId, topUp.TradeNo))
+	common.ApiSuccess(c, gin.H{
+		"trade_no": topUp.TradeNo,
+		"status":   topUp.Status,
+	})
+}
+
 // GetBankTransferRequests 管理员查询公对公订单列表。
 func GetBankTransferRequests(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)

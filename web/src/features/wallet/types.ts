@@ -113,6 +113,24 @@ export interface BankTransferOrder {
   receiver: BankTransferReceiver
   instructions?: string
 }
+export interface TopupActionRequest {
+  trade_no: string
+}
+export interface TopupResumeResponseData {
+  trade_no: string
+  status: TopupStatus
+  payment_method: string
+  pay_url?: string
+  code_url?: string
+  expires_at?: number
+}
+export interface TopupCloseResponseData {
+  trade_no: string
+  status: TopupStatus
+  payment_method?: string
+}
+export type TopupResumeResponse = ApiResponse<TopupResumeResponseData>
+export type TopupCloseResponse = ApiResponse<TopupCloseResponseData>
 export type BankTransferPayResponse = ApiResponse<BankTransferOrder>
 export type BankTransferOrderResponse = ApiResponse<BankTransferOrder>
 export type BankTransferSubmitResponse = ApiResponse<BankTransferOrder>
@@ -360,7 +378,12 @@ export interface UserWalletData {
 /**
  * Topup record status
  */
-export type TopupStatus = 'success' | 'pending' | 'expired' | 'failed'
+export type TopupStatus =
+  | 'success'
+  | 'pending'
+  | 'expired'
+  | 'failed'
+  | 'closed'
 
 /**
  * 直连充值订单退款状态（支付宝 / 微信支付）

@@ -106,6 +106,8 @@ export function DirectPaymentResult(props: DirectPaymentResultProps) {
     let failureMessage = t('Payment failed')
     if (props.status === 'expired') {
       failureMessage = t('Order expired')
+    } else if (props.status === 'closed') {
+      failureMessage = t('Order closed')
     }
     content = (
       <div className='flex flex-col items-center gap-3'>

@@ -34,6 +34,9 @@ interface StatusConfig {
  * Unified order status shown on history cards (payment + refund state combined).
  */
 export function getOrderDisplayStatus(record: TopupRecord): StatusConfig {
+  if (record.status === 'closed') {
+    return { variant: 'neutral', label: 'Closed' }
+  }
   if (record.payment_method === 'bank_transfer') {
     const reviewStatus = record.bank_transfer?.review_status
     if (reviewStatus === 'approved' || record.status === 'success') {
@@ -45,7 +48,7 @@ export function getOrderDisplayStatus(record: TopupRecord): StatusConfig {
     if (reviewStatus === 'pending') {
       return { variant: 'info', label: 'Pending review' }
     }
-    return { variant: 'warning', label: 'Pending transfer' }
+    return { variant: 'warning', label: 'Pending submission' }
   }
   if (record.status === 'pending') {
     return { variant: 'warning', label: 'Pending payment' }

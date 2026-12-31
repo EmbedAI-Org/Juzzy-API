@@ -23,7 +23,12 @@ import type { ApiResponse } from '../types'
 
 const POLL_INTERVAL_MS = 2000
 
-export type DirectOrderStatus = 'pending' | 'success' | 'expired' | 'failed'
+export type DirectOrderStatus =
+  | 'pending'
+  | 'success'
+  | 'expired'
+  | 'failed'
+  | 'closed'
 
 export interface DirectOrderStatusResult {
   status: DirectOrderStatus
@@ -37,7 +42,7 @@ type DirectStatusResponse = ApiResponse<{
 
 type DirectStatusFetcher = (tradeNo: string) => Promise<DirectStatusResponse>
 
-/** 轮询直连支付订单状态，成功、过期或失败后停止轮询。 */
+/** 轮询直连支付订单状态，成功、关闭、过期或失败后停止轮询。 */
 export function useDirectOrderStatus(
   tradeNo: string,
   fetchStatus: DirectStatusFetcher
@@ -68,7 +73,8 @@ export function useDirectOrderStatus(
           if (
             nextStatus === 'success' ||
             nextStatus === 'expired' ||
-            nextStatus === 'failed'
+            nextStatus === 'failed' ||
+            nextStatus === 'closed'
           ) {
             setStatus(nextStatus)
             return

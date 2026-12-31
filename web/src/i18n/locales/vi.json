@@ -8066,7 +8066,6 @@
     "Payment receipt must be a JPEG, PNG, or PDF file up to 5MB": "Payment receipt must be a JPEG, PNG, or PDF file up to 5MB",
     "Payment receipt not found": "Payment receipt not found",
     "Pending review": "Chờ duyệt",
-    "Pending transfer": "Chờ chuyển khoản",
     "Please include the order number in the transfer remarks.": "Please include the order number in the transfer remarks.",
     "Received amount does not match the order amount": "Received amount does not match the order amount",
     "Received amount is invalid": "Received amount is invalid",
@@ -8097,6 +8096,21 @@
     "Failed to load payment receipt": "Không thể tải biên lai chuyển khoản",
     "Transfer remark (to be filled by user)": "Nội dung chuyển khoản (người dùng tự điền)",
     "Review information": "Thông tin cần đối chiếu",
-    "User-submitted bank transaction number": "Số giao dịch ngân hàng do người dùng nhập"
+    "User-submitted bank transaction number": "Số giao dịch ngân hàng do người dùng nhập",
+    "Only Alipay or WeChat Pay orders can be resumed": "Chỉ có thể tiếp tục đơn hàng Alipay hoặc WeChat Pay",
+    "Only Alipay or WeChat Pay orders can be closed": "Chỉ có thể đóng đơn hàng Alipay hoặc WeChat Pay",
+    "Payment link is unavailable for this order. Please close it and create a new order.": "Liên kết thanh toán không khả dụng cho đơn hàng này. Vui lòng đóng đơn và tạo đơn hàng mới.",
+    "Failed to query payment status. Please try again.": "Không thể kiểm tra trạng thái thanh toán. Vui lòng thử lại.",
+    "Order has been paid and cannot be closed": "Đơn hàng đã được thanh toán và không thể đóng",
+    "Only unsubmitted bank transfer orders can be closed": "Chỉ có thể đóng đơn chuyển khoản ngân hàng chưa gửi duyệt",
+    "Failed to close order. Please try again.": "Không thể đóng đơn hàng. Vui lòng thử lại.",
+    "Pending submission": "Chờ gửi thông tin",
+    "Closed": "Đã đóng",
+    "Order closed": "Đơn hàng đã đóng",
+    "Continue payment": "Tiếp tục thanh toán",
+    "Close order": "Đóng đơn hàng",
+    "Are you sure you want to close this order? You will not be able to continue paying it.": "Bạn có chắc muốn đóng đơn hàng này không? Sau khi đóng sẽ không thể tiếp tục thanh toán.",
+    "Failed to resume payment": "Không thể tiếp tục thanh toán",
+    "Failed to close order": "Không thể đóng đơn hàng"
   }
 }

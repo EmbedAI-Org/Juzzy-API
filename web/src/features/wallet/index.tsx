@@ -487,6 +487,7 @@ export function Wallet(props: WalletProps) {
         onOpenChange={setBillingDialogOpen}
         refreshKey={billingHistoryRefreshKey}
         onOpenBankTransfer={handleOpenBankTransferOrder}
+        onWalletRefresh={fetchUser}
       />
 
       {isAdmin && (

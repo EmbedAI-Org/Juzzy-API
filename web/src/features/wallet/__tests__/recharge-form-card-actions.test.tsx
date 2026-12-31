@@ -184,6 +184,38 @@ it('replaces presets with the inline bank transfer panel while bank mode is acti
   expect(
     screen.getByRole('button', { name: 'Generate Transfer Order' })
   ).toBeVisible()
-  expect(screen.getByRole('spinbutton')).toHaveValue(10)
+  const input = screen.getByRole('spinbutton')
+  expect(input).toHaveValue(10)
+  expect(input).toHaveClass('w-full', 'sm:w-52')
+  expect(input.parentElement).toHaveClass('flex', 'flex-wrap', 'items-center')
+  expect(input.parentElement).not.toHaveClass('grid')
+  const payableLabel = screen.getByText('Amount to pay:')
+  expect(payableLabel.parentElement).toHaveClass('sm:w-48')
+})
+
+it('keeps the compact custom amount row and shows the calculating state', () => {
+  renderCard({
+    topupInfo: {
+      enable_online_topup: true,
+      enable_bank_transfer_topup: false,
+      enable_stripe_topup: false,
+      pay_methods: [{ name: 'Alipay', type: 'alipay_direct', min_topup: 1 }],
+      min_topup: 1,
+      stripe_min_topup: 1,
+      amount_options: [],
+      discount: {},
+      enable_redemption: false,
+    },
+    topupAmount: 10,
+    paymentAmount: 12.5,
+    calculating: true,
+  })
+
+  const input = screen.getByRole('spinbutton')
+  expect(input).toHaveClass('w-full', 'sm:w-52')
+  expect(input.parentElement).toHaveClass('flex', 'flex-wrap', 'items-center')
+  const payableBox = screen.getByText('Amount to pay:').parentElement
+  expect(payableBox).toHaveClass('sm:w-48')
   expect(screen.getByText('Amount to pay:')).toBeVisible()
+  expect(payableBox?.querySelector('[data-slot="skeleton"]')).toBeTruthy()
 })

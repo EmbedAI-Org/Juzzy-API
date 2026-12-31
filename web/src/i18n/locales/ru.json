@@ -8066,7 +8066,6 @@
     "Payment receipt must be a JPEG, PNG, or PDF file up to 5MB": "Payment receipt must be a JPEG, PNG, or PDF file up to 5MB",
     "Payment receipt not found": "Payment receipt not found",
     "Pending review": "Ожидает проверки",
-    "Pending transfer": "Ожидает перевода",
     "Please include the order number in the transfer remarks.": "Please include the order number in the transfer remarks.",
     "Received amount does not match the order amount": "Received amount does not match the order amount",
     "Received amount is invalid": "Received amount is invalid",
@@ -8097,6 +8096,21 @@
     "Failed to load payment receipt": "Не удалось загрузить квитанцию о переводе",
     "Transfer remark (to be filled by user)": "Комментарий к переводу (заполняет пользователь)",
     "Review information": "Информация для проверки",
-    "User-submitted bank transaction number": "Номер банковской транзакции, указанный пользователем"
+    "User-submitted bank transaction number": "Номер банковской транзакции, указанный пользователем",
+    "Only Alipay or WeChat Pay orders can be resumed": "Возобновить можно только заказы Alipay или WeChat Pay",
+    "Only Alipay or WeChat Pay orders can be closed": "Закрыть можно только заказы Alipay или WeChat Pay",
+    "Payment link is unavailable for this order. Please close it and create a new order.": "Ссылка на оплату недоступна для этого заказа. Закройте его и создайте новый заказ.",
+    "Failed to query payment status. Please try again.": "Не удалось проверить статус оплаты. Повторите попытку.",
+    "Order has been paid and cannot be closed": "Заказ оплачен и не может быть закрыт",
+    "Only unsubmitted bank transfer orders can be closed": "Закрыть можно только неотправленные заказы на банковский перевод",
+    "Failed to close order. Please try again.": "Не удалось закрыть заказ. Повторите попытку.",
+    "Pending submission": "Ожидает отправки",
+    "Closed": "Закрыт",
+    "Order closed": "Заказ закрыт",
+    "Continue payment": "Продолжить оплату",
+    "Close order": "Закрыть заказ",
+    "Are you sure you want to close this order? You will not be able to continue paying it.": "Вы уверены, что хотите закрыть этот заказ? После закрытия оплата будет невозможна.",
+    "Failed to resume payment": "Не удалось возобновить оплату",
+    "Failed to close order": "Не удалось закрыть заказ"
   }
 }

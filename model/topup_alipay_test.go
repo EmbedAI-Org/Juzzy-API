@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -51,6 +52,7 @@ type legacyTopUpForReconcileIndexTest struct {
 	CreateTime      int64
 	CompleteTime    int64
 	Status          string
+	PayURL          string `gorm:"type:varchar(512);default:''"`
 }
 
 func TestTopUpReconcileIndexDatabaseMatrix(t *testing.T) {
@@ -96,6 +98,7 @@ func TestTopUpReconcileIndexDatabaseMatrix(t *testing.T) {
 							UserId: 1, Amount: 2, Money: 7.30, TradeNo: "legacy-trade-no",
 							PaymentMethod: PaymentMethodAlipay, PaymentProvider: PaymentProviderAlipay,
 							CreateTime: 100, Status: common.TopUpStatusPending,
+							PayURL: "https://legacy.example.com/pay",
 						}
 						require.NoError(t, db.Table(tableName).Create(&row).Error)
 						originalIndexes, err = migrator.GetIndexes(tableName)
@@ -112,6 +115,18 @@ func TestTopUpReconcileIndexDatabaseMatrix(t *testing.T) {
 					} {
 						require.True(t, migrator.HasColumn(&TopUp{}, column), "missing column %s", column)
 					}
+					longPayURL := "https://pay.example.com/gateway.do?biz_content=" + strings.Repeat("x", 700)
+					longPayTopUp := &TopUp{
+						UserId: 1, Amount: 2, Money: 7.30,
+						TradeNo:       fmt.Sprintf("long-pay-url-%v", upgrade),
+						PaymentMethod: PaymentMethodAlipay, PaymentProvider: PaymentProviderAlipay,
+						CreateTime: 100, Status: common.TopUpStatusPending, PayURL: longPayURL,
+					}
+					require.NoError(t, db.Create(longPayTopUp).Error)
+					var storedLongPay TopUp
+					require.NoError(t, db.Where("trade_no = ?", longPayTopUp.TradeNo).First(&storedLongPay).Error)
+					assert.Equal(t, longPayURL, storedLongPay.PayURL)
+					assert.Greater(t, len(storedLongPay.PayURL), 512)
 					var columns []string
 					if dialect == "postgres" {
 						require.NoError(t, db.Raw(`
@@ -162,7 +177,7 @@ ORDER BY index_column.ordinal_position
 						assert.Zero(t, row.RefundTime)
 						assert.Empty(t, row.ProviderTradeNo)
 						assert.Zero(t, row.PayMoneyFen)
-						assert.Empty(t, row.PayURL)
+						assert.Equal(t, "https://legacy.example.com/pay", row.PayURL)
 						assert.Empty(t, row.RefundNo)
 						assert.Empty(t, row.RefundFailReason)
 
@@ -469,4 +484,108 @@ func TestRechargeWechatConcurrentIdempotent(t *testing.T) {
 	assert.Equal(t, 1, falseCount)
 	assert.Equal(t, 1000000, getUserQuotaForPaymentGuardTest(t, 1221))
 	assert.Equal(t, common.TopUpStatusSuccess, GetTopUpByTradeNo("wechat-concurrent").Status)
+}
+
+func TestClosedAlipayLatePaymentWithinGraceCreditsOnce(t *testing.T) {
+	truncateTables(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	oldGrace := setting.AlipayLatePaymentGraceHours
+	common.QuotaPerUnit = 1
+	setting.AlipayLatePaymentGraceHours = 24
+	t.Cleanup(func() {
+		common.QuotaPerUnit = oldQuotaPerUnit
+		setting.AlipayLatePaymentGraceHours = oldGrace
+	})
+
+	insertUserForPaymentGuardTest(t, 207, 0)
+	insertAlipayTopUpForTest(t, "alipay-closed-late", 207, 2, 7.30, PaymentProviderAlipay)
+	require.NoError(t, UpdatePendingTopUpStatus("alipay-closed-late", PaymentProviderAlipay, common.TopUpStatusClosed))
+
+	alreadyDone, late, err := RechargeAlipay("alipay-closed-late", "7.30", "127.0.0.1")
+	require.NoError(t, err)
+	assert.False(t, alreadyDone)
+	assert.True(t, late)
+	assert.Equal(t, common.TopUpStatusSuccess, getTopUpStatusForPaymentGuardTest(t, "alipay-closed-late"))
+	assert.Equal(t, 2, getUserQuotaForPaymentGuardTest(t, 207))
+
+	// 重复收到成功支付结果保持幂等，不重复入账。
+	alreadyDone, late, err = RechargeAlipay("alipay-closed-late", "7.30", "127.0.0.1")
+	require.NoError(t, err)
+	assert.True(t, alreadyDone)
+	assert.False(t, late)
+	assert.Equal(t, common.TopUpStatusSuccess, getTopUpStatusForPaymentGuardTest(t, "alipay-closed-late"))
+	assert.Equal(t, 2, getUserQuotaForPaymentGuardTest(t, 207))
+}
+
+func TestClosedTopUpRejectsLatePaymentOutsideGraceAndOtherOperations(t *testing.T) {
+	truncateTables(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	oldGrace := setting.AlipayLatePaymentGraceHours
+	common.QuotaPerUnit = 1
+	setting.AlipayLatePaymentGraceHours = 24
+	t.Cleanup(func() {
+		common.QuotaPerUnit = oldQuotaPerUnit
+		setting.AlipayLatePaymentGraceHours = oldGrace
+	})
+
+	// 管理员补单与退款申请仍拒绝 closed 订单，额度不变。
+	insertWechatPaymentGuardUser(t, 208, 0)
+	insertAlipayTopUpForTest(t, "alipay-closed-ops", 208, 2, 7.30, PaymentProviderAlipay)
+	require.NoError(t, UpdatePendingTopUpStatus("alipay-closed-ops", PaymentProviderAlipay, common.TopUpStatusClosed))
+	require.Error(t, ManualCompleteTopUp("alipay-closed-ops", "127.0.0.1"))
+	_, _, err := ApplyTopUpRefund(208, "alipay-closed-ops")
+	require.Error(t, err)
+	assert.Equal(t, common.TopUpStatusClosed, getTopUpStatusForPaymentGuardTest(t, "alipay-closed-ops"))
+	assert.Equal(t, 0, getUserQuotaForPaymentGuardTest(t, 208))
+
+	// 超出宽限期后 closed 支付宝订单仍拒绝迟到入账并保持 closed。
+	insertWechatPaymentGuardUser(t, 209, 0)
+	insertAlipayTopUpForTest(t, "alipay-closed-old", 209, 2, 7.30, PaymentProviderAlipay)
+	require.NoError(t, UpdatePendingTopUpStatus("alipay-closed-old", PaymentProviderAlipay, common.TopUpStatusClosed))
+	setAlipayTopUpCreateTimeForTest(t, "alipay-closed-old", time.Now().Add(-25*time.Hour).Unix())
+	alreadyDone, late, err := RechargeAlipay("alipay-closed-old", "7.30", "127.0.0.1")
+	require.ErrorIs(t, err, ErrTopUpLatePaymentRejected)
+	assert.False(t, alreadyDone)
+	assert.False(t, late)
+	assert.Equal(t, common.TopUpStatusClosed, getTopUpStatusForPaymentGuardTest(t, "alipay-closed-old"))
+	assert.Equal(t, 0, getUserQuotaForPaymentGuardTest(t, 209))
+
+	// grace=0 时同样拒绝并保持 closed。
+	setting.AlipayLatePaymentGraceHours = 0
+	insertWechatPaymentGuardUser(t, 210, 0)
+	insertAlipayTopUpForTest(t, "alipay-closed-disabled", 210, 2, 7.30, PaymentProviderAlipay)
+	require.NoError(t, UpdatePendingTopUpStatus("alipay-closed-disabled", PaymentProviderAlipay, common.TopUpStatusClosed))
+	_, _, err = RechargeAlipay("alipay-closed-disabled", "7.30", "127.0.0.1")
+	require.ErrorIs(t, err, ErrTopUpLatePaymentRejected)
+	assert.Equal(t, common.TopUpStatusClosed, getTopUpStatusForPaymentGuardTest(t, "alipay-closed-disabled"))
+	assert.Equal(t, 0, getUserQuotaForPaymentGuardTest(t, 210))
+
+	// 微信 closed 订单仍被 RechargeAlipay/RechargeWechat 拒绝，且不支持补单/退款。
+	insertWechatPaymentGuardUser(t, 1207, 0)
+	insertWechatTopUpForTest(t, "wechat-closed", 1207, 2, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, UpdatePendingTopUpStatus("wechat-closed", PaymentProviderWechat, common.TopUpStatusClosed))
+	_, _, err = RechargeAlipay("wechat-closed", "7.30", "127.0.0.1")
+	require.ErrorIs(t, err, ErrPaymentMethodMismatch)
+	_, _, err = RechargeWechat("wechat-closed", "4200000999", 730, "CNY", "127.0.0.1")
+	require.ErrorIs(t, err, ErrTopUpStatusInvalid)
+	require.Error(t, ManualCompleteWechatTopUp("wechat-closed", "4200000999", "127.0.0.1"))
+	_, _, err = ApplyTopUpRefund(1207, "wechat-closed")
+	require.Error(t, err)
+	assert.Equal(t, common.TopUpStatusClosed, getTopUpStatusForPaymentGuardTest(t, "wechat-closed"))
+	assert.Equal(t, 0, getUserQuotaForPaymentGuardTest(t, 1207))
+
+	// 对账查询不会选出 closed 订单。
+	now := time.Now().Unix()
+	pendingAlipay, err := GetPendingAlipayTopUpsBefore(now+60, 0, 100)
+	require.NoError(t, err)
+	assert.Empty(t, pendingAlipay)
+	pendingWechat, err := GetPendingWechatTopUpsBefore(now+60, 0, 100)
+	require.NoError(t, err)
+	assert.Empty(t, pendingWechat)
+	expiredAlipay, err := GetExpiredAlipayTopUpsForLateCheck(now-3600, now+3600, 0, 100)
+	require.NoError(t, err)
+	assert.Empty(t, expiredAlipay)
+	expiredWechat, err := GetExpiredWechatTopUpsForLateCheck(now-3600, now+3600, 0, 100)
+	require.NoError(t, err)
+	assert.Empty(t, expiredWechat)
 }

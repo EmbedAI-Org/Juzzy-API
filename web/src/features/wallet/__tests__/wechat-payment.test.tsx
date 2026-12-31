@@ -179,6 +179,31 @@ describe('WechatPaymentPage', () => {
     )
   })
 
+  it('redirects to the result page when the order is closed', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          trade_no: 'order-closed',
+          status: 'closed',
+          expires_at: Math.floor(Date.now() / 1000) + 600,
+        },
+      },
+    })
+    render(
+      <WechatPaymentPage
+        tradeNo='order-closed'
+        codeUrl={CODE_URL}
+        expiresAt={Math.floor(Date.now() / 1000) + 600}
+      />
+    )
+    await waitFor(() =>
+      expect(window.location.replace).toHaveBeenCalledWith(
+        'https://merchant.example.com/payment/wechat-result?trade_no=order-closed'
+      )
+    )
+  })
+
   it('shows an invalid link without polling when code_url is not a WeChat URL', () => {
     const request = vi.spyOn(api, 'get')
     render(
@@ -204,6 +229,14 @@ describe('WechatPaymentResult', () => {
       { type: 'wechat-payment-success' },
       'https://merchant.example.com'
     )
+  })
+
+  it('shows closed status from the backend', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { trade_no: 'order-1', status: 'closed' } },
+    })
+    render(<WechatPaymentResult tradeNo='order-1' />)
+    expect(await screen.findByText('Order closed')).toBeVisible()
   })
 
   it('shows expired status from the backend', async () => {

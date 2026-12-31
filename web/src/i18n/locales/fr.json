@@ -8066,7 +8066,6 @@
     "Payment receipt must be a JPEG, PNG, or PDF file up to 5MB": "Payment receipt must be a JPEG, PNG, or PDF file up to 5MB",
     "Payment receipt not found": "Payment receipt not found",
     "Pending review": "En attente de vérification",
-    "Pending transfer": "En attente de virement",
     "Please include the order number in the transfer remarks.": "Please include the order number in the transfer remarks.",
     "Received amount does not match the order amount": "Received amount does not match the order amount",
     "Received amount is invalid": "Received amount is invalid",
@@ -8097,6 +8096,21 @@
     "Failed to load payment receipt": "Échec du chargement du reçu de virement",
     "Transfer remark (to be filled by user)": "Référence du virement (à remplir par l'utilisateur)",
     "Review information": "Informations à vérifier",
-    "User-submitted bank transaction number": "Numéro de transaction bancaire saisi par l'utilisateur"
+    "User-submitted bank transaction number": "Numéro de transaction bancaire saisi par l'utilisateur",
+    "Only Alipay or WeChat Pay orders can be resumed": "Seules les commandes Alipay ou WeChat Pay peuvent être reprises",
+    "Only Alipay or WeChat Pay orders can be closed": "Seules les commandes Alipay ou WeChat Pay peuvent être fermées",
+    "Payment link is unavailable for this order. Please close it and create a new order.": "Le lien de paiement n'est pas disponible pour cette commande. Veuillez la fermer et passer une nouvelle commande.",
+    "Failed to query payment status. Please try again.": "Échec de la vérification du statut de paiement. Veuillez réessayer.",
+    "Order has been paid and cannot be closed": "La commande a été payée et ne peut pas être fermée",
+    "Only unsubmitted bank transfer orders can be closed": "Seules les commandes de virement non soumises peuvent être fermées",
+    "Failed to close order. Please try again.": "Échec de la fermeture de la commande. Veuillez réessayer.",
+    "Pending submission": "En attente de soumission",
+    "Closed": "Fermé",
+    "Order closed": "Commande fermée",
+    "Continue payment": "Continuer le paiement",
+    "Close order": "Fermer la commande",
+    "Are you sure you want to close this order? You will not be able to continue paying it.": "Voulez-vous vraiment fermer cette commande ? Vous ne pourrez plus la payer.",
+    "Failed to resume payment": "Échec de la reprise du paiement",
+    "Failed to close order": "Échec de la fermeture de la commande"
   }
 }

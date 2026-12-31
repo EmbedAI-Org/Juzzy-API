@@ -1667,3 +1667,291 @@ func TestWechatRefundNotificationsTranslate(t *testing.T) {
 	assert.True(t, foundAbnormal)
 	assert.True(t, foundFailed)
 }
+
+func TestWechatResumeTopUpFlow(t *testing.T) {
+	setupWechatControllerTest(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 1
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+	insertWechatControllerTestUser(t, 3301, 0)
+	insertWechatControllerTestUser(t, 3302, 0)
+
+	queryCalls := 0
+	closeCalls := 0
+	queryMode := "SUCCESS"
+	queryErrStatus := http.StatusBadRequest
+	closeStatus := http.StatusNoContent
+	var closeResponse any
+	handler := func(method, path, rawQuery string, body map[string]any) (int, any) {
+		switch {
+		case method == http.MethodGet && strings.HasPrefix(path, "/v3/pay/transactions/out-trade-no/"):
+			queryCalls++
+			tradeNo := strings.TrimPrefix(path, "/v3/pay/transactions/out-trade-no/")
+			if queryMode == "ERROR" {
+				return queryErrStatus, map[string]any{"code": "SYSTEM_ERROR", "message": "busy"}
+			}
+			if queryMode == "NOTPAY" {
+				return http.StatusOK, map[string]any{
+					"appid": testWechatAppID, "mchid": testWechatMchID,
+					"out_trade_no": tradeNo, "transaction_id": "", "trade_type": "NATIVE", "trade_state": "NOTPAY",
+				}
+			}
+			return http.StatusOK, map[string]any{
+				"appid": testWechatAppID, "mchid": testWechatMchID,
+				"out_trade_no": tradeNo, "transaction_id": "4200000000003301",
+				"trade_type": "NATIVE", "trade_state": "SUCCESS",
+				"amount": map[string]any{"total": 730, "payer_total": 730, "currency": "CNY", "payer_currency": "CNY"},
+			}
+		case method == http.MethodPost && strings.HasSuffix(path, "/close"):
+			closeCalls++
+			if closeStatus == http.StatusNoContent {
+				return http.StatusNoContent, nil
+			}
+			return closeStatus, closeResponse
+		default:
+			return http.StatusNotFound, map[string]any{"code": "RESOURCE_NOT_EXISTS", "message": "not found"}
+		}
+	}
+	client, _, _, _ := newWechatMockClient(t, handler)
+	wechatClientProvider = func() *wechatv3.ClientV3 { return client }
+
+	insertWechatControllerTestTopUp(t, "resume-wechat-ok", 3301, 2, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "resume-wechat-ok").
+		Update("pay_url", "weixin://wxpay/bizpayurl?pr=resume").Error)
+	response := callTopUpAction(t, ResumeTopUp, 3301, "/api/user/topup/resume", "resume-wechat-ok")
+	require.True(t, response.Success, "%+v", response)
+	assert.Equal(t, common.TopUpStatusPending, response.Data["status"])
+	assert.Equal(t, model.PaymentMethodWechat, response.Data["payment_method"])
+	assert.Equal(t, "weixin://wxpay/bizpayurl?pr=resume", response.Data["code_url"])
+	assert.NotZero(t, response.Data["expires_at"])
+	assert.Zero(t, queryCalls)
+
+	response = callTopUpAction(t, ResumeTopUp, 3302, "/api/user/topup/resume", "resume-wechat-ok")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Top-up order does not exist", response.MessageKey)
+
+	insertWechatControllerTestTopUp(t, "resume-wechat-stripe", 3301, 2, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "resume-wechat-stripe").
+		Update("payment_provider", model.PaymentProviderStripe).Error)
+	response = callTopUpAction(t, ResumeTopUp, 3301, "/api/user/topup/resume", "resume-wechat-stripe")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Only Alipay or WeChat Pay orders can be resumed", response.MessageKey)
+
+	for _, status := range []string{common.TopUpStatusSuccess, common.TopUpStatusClosed, common.TopUpStatusExpired, common.TopUpStatusFailed} {
+		tradeNo := "resume-wechat-terminal-" + status
+		insertWechatControllerTestTopUp(t, tradeNo, 3301, 2, 7.30, 730, common.TopUpStatusPending)
+		require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", tradeNo).Update("status", status).Error)
+		response = callTopUpAction(t, ResumeTopUp, 3301, "/api/user/topup/resume", tradeNo)
+		require.True(t, response.Success, "status=%s", status)
+		assert.Equal(t, status, response.Data["status"])
+	}
+	assert.Zero(t, queryCalls)
+
+	insertWechatControllerTestTopUp(t, "resume-wechat-no-link", 3301, 2, 7.30, 730, common.TopUpStatusPending)
+	response = callTopUpAction(t, ResumeTopUp, 3301, "/api/user/topup/resume", "resume-wechat-no-link")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Payment link is unavailable for this order. Please close it and create a new order.", response.MessageKey)
+
+	// 已过本地有效期且渠道已支付：入账并返回 success。
+	insertWechatControllerTestTopUp(t, "resume-wechat-paid", 3301, 2, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "resume-wechat-paid").
+		Update("create_time", time.Now().Add(-20*time.Minute).Unix()).Error)
+	queryMode = "SUCCESS"
+	response = callTopUpAction(t, ResumeTopUp, 3301, "/api/user/topup/resume", "resume-wechat-paid")
+	require.True(t, response.Success, "%+v", response)
+	assert.Equal(t, common.TopUpStatusSuccess, response.Data["status"])
+	settled := model.GetTopUpByTradeNo("resume-wechat-paid")
+	assert.Equal(t, common.TopUpStatusSuccess, settled.Status)
+	assert.Equal(t, "4200000000003301", settled.ProviderTradeNo)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 3301))
+
+	// 已过本地有效期且渠道未支付：关单后返回 expired。
+	insertWechatControllerTestTopUp(t, "resume-wechat-unpaid", 3301, 2, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "resume-wechat-unpaid").
+		Update("create_time", time.Now().Add(-20*time.Minute).Unix()).Error)
+	queryMode = "NOTPAY"
+	closeStatus = http.StatusNoContent
+	response = callTopUpAction(t, ResumeTopUp, 3301, "/api/user/topup/resume", "resume-wechat-unpaid")
+	require.True(t, response.Success, "%+v", response)
+	assert.Equal(t, common.TopUpStatusExpired, response.Data["status"])
+	assert.Equal(t, common.TopUpStatusExpired, model.GetTopUpByTradeNo("resume-wechat-unpaid").Status)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 3301))
+	assert.Equal(t, 1, closeCalls)
+
+	// 查询失败时保留 pending 并返回可重试错误。
+	insertWechatControllerTestTopUp(t, "resume-wechat-query-fail", 3301, 2, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "resume-wechat-query-fail").
+		Update("create_time", time.Now().Add(-20*time.Minute).Unix()).Error)
+	queryMode = "ERROR"
+	response = callTopUpAction(t, ResumeTopUp, 3301, "/api/user/topup/resume", "resume-wechat-query-fail")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Failed to query payment status. Please try again.", response.MessageKey)
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo("resume-wechat-query-fail").Status)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 3301))
+
+	// 渠道订单不存在时按现有逻辑视为已关闭并置为 expired。
+	insertWechatControllerTestTopUp(t, "resume-wechat-close-missing", 3301, 2, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "resume-wechat-close-missing").
+		Update("create_time", time.Now().Add(-20*time.Minute).Unix()).Error)
+	queryMode = "NOTPAY"
+	closeStatus = http.StatusBadRequest
+	closeResponse = map[string]any{"code": "ORDER_NOT_EXIST", "message": "order not exist"}
+	response = callTopUpAction(t, ResumeTopUp, 3301, "/api/user/topup/resume", "resume-wechat-close-missing")
+	require.True(t, response.Success, "%+v", response)
+	assert.Equal(t, common.TopUpStatusExpired, response.Data["status"])
+	assert.Equal(t, common.TopUpStatusExpired, model.GetTopUpByTradeNo("resume-wechat-close-missing").Status)
+
+	// 未支付订单关单失败时同样保留 pending 并返回可重试错误。
+	insertWechatControllerTestTopUp(t, "resume-wechat-close-fail", 3301, 2, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "resume-wechat-close-fail").
+		Update("create_time", time.Now().Add(-20*time.Minute).Unix()).Error)
+	queryMode = "NOTPAY"
+	closeStatus = http.StatusBadRequest
+	closeResponse = map[string]any{"code": "SYSTEM_ERROR", "message": "busy"}
+	beforeCloseCalls := closeCalls
+	response = callTopUpAction(t, ResumeTopUp, 3301, "/api/user/topup/resume", "resume-wechat-close-fail")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Failed to query payment status. Please try again.", response.MessageKey)
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo("resume-wechat-close-fail").Status)
+	assert.Equal(t, beforeCloseCalls+1, closeCalls)
+}
+
+func TestWechatCloseTopUpFlow(t *testing.T) {
+	setupWechatControllerTest(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 1
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+	insertWechatControllerTestUser(t, 3311, 0)
+	insertWechatControllerTestUser(t, 3312, 0)
+
+	queryCalls := 0
+	closeCalls := 0
+	queryStatus := http.StatusOK
+	queryResponse := map[string]any{}
+	closeStatus := http.StatusNoContent
+	var closeResponse any
+	var closeHook func()
+	var hookErr error
+	handler := func(method, path, rawQuery string, body map[string]any) (int, any) {
+		switch {
+		case method == http.MethodPost && strings.HasSuffix(path, "/close"):
+			closeCalls++
+			if closeHook != nil {
+				closeHook()
+			}
+			if closeStatus == http.StatusNoContent {
+				return http.StatusNoContent, nil
+			}
+			return closeStatus, closeResponse
+		case method == http.MethodGet && strings.HasPrefix(path, "/v3/pay/transactions/out-trade-no/"):
+			queryCalls++
+			return queryStatus, queryResponse
+		default:
+			return http.StatusNotFound, map[string]any{"code": "RESOURCE_NOT_EXISTS", "message": "not found"}
+		}
+	}
+	client, _, _, _ := newWechatMockClient(t, handler)
+	wechatClientProvider = func() *wechatv3.ClientV3 { return client }
+
+	insertWechatControllerTestTopUp(t, "close-wechat-ok", 3311, 2, 7.30, 730, common.TopUpStatusPending)
+	response := callTopUpAction(t, CloseTopUp, 3311, "/api/user/topup/close", "close-wechat-ok")
+	require.True(t, response.Success, "%+v", response)
+	assert.Equal(t, common.TopUpStatusClosed, response.Data["status"])
+	assert.Equal(t, common.TopUpStatusClosed, model.GetTopUpByTradeNo("close-wechat-ok").Status)
+	assert.Equal(t, 0, getUserQuotaInControllerTest(t, 3311))
+	assert.Equal(t, 1, closeCalls)
+	response = callTopUpAction(t, CloseTopUp, 3311, "/api/user/topup/close", "close-wechat-ok")
+	require.True(t, response.Success)
+	assert.Equal(t, common.TopUpStatusClosed, response.Data["status"])
+	assert.Equal(t, 1, closeCalls)
+
+	insertWechatControllerTestTopUp(t, "close-wechat-expired", 3311, 2, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, model.UpdatePendingTopUpStatus("close-wechat-expired", model.PaymentProviderWechat, common.TopUpStatusExpired))
+	response = callTopUpAction(t, CloseTopUp, 3311, "/api/user/topup/close", "close-wechat-expired")
+	require.True(t, response.Success)
+	assert.Equal(t, common.TopUpStatusExpired, response.Data["status"])
+	assert.Equal(t, 1, closeCalls)
+
+	insertWechatControllerTestTopUp(t, "close-wechat-local-success", 3311, 2, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "close-wechat-local-success").Update("status", common.TopUpStatusSuccess).Error)
+	response = callTopUpAction(t, CloseTopUp, 3311, "/api/user/topup/close", "close-wechat-local-success")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Order has been paid and cannot be closed", response.MessageKey)
+	assert.Equal(t, 1, closeCalls)
+
+	// 渠道返回已支付并通过查单确认后入账，不能覆盖为 closed。
+	insertWechatControllerTestTopUp(t, "close-wechat-paid", 3311, 2, 7.30, 730, common.TopUpStatusPending)
+	closeStatus = http.StatusBadRequest
+	closeResponse = map[string]any{"code": "ORDERPAID", "message": "order paid"}
+	queryStatus = http.StatusOK
+	queryResponse = map[string]any{
+		"appid": testWechatAppID, "mchid": testWechatMchID,
+		"out_trade_no": "close-wechat-paid", "transaction_id": "4200000000003311",
+		"trade_type": "NATIVE", "trade_state": "SUCCESS",
+		"amount": map[string]any{"total": 730, "payer_total": 730, "currency": "CNY", "payer_currency": "CNY"},
+	}
+	response = callTopUpAction(t, CloseTopUp, 3311, "/api/user/topup/close", "close-wechat-paid")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Order has been paid and cannot be closed", response.MessageKey)
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo("close-wechat-paid").Status)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 3311))
+	assert.Equal(t, 2, closeCalls)
+	assert.Equal(t, 1, queryCalls)
+	response = callTopUpAction(t, CloseTopUp, 3311, "/api/user/topup/close", "close-wechat-paid")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Order has been paid and cannot be closed", response.MessageKey)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 3311))
+	assert.Equal(t, 2, closeCalls)
+
+	// 渠道异常且查单不确定时保持 pending。
+	insertWechatControllerTestTopUp(t, "close-wechat-error", 3311, 2, 7.30, 730, common.TopUpStatusPending)
+	closeStatus = http.StatusBadRequest
+	closeResponse = map[string]any{"code": "SYSTEM_ERROR", "message": "busy"}
+	queryStatus = http.StatusBadRequest
+	queryResponse = map[string]any{"code": "SYSTEM_ERROR", "message": "busy"}
+	response = callTopUpAction(t, CloseTopUp, 3311, "/api/user/topup/close", "close-wechat-error")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Failed to close order. Please try again.", response.MessageKey)
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo("close-wechat-error").Status)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 3311))
+
+	// 渠道已关闭/订单不存在视为关闭成功。
+	insertWechatControllerTestTopUp(t, "close-wechat-closed-channel", 3311, 2, 7.30, 730, common.TopUpStatusPending)
+	closeStatus = http.StatusBadRequest
+	closeResponse = map[string]any{"code": "ORDER_CLOSED", "message": "order closed"}
+	response = callTopUpAction(t, CloseTopUp, 3311, "/api/user/topup/close", "close-wechat-closed-channel")
+	require.True(t, response.Success, "%+v", response)
+	assert.Equal(t, common.TopUpStatusClosed, model.GetTopUpByTradeNo("close-wechat-closed-channel").Status)
+	insertWechatControllerTestTopUp(t, "close-wechat-not-exist", 3311, 2, 7.30, 730, common.TopUpStatusPending)
+	closeResponse = map[string]any{"code": "ORDER_NOT_EXIST", "message": "not exist"}
+	response = callTopUpAction(t, CloseTopUp, 3311, "/api/user/topup/close", "close-wechat-not-exist")
+	require.True(t, response.Success, "%+v", response)
+	assert.Equal(t, common.TopUpStatusClosed, model.GetTopUpByTradeNo("close-wechat-not-exist").Status)
+
+	// 关闭期间回调先入账：不能覆盖为 closed，也不重复入账。
+	insertWechatControllerTestTopUp(t, "close-wechat-race", 3311, 2, 7.30, 730, common.TopUpStatusPending)
+	closeStatus = http.StatusNoContent
+	closeHook = func() {
+		_, _, err := model.RechargeWechat("close-wechat-race", "4200000000003312", 730, "CNY", "callback")
+		hookErr = err
+	}
+	response = callTopUpAction(t, CloseTopUp, 3311, "/api/user/topup/close", "close-wechat-race")
+	closeHook = nil
+	require.NoError(t, hookErr)
+	assert.False(t, response.Success)
+	assert.Equal(t, "Order has been paid and cannot be closed", response.MessageKey)
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo("close-wechat-race").Status)
+	assert.Equal(t, 4, getUserQuotaInControllerTest(t, 3311))
+
+	insertWechatControllerTestTopUp(t, "close-wechat-stripe", 3311, 2, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "close-wechat-stripe").
+		Update("payment_provider", model.PaymentProviderStripe).Error)
+	response = callTopUpAction(t, CloseTopUp, 3311, "/api/user/topup/close", "close-wechat-stripe")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Only Alipay or WeChat Pay orders can be closed", response.MessageKey)
+	insertWechatControllerTestTopUp(t, "close-wechat-other", 3311, 2, 7.30, 730, common.TopUpStatusPending)
+	response = callTopUpAction(t, CloseTopUp, 3312, "/api/user/topup/close", "close-wechat-other")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Top-up order does not exist", response.MessageKey)
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo("close-wechat-other").Status)
+}

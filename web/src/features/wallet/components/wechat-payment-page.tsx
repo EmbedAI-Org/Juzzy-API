@@ -76,6 +76,7 @@ export function WechatPaymentPage(props: WechatPaymentPageProps) {
       status === 'success' ||
       status === 'expired' ||
       status === 'failed' ||
+      status === 'closed' ||
       (status === 'pending' && remainingSeconds <= 0)
     ) {
       const resultUrl = new URL(

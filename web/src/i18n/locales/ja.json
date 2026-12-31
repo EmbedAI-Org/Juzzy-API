@@ -8066,7 +8066,6 @@
     "Payment receipt must be a JPEG, PNG, or PDF file up to 5MB": "Payment receipt must be a JPEG, PNG, or PDF file up to 5MB",
     "Payment receipt not found": "Payment receipt not found",
     "Pending review": "審査待ち",
-    "Pending transfer": "振込待ち",
     "Please include the order number in the transfer remarks.": "Please include the order number in the transfer remarks.",
     "Received amount does not match the order amount": "Received amount does not match the order amount",
     "Received amount is invalid": "Received amount is invalid",
@@ -8097,6 +8096,21 @@
     "Failed to load payment receipt": "振込控えの読み込みに失敗しました",
     "Transfer remark (to be filled by user)": "振込備考（ユーザー記入用）",
     "Review information": "確認情報",
-    "User-submitted bank transaction number": "ユーザー入力の銀行取引番号"
+    "User-submitted bank transaction number": "ユーザー入力の銀行取引番号",
+    "Only Alipay or WeChat Pay orders can be resumed": "Alipay または WeChat Pay の注文のみ再開できます",
+    "Only Alipay or WeChat Pay orders can be closed": "Alipay または WeChat Pay の注文のみ閉じることができます",
+    "Payment link is unavailable for this order. Please close it and create a new order.": "この注文には支払いリンクが保存されていません。注文を閉じて再注文してください。",
+    "Failed to query payment status. Please try again.": "支払いステータスの確認に失敗しました。もう一度お試しください。",
+    "Order has been paid and cannot be closed": "注文は支払い済みのため閉じられません",
+    "Only unsubmitted bank transfer orders can be closed": "審査未提出の公対公振込注文のみ閉じることができます",
+    "Failed to close order. Please try again.": "注文のクローズに失敗しました。もう一度お試しください。",
+    "Pending submission": "提出待ち",
+    "Closed": "クローズ",
+    "Order closed": "注文はクローズされました",
+    "Continue payment": "支払いを続ける",
+    "Close order": "注文を閉じる",
+    "Are you sure you want to close this order? You will not be able to continue paying it.": "この注文を閉じますか？閉じた後は支払いを続けられません。",
+    "Failed to resume payment": "支払いの再開に失敗しました",
+    "Failed to close order": "注文のクローズに失敗しました"
   }
 }

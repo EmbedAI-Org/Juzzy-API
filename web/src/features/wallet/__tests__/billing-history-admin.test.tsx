@@ -290,3 +290,39 @@ it('hides admin completion actions for bank transfer orders', async () => {
     screen.queryByRole('button', { name: 'Force Complete' })
   ).not.toBeInTheDocument()
 })
+
+it('does not show user continue payment or close order actions for administrator history', async () => {
+  await renderBillingHistory([
+    makeRecord({
+      id: 71,
+      status: 'pending',
+      payment_method: 'alipay_direct',
+      trade_no: 'admin-alipay-pending',
+    }),
+    makeRecord({
+      id: 72,
+      status: 'pending',
+      payment_method: 'wechat_direct',
+      trade_no: 'admin-wechat-pending',
+    }),
+    makeRecord({
+      id: 73,
+      status: 'pending',
+      payment_method: 'bank_transfer',
+      trade_no: 'admin-bank-pending',
+      bank_transfer: {
+        pay_amount_fen: 1000,
+        review_status: '',
+        submitted_at: 0,
+        has_receipt: false,
+      },
+    }),
+  ])
+
+  expect(
+    screen.queryByRole('button', { name: 'Continue payment' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Close order' })
+  ).not.toBeInTheDocument()
+})

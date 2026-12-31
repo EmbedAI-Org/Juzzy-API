@@ -521,7 +521,7 @@ it('opens the bank transfer panel from history and never offers refunds for bank
   )
   await screen.findByText('bt-unsubmitted')
 
-  expect(screen.getByText('Status: Pending transfer')).toBeVisible()
+  expect(screen.getByText('Status: Pending submission')).toBeVisible()
   expect(screen.getByText('Status: Pending review')).toBeVisible()
   expect(screen.getByText('Status: Rejected')).toBeVisible()
   expect(screen.getByText('Status: Payment successful')).toBeVisible()

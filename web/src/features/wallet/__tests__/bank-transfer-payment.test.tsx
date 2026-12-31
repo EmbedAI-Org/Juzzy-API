@@ -404,6 +404,9 @@ describe('BankTransferPanel', () => {
       'saved@example.com'
     )
     expect(screen.getByText(/previous.png/)).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Close order' })
+    ).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Submit for review' }))
     expect(toast.error).toHaveBeenCalledWith('Payment receipt is required')
@@ -430,6 +433,85 @@ describe('BankTransferPanel', () => {
     expect(
       screen.queryByRole('button', { name: 'Submit for review' })
     ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Close order' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('closes a generated unsubmitted bank transfer order from the inline panel', async () => {
+    const order = makeOrder()
+    const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+      if (url === '/api/user/bank-transfer/pay') {
+        return { data: { message: 'success', data: order } } as never
+      }
+      if (url === '/api/user/bank-transfer/close') {
+        return {
+          data: {
+            success: true,
+            data: { trade_no: order.trade_no, status: 'closed' },
+          },
+        } as never
+      }
+      throw new Error(`unexpected url ${url}`)
+    })
+    const user = await renderPanel()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Generate Transfer Order' })
+    )
+    expect(await screen.findByText('BT-ORDER-1')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Close order' }))
+    expect(
+      screen.getByText(
+        'Are you sure you want to close this order? You will not be able to continue paying it.'
+      )
+    ).toBeVisible()
+    expect(post).not.toHaveBeenCalledWith(
+      '/api/user/bank-transfer/close',
+      expect.anything(),
+      expect.anything()
+    )
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/api/user/bank-transfer/close',
+        { trade_no: 'BT-ORDER-1' },
+        expect.objectContaining({ skipBusinessError: true })
+      )
+    )
+    expect(await screen.findByText('Order closed')).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Submit for review' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Close order' })
+    ).not.toBeInTheDocument()
+    expect(toast.success).toHaveBeenCalledWith('Order closed')
+  })
+
+  it('uses a compact amount row and shows the calculating state in the inline panel', () => {
+    render(
+      <I18nextProvider i18n={i18n}>
+        <BankTransferPanel
+          topupInfo={baseTopupInfo}
+          localAmount='10'
+          onAmountChange={vi.fn()}
+          topupAmount={10}
+          paymentAmount={12.5}
+          calculating
+        />
+      </I18nextProvider>
+    )
+
+    const input = screen.getByRole('spinbutton')
+    expect(input).toHaveClass('w-full', 'sm:w-52')
+    expect(input.parentElement).toHaveClass('flex', 'flex-wrap', 'items-center')
+    const payableBox = screen.getByText('Amount to pay:').parentElement
+    expect(payableBox).toHaveClass('sm:w-48')
+    expect(payableBox?.querySelector('[data-slot="skeleton"]')).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: 'Generate Transfer Order' })
+    ).toBeDisabled()
   })
 })
 
@@ -746,9 +828,13 @@ it('provides bank transfer translations in all seven frontend locales', () => {
   const requiredKeys = [
     'Bank Transfer',
     'Tip: Please complete enterprise verification first. After approval, you can make bank transfer payments.',
-    'Pending transfer',
+    'Pending submission',
+    'Closed',
+    'Order closed',
     'Pending review',
     'Rejected',
+    'Continue payment',
+    'Close order',
     'Generate Transfer Order',
     'Transfer remark (to be filled by user)',
     'Review information',
@@ -760,6 +846,7 @@ it('provides bank transfer translations in all seven frontend locales', () => {
     for (const key of requiredKeys) {
       expect(translation[key]?.trim()).toBeTruthy()
     }
+    expect(translation['Pending transfer']).toBeUndefined()
   }
   expect(
     (zh.translation as Record<string, string>)[

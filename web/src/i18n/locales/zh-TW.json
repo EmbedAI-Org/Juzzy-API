@@ -8066,7 +8066,6 @@
     "Payment receipt must be a JPEG, PNG, or PDF file up to 5MB": "回單必須為 JPEG、PNG 或 PDF 文件，且不超過 5MB",
     "Payment receipt not found": "未找到回單",
     "Pending review": "待審核",
-    "Pending transfer": "待轉帳",
     "Please include the order number in the transfer remarks.": "請在轉帳備註中填寫订單号。",
     "Received amount does not match the order amount": "實際到帳金額與订單應付金額不一致",
     "Received amount is invalid": "實際到帳金額無效",
@@ -8097,6 +8096,21 @@
     "Failed to load payment receipt": "載入回單失敗",
     "Transfer remark (to be filled by user)": "轉帳備註（用戶應填寫）",
     "Review information": "核對資訊",
-    "User-submitted bank transaction number": "用戶已填銀行流水號"
+    "User-submitted bank transaction number": "用戶已填銀行流水號",
+    "Only Alipay or WeChat Pay orders can be resumed": "僅支援恢復支付寶或微信支付訂單",
+    "Only Alipay or WeChat Pay orders can be closed": "僅支援關閉支付寶或微信支付訂單",
+    "Payment link is unavailable for this order. Please close it and create a new order.": "此訂單未儲存支付連結，請關閉訂單後重新下單。",
+    "Failed to query payment status. Please try again.": "查詢支付狀態失敗，請稍後重試。",
+    "Order has been paid and cannot be closed": "訂單已支付，無法關閉",
+    "Only unsubmitted bank transfer orders can be closed": "僅未提交審核的公對公轉帳訂單可以關閉",
+    "Failed to close order. Please try again.": "關閉訂單失敗，請稍後重試。",
+    "Pending submission": "待提交",
+    "Closed": "已關閉",
+    "Order closed": "訂單已關閉",
+    "Continue payment": "繼續支付",
+    "Close order": "關閉訂單",
+    "Are you sure you want to close this order? You will not be able to continue paying it.": "確定要關閉此訂單嗎？關閉後將無法繼續支付。",
+    "Failed to resume payment": "恢復支付失敗",
+    "Failed to close order": "關閉訂單失敗"
   }
 }

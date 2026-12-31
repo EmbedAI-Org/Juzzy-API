@@ -89,6 +89,23 @@ describe('wallet refund helpers', () => {
     expect(getOrderDisplayStatus(makeRecord({ status: 'failed' })).label).toBe(
       'Payment failed'
     )
+    expect(getOrderDisplayStatus(makeRecord({ status: 'closed' })).label).toBe(
+      'Closed'
+    )
+    expect(
+      getOrderDisplayStatus(
+        makeRecord({
+          payment_method: 'bank_transfer',
+          status: 'pending',
+          bank_transfer: {
+            pay_amount_fen: 100,
+            review_status: '',
+            submitted_at: 0,
+            has_receipt: false,
+          },
+        })
+      ).label
+    ).toBe('Pending submission')
     for (const refundStatus of ['pending', 'refunding'] as const) {
       expect(
         getOrderDisplayStatus(makeRecord({ refund_status: refundStatus })).label

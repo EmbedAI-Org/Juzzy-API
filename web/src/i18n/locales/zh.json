@@ -8066,7 +8066,6 @@
     "Payment receipt must be a JPEG, PNG, or PDF file up to 5MB": "回单必须为 JPEG、PNG 或 PDF 文件，且不超过 5MB",
     "Payment receipt not found": "未找到回单",
     "Pending review": "待审核",
-    "Pending transfer": "待转账",
     "Please include the order number in the transfer remarks.": "请在转账备注中填写订单号。",
     "Received amount does not match the order amount": "实际到账金额与订单应付金额不一致",
     "Received amount is invalid": "实际到账金额无效",
@@ -8097,6 +8096,21 @@
     "Failed to load payment receipt": "加载回单失败",
     "Transfer remark (to be filled by user)": "转账备注（用户应填写）",
     "Review information": "核对信息",
-    "User-submitted bank transaction number": "用户已填银行流水号"
+    "User-submitted bank transaction number": "用户已填银行流水号",
+    "Only Alipay or WeChat Pay orders can be resumed": "仅支持恢复支付宝或微信支付订单",
+    "Only Alipay or WeChat Pay orders can be closed": "仅支持关闭支付宝或微信支付订单",
+    "Payment link is unavailable for this order. Please close it and create a new order.": "该订单未保存支付链接，请关闭订单后重新下单。",
+    "Failed to query payment status. Please try again.": "查询支付状态失败，请稍后重试。",
+    "Order has been paid and cannot be closed": "订单已支付，无法关闭",
+    "Only unsubmitted bank transfer orders can be closed": "仅未提交审核的公对公转账订单可以关闭",
+    "Failed to close order. Please try again.": "关闭订单失败，请稍后重试。",
+    "Pending submission": "待提交",
+    "Closed": "已关闭",
+    "Order closed": "订单已关闭",
+    "Continue payment": "继续支付",
+    "Close order": "关闭订单",
+    "Are you sure you want to close this order? You will not be able to continue paying it.": "确定要关闭该订单吗？关闭后将无法继续支付。",
+    "Failed to resume payment": "恢复支付失败",
+    "Failed to close order": "关闭订单失败"
   }
 }

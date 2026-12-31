@@ -35,7 +35,7 @@ type TopUp struct {
 	// 当前商户退款单号以及退款失败/异常原因。
 	ProviderTradeNo  string `json:"provider_trade_no" gorm:"type:varchar(64);default:''"`
 	PayMoneyFen      int64  `json:"pay_money_fen" gorm:"default:0"`
-	PayURL           string `json:"-" gorm:"type:varchar(512);default:''"`
+	PayURL           string `json:"-" gorm:"type:text"`
 	RefundNo         string `json:"refund_no" gorm:"type:varchar(64);default:''"`
 	RefundFailReason string `json:"refund_fail_reason" gorm:"type:varchar(255);default:''"`
 	// 公对公转账订单的非持久化明细视图，仅查询返回列表时附加。
@@ -84,6 +84,16 @@ func (topUp *TopUp) Insert() error {
 	var err error
 	err = DB.Create(topUp).Error
 	return err
+}
+
+// IsTerminalTopUpStatus 报告充值订单是否已处于终态（成功、失败、过期或用户关闭）。
+func IsTerminalTopUpStatus(status string) bool {
+	switch status {
+	case common.TopUpStatusSuccess, common.TopUpStatusFailed, common.TopUpStatusExpired, common.TopUpStatusClosed:
+		return true
+	default:
+		return false
+	}
 }
 
 func topUpQuotaMaxCurrent(creditedQuota int) (int, error) {
@@ -338,8 +348,9 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 
 // RechargeAlipay 原子完成支付宝直连订单：订单行锁、状态校验、金额校验、
 // 成功更新与用户额度增加在同一事务内完成，重复回调（含纯查单与通知并发）最多入账一次。
-// pending 订单正常入账；expired 订单在宽限期内收到支付宝成功结果时也允许自动补入账，
-// 此时 late=true 供上层记录迟到支付日志/告警。
+// pending 订单正常入账；expired 与用户主动关闭（closed）的订单在宽限期内收到支付宝成功结果时
+// 也允许自动补入账（支付宝电脑网站支付链接在关闭时可能尚未在支付宝侧创建交易），
+// 此时 late=true 供上层记录迟到支付日志/告警；宽限期外或 grace=0 仍拒绝并保持原状态。
 // alreadyDone=true 表示订单此前已完成，本次为幂等重复请求。
 func RechargeAlipay(tradeNo string, paidAmount string, callerIp string) (alreadyDone bool, late bool, err error) {
 	if tradeNo == "" {
@@ -373,7 +384,7 @@ func RechargeAlipay(tradeNo string, paidAmount string, callerIp string) (already
 		}
 		switch topUp.Status {
 		case common.TopUpStatusPending:
-		case common.TopUpStatusExpired:
+		case common.TopUpStatusExpired, common.TopUpStatusClosed:
 			if !IsAlipayLateSettlementAllowed(topUp) {
 				return ErrTopUpLatePaymentRejected
 			}

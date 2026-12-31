@@ -76,7 +76,9 @@ afterEach(() => {
   })
 })
 
-function statusResponse(status: 'pending' | 'success' | 'expired' | 'failed') {
+function statusResponse(
+  status: 'pending' | 'success' | 'expired' | 'failed' | 'closed'
+) {
   return {
     data: {
       success: true,
@@ -189,6 +191,22 @@ describe('AlipayPaymentResult', () => {
     expect(close).toHaveBeenCalledTimes(1)
     expect(window.location.replace).not.toHaveBeenCalled()
     expect(window.location.assign).not.toHaveBeenCalled()
+  })
+
+  it('shows the closed state without continuing to poll', async () => {
+    vi.useFakeTimers()
+    const get = vi.spyOn(api, 'get').mockResolvedValue(statusResponse('closed'))
+    render(<AlipayPaymentResult tradeNo='order-1' />)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(screen.getByText('Order closed')).toBeVisible()
+    expect(get).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(get).toHaveBeenCalledTimes(1)
   })
 
   it('returns to the wallet from a failed order without an opener', async () => {

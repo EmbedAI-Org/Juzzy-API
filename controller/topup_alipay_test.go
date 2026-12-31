@@ -351,6 +351,8 @@ func TestAlipayPayAndQueryFlow(t *testing.T) {
 	assert.Equal(t, model.PaymentMethodAlipay, topUp.PaymentMethod)
 	assert.Equal(t, int64(1), topUp.Amount)
 	assert.InDelta(t, 7.30, topUp.Money, 0.0001)
+	assert.Equal(t, payBody.Data.PayUrl, topUp.PayURL)
+	assert.Greater(t, len(topUp.PayURL), 512)
 
 	queryResponse = fmt.Sprintf(`{"trade_no":"2026122422001400000000000001","out_trade_no":%q,"trade_status":"TRADE_SUCCESS","total_amount":"7.30"}`, payBody.Data.TradeNo)
 	recorder = httptest.NewRecorder()
@@ -485,6 +487,51 @@ func TestAlipayNotifyVerificationAndSettlement(t *testing.T) {
 	assert.Equal(t, "success", rec.Body.String())
 	require.NoError(t, model.DB.First(&user, 303).Error)
 	assert.Equal(t, 1000000, user.Quota)
+}
+
+func TestAlipayClosedOrderLateNotifyCreditsOnce(t *testing.T) {
+	restoreAlipaySettings(t)
+	gin.SetMode(gin.TestMode)
+	setupAlipayTestDB(t)
+	setupAlipayEnabledForTest(t)
+	certPEM, priv := generateAlipayTestCert(t)
+	setting.AlipayPublicCert = certPEM
+
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 1
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+
+	insertAlipayControllerTestUser(t, 315, 0)
+	insertAlipayControllerTestTopUp(t, "alipay-closed-late-notify", 315, 2, 7.30)
+	require.NoError(t, model.UpdatePendingTopUpStatus("alipay-closed-late-notify", model.PaymentProviderAlipay, common.TopUpStatusClosed))
+
+	router := gin.New()
+	router.POST("/api/alipay/notify", AlipayNotify)
+	postNotify := func(values url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/alipay/notify", strings.NewReader(values.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	values := signAlipayTestParams(t, priv, map[string]string{
+		"app_id":       testAlipayAppID,
+		"out_trade_no": "alipay-closed-late-notify",
+		"total_amount": "7.30",
+		"trade_status": "TRADE_SUCCESS",
+		"notify_type":  "trade_status_sync",
+	})
+
+	rec := postNotify(values)
+	assert.Equal(t, "success", rec.Body.String())
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo("alipay-closed-late-notify").Status)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 315))
+
+	// 重复通知保持幂等，不重复入账。
+	rec = postNotify(values)
+	assert.Equal(t, "success", rec.Body.String())
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo("alipay-closed-late-notify").Status)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 315))
 }
 
 func TestAlipayNotifyDisabledRejects(t *testing.T) {
@@ -1204,4 +1251,296 @@ func TestAdminCompleteTopUpForceBypassesAlipayVerification(t *testing.T) {
 	assert.Equal(t, 0, queryCalls)
 	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo("alipay-force-pending").Status)
 	assert.Equal(t, 500000, getUserQuotaInControllerTest(t, 329))
+}
+
+type topUpActionTestResponse struct {
+	Success    bool
+	Message    string
+	MessageKey string
+	Data       map[string]any
+}
+
+func callTopUpAction(t *testing.T, handler gin.HandlerFunc, userId int, path string, tradeNo string) topUpActionTestResponse {
+	t.Helper()
+	raw, err := common.Marshal(map[string]string{"trade_no": tradeNo})
+	require.NoError(t, err)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Set("id", userId)
+	ctx.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(raw)))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	handler(ctx)
+	var payload struct {
+		Success    bool   `json:"success"`
+		Message    string `json:"message"`
+		MessageKey string `json:"message_key"`
+		Data       any    `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload), string(recorder.Body.Bytes()))
+	response := topUpActionTestResponse{Success: payload.Success, Message: payload.Message, MessageKey: payload.MessageKey}
+	if data, ok := payload.Data.(map[string]any); ok {
+		response.Data = data
+	}
+	return response
+}
+
+func setupAlipayTopUpActionTest(t *testing.T) {
+	t.Helper()
+	restoreAlipaySettings(t)
+	gin.SetMode(gin.TestMode)
+	setupAlipayTestDB(t)
+	setupAlipayEnabledForTest(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 1
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+}
+
+func TestAlipayResumeTopUpFlow(t *testing.T) {
+	setupAlipayTopUpActionTest(t)
+	insertAlipayControllerTestUser(t, 311, 0)
+	insertAlipayControllerTestUser(t, 312, 0)
+
+	var queryCalls, closeCalls int
+	var queryStatus = http.StatusOK
+	var queryBody string
+	var closeStatus = http.StatusOK
+	var closeBody = "{}"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/trade/query"):
+			queryCalls++
+			w.WriteHeader(queryStatus)
+			_, _ = io.WriteString(w, queryBody)
+		case strings.HasSuffix(r.URL.Path, "/trade/close"):
+			closeCalls++
+			w.WriteHeader(closeStatus)
+			_, _ = io.WriteString(w, closeBody)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := buildAlipayTestClient(t, server.URL)
+	alipayClientProvider = func() *alipayv3.ClientV3 { return client }
+
+	insertAlipayControllerTestTopUp(t, "resume-alipay-ok", 311, 2, 7.30)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "resume-alipay-ok").
+		Update("pay_url", "https://pay.example.com/gateway.do?x=1").Error)
+	response := callTopUpAction(t, ResumeTopUp, 311, "/api/user/topup/resume", "resume-alipay-ok")
+	require.True(t, response.Success, "%+v", response)
+	assert.Equal(t, "pending", response.Data["status"])
+	assert.Equal(t, model.PaymentMethodAlipay, response.Data["payment_method"])
+	assert.Equal(t, "https://pay.example.com/gateway.do?x=1", response.Data["pay_url"])
+	assert.NotZero(t, response.Data["expires_at"])
+	assert.Zero(t, queryCalls)
+	assert.Zero(t, closeCalls)
+
+	// 非本人、非支持渠道与已终态订单不查询渠道。
+	response = callTopUpAction(t, ResumeTopUp, 312, "/api/user/topup/resume", "resume-alipay-ok")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Top-up order does not exist", response.MessageKey)
+
+	insertAlipayControllerTestTopUp(t, "resume-stripe", 311, 2, 7.30)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "resume-stripe").
+		Update("payment_provider", model.PaymentProviderStripe).Error)
+	response = callTopUpAction(t, ResumeTopUp, 311, "/api/user/topup/resume", "resume-stripe")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Only Alipay or WeChat Pay orders can be resumed", response.MessageKey)
+
+	for _, status := range []string{common.TopUpStatusSuccess, common.TopUpStatusClosed, common.TopUpStatusExpired, common.TopUpStatusFailed} {
+		tradeNo := "resume-terminal-" + status
+		insertAlipayControllerTestTopUp(t, tradeNo, 311, 2, 7.30)
+		require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", tradeNo).Update("status", status).Error)
+		response = callTopUpAction(t, ResumeTopUp, 311, "/api/user/topup/resume", tradeNo)
+		require.True(t, response.Success, "status=%s", status)
+		assert.Equal(t, status, response.Data["status"])
+	}
+	assert.Zero(t, queryCalls)
+
+	// 未过期旧订单缺少支付链接时明确报错，不伪造链接。
+	insertAlipayControllerTestTopUp(t, "resume-alipay-no-link", 311, 2, 7.30)
+	response = callTopUpAction(t, ResumeTopUp, 311, "/api/user/topup/resume", "resume-alipay-no-link")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Payment link is unavailable for this order. Please close it and create a new order.", response.MessageKey)
+
+	// 已过本地有效期但渠道已支付：入账并返回 success。
+	insertAlipayControllerTestTopUp(t, "resume-alipay-paid", 311, 2, 7.30)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "resume-alipay-paid").
+		Update("create_time", time.Now().Add(-20*time.Minute).Unix()).Error)
+	queryStatus = http.StatusOK
+	queryBody = `{"trade_no":"2026122422001400000000000311","out_trade_no":"resume-alipay-paid","trade_status":"TRADE_SUCCESS","total_amount":"7.30"}`
+	response = callTopUpAction(t, ResumeTopUp, 311, "/api/user/topup/resume", "resume-alipay-paid")
+	require.True(t, response.Success, "%+v", response)
+	assert.Equal(t, common.TopUpStatusSuccess, response.Data["status"])
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo("resume-alipay-paid").Status)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 311))
+	assert.Equal(t, 1, queryCalls)
+
+	// 已过本地有效期且渠道未支付：走现有逻辑关单并返回 expired。
+	insertAlipayControllerTestTopUp(t, "resume-alipay-unpaid", 311, 2, 7.30)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "resume-alipay-unpaid").
+		Update("create_time", time.Now().Add(-20*time.Minute).Unix()).Error)
+	queryBody = `{"trade_no":"2026122422001400000000000312","out_trade_no":"resume-alipay-unpaid","trade_status":"WAIT_BUYER_PAY","total_amount":"7.30"}`
+	response = callTopUpAction(t, ResumeTopUp, 311, "/api/user/topup/resume", "resume-alipay-unpaid")
+	require.True(t, response.Success, "%+v", response)
+	assert.Equal(t, common.TopUpStatusExpired, response.Data["status"])
+	assert.Equal(t, common.TopUpStatusExpired, model.GetTopUpByTradeNo("resume-alipay-unpaid").Status)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 311))
+	assert.Equal(t, 1, closeCalls)
+
+	// 查询失败时保留 pending 并返回可重试错误。
+	insertAlipayControllerTestTopUp(t, "resume-alipay-query-fail", 311, 2, 7.30)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "resume-alipay-query-fail").
+		Update("create_time", time.Now().Add(-20*time.Minute).Unix()).Error)
+	queryStatus = http.StatusInternalServerError
+	queryBody = `{"code":"ACQ.SYSTEM_ERROR","message":"busy"}`
+	response = callTopUpAction(t, ResumeTopUp, 311, "/api/user/topup/resume", "resume-alipay-query-fail")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Failed to query payment status. Please try again.", response.MessageKey)
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo("resume-alipay-query-fail").Status)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 311))
+	assert.Equal(t, 1, closeCalls)
+}
+
+func TestAlipayCloseTopUpFlow(t *testing.T) {
+	setupAlipayTopUpActionTest(t)
+	insertAlipayControllerTestUser(t, 313, 0)
+	insertAlipayControllerTestUser(t, 314, 0)
+
+	var queryCalls, closeCalls int
+	var queryStatus = http.StatusOK
+	var queryBody string
+	var closeStatus = http.StatusOK
+	var closeBody = "{}"
+	var closeHook func()
+	var hookErr error
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/trade/close"):
+			closeCalls++
+			if closeHook != nil {
+				closeHook()
+			}
+			w.WriteHeader(closeStatus)
+			_, _ = io.WriteString(w, closeBody)
+		case strings.HasSuffix(r.URL.Path, "/trade/query"):
+			queryCalls++
+			w.WriteHeader(queryStatus)
+			_, _ = io.WriteString(w, queryBody)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := buildAlipayTestClient(t, server.URL)
+	alipayClientProvider = func() *alipayv3.ClientV3 { return client }
+
+	// 成功关闭后重复关闭幂等，不再请求渠道。
+	insertAlipayControllerTestTopUp(t, "close-alipay-ok", 313, 2, 7.30)
+	response := callTopUpAction(t, CloseTopUp, 313, "/api/user/topup/close", "close-alipay-ok")
+	require.True(t, response.Success, "%+v", response)
+	assert.Equal(t, common.TopUpStatusClosed, response.Data["status"])
+	assert.Equal(t, common.TopUpStatusClosed, model.GetTopUpByTradeNo("close-alipay-ok").Status)
+	assert.Equal(t, 0, getUserQuotaInControllerTest(t, 313))
+	assert.Equal(t, 1, closeCalls)
+	response = callTopUpAction(t, CloseTopUp, 313, "/api/user/topup/close", "close-alipay-ok")
+	require.True(t, response.Success)
+	assert.Equal(t, common.TopUpStatusClosed, response.Data["status"])
+	assert.Equal(t, 1, closeCalls)
+	completeClosed := callBankTransferJSON(t, http.MethodPost, AdminCompleteTopUp, 9001, "bank-admin", "/api/user/topup/complete", map[string]any{"trade_no": "close-alipay-ok", "force": true})
+	assert.NotEqual(t, true, completeClosed["success"])
+	assert.Equal(t, common.TopUpStatusClosed, model.GetTopUpByTradeNo("close-alipay-ok").Status)
+	assert.Equal(t, 0, getUserQuotaInControllerTest(t, 313))
+
+	insertAlipayControllerTestTopUp(t, "close-alipay-expired", 313, 2, 7.30)
+	require.NoError(t, model.UpdatePendingTopUpStatus("close-alipay-expired", model.PaymentProviderAlipay, common.TopUpStatusExpired))
+	response = callTopUpAction(t, CloseTopUp, 313, "/api/user/topup/close", "close-alipay-expired")
+	require.True(t, response.Success)
+	assert.Equal(t, common.TopUpStatusExpired, response.Data["status"])
+	assert.Equal(t, 1, closeCalls)
+	insertAlipayControllerTestTopUp(t, "close-alipay-failed", 313, 2, 7.30)
+	require.NoError(t, model.UpdatePendingTopUpStatus("close-alipay-failed", model.PaymentProviderAlipay, common.TopUpStatusFailed))
+	response = callTopUpAction(t, CloseTopUp, 313, "/api/user/topup/close", "close-alipay-failed")
+	require.True(t, response.Success)
+	assert.Equal(t, common.TopUpStatusFailed, response.Data["status"])
+	assert.Equal(t, 1, closeCalls)
+
+	// 本地已成功或渠道已支付都不能覆盖为 closed，已支付订单按现有逻辑入账一次。
+	insertAlipayControllerTestTopUp(t, "close-alipay-local-success", 313, 2, 7.30)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "close-alipay-local-success").Update("status", common.TopUpStatusSuccess).Error)
+	response = callTopUpAction(t, CloseTopUp, 313, "/api/user/topup/close", "close-alipay-local-success")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Order has been paid and cannot be closed", response.MessageKey)
+	assert.Equal(t, 1, closeCalls)
+
+	insertAlipayControllerTestTopUp(t, "close-alipay-paid", 313, 2, 7.30)
+	closeStatus = http.StatusBadRequest
+	closeBody = `{"code":"ACQ.TRADE_STATUS_ERROR","message":"trade status error"}`
+	queryStatus = http.StatusOK
+	queryBody = `{"trade_no":"2026122422001400000000000313","out_trade_no":"close-alipay-paid","trade_status":"TRADE_SUCCESS","total_amount":"7.30"}`
+	response = callTopUpAction(t, CloseTopUp, 313, "/api/user/topup/close", "close-alipay-paid")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Order has been paid and cannot be closed", response.MessageKey)
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo("close-alipay-paid").Status)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 313))
+	assert.Equal(t, 2, closeCalls)
+	assert.Equal(t, 1, queryCalls)
+	response = callTopUpAction(t, CloseTopUp, 313, "/api/user/topup/close", "close-alipay-paid")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Order has been paid and cannot be closed", response.MessageKey)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 313))
+	assert.Equal(t, 2, closeCalls)
+
+	// 渠道关闭/查单结果不明确时保持 pending 并允许重试。
+	insertAlipayControllerTestTopUp(t, "close-alipay-error", 313, 2, 7.30)
+	closeStatus = http.StatusInternalServerError
+	closeBody = `{"code":"ACQ.SYSTEM_ERROR","message":"busy"}`
+	queryStatus = http.StatusInternalServerError
+	queryBody = `{"code":"ACQ.SYSTEM_ERROR","message":"busy"}`
+	response = callTopUpAction(t, CloseTopUp, 313, "/api/user/topup/close", "close-alipay-error")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Failed to close order. Please try again.", response.MessageKey)
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo("close-alipay-error").Status)
+	assert.Equal(t, 2, getUserQuotaInControllerTest(t, 313))
+
+	// 渠道已关闭/订单不存在视为关闭成功。
+	insertAlipayControllerTestTopUp(t, "close-alipay-missing", 313, 2, 7.30)
+	closeStatus = http.StatusBadRequest
+	closeBody = `{"code":"ACQ.TRADE_NOT_EXIST","message":"trade not exist"}`
+	response = callTopUpAction(t, CloseTopUp, 313, "/api/user/topup/close", "close-alipay-missing")
+	require.True(t, response.Success, "%+v", response)
+	assert.Equal(t, common.TopUpStatusClosed, model.GetTopUpByTradeNo("close-alipay-missing").Status)
+
+	// 关闭期间回调先入账：不能覆盖为 closed，也不重复入账。
+	insertAlipayControllerTestTopUp(t, "close-alipay-race", 313, 2, 7.30)
+	closeStatus = http.StatusOK
+	closeBody = "{}"
+	closeHook = func() {
+		_, _, err := model.RechargeAlipay("close-alipay-race", "7.30", "callback")
+		hookErr = err
+	}
+	response = callTopUpAction(t, CloseTopUp, 313, "/api/user/topup/close", "close-alipay-race")
+	closeHook = nil
+	require.NoError(t, hookErr)
+	assert.False(t, response.Success)
+	assert.Equal(t, "Order has been paid and cannot be closed", response.MessageKey)
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo("close-alipay-race").Status)
+	assert.Equal(t, 4, getUserQuotaInControllerTest(t, 313))
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo("close-alipay-race").Status)
+
+	// 非支持渠道与非本人订单拒绝关闭。
+	insertAlipayControllerTestTopUp(t, "close-stripe", 313, 2, 7.30)
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("trade_no = ?", "close-stripe").
+		Update("payment_provider", model.PaymentProviderStripe).Error)
+	response = callTopUpAction(t, CloseTopUp, 313, "/api/user/topup/close", "close-stripe")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Only Alipay or WeChat Pay orders can be closed", response.MessageKey)
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo("close-stripe").Status)
+	insertAlipayControllerTestTopUp(t, "close-alipay-other", 313, 2, 7.30)
+	response = callTopUpAction(t, CloseTopUp, 314, "/api/user/topup/close", "close-alipay-other")
+	assert.False(t, response.Success)
+	assert.Equal(t, "Top-up order does not exist", response.MessageKey)
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo("close-alipay-other").Status)
 }

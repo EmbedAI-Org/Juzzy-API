@@ -251,3 +251,57 @@ it('refreshes open billing history after Alipay and WeChat payment success messa
   expect(historyCalls).toBe(3)
   expect(getSelf).toHaveBeenCalledTimes(3)
 })
+
+it('passes wallet refresh into billing history so resume success refreshes user balance', async () => {
+  let historyCalls = 0
+  vi.spyOn(api, 'get').mockImplementation(async () => {
+    historyCalls += 1
+    return {
+      data: {
+        success: true,
+        data: {
+          total: 1,
+          items: [
+            makeRecord({
+              trade_no: 'order-wallet-resume',
+              status: 'pending',
+              payment_method: 'alipay_direct',
+            }),
+          ],
+        },
+      },
+    } as never
+  })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        trade_no: 'order-wallet-resume',
+        status: 'success',
+        payment_method: 'alipay_direct',
+      },
+    },
+  } as never)
+  vi.spyOn(window, 'open').mockReturnValue(null)
+
+  render(
+    <I18nextProvider i18n={i18n}>
+      <Wallet />
+    </I18nextProvider>
+  )
+  const user = userEvent.setup()
+  await waitFor(() => expect(getSelf).toHaveBeenCalledTimes(1))
+  await user.click(await screen.findByRole('button', { name: 'Order History' }))
+  expect(await screen.findByText('order-wallet-resume')).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Continue payment' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/user/topup/resume',
+      { trade_no: 'order-wallet-resume' },
+      expect.objectContaining({ skipBusinessError: true })
+    )
+  )
+  await waitFor(() => expect(getSelf).toHaveBeenCalledTimes(2))
+  expect(historyCalls).toBeGreaterThanOrEqual(2)
+})

@@ -452,7 +452,7 @@ func currentWechatOrderStatus(topUp *model.TopUp) string {
 		return common.TopUpStatusPending
 	}
 	switch topUp.Status {
-	case common.TopUpStatusSuccess, common.TopUpStatusExpired, common.TopUpStatusFailed:
+	case common.TopUpStatusSuccess, common.TopUpStatusExpired, common.TopUpStatusFailed, common.TopUpStatusClosed:
 		return topUp.Status
 	default:
 		return common.TopUpStatusPending
@@ -495,13 +495,103 @@ func closeExpiredWechatOrder(ctx context.Context, client *wechatv3.ClientV3, top
 	if rsp.Code != wechatv3.Success {
 		code := rsp.ErrResponse.Code
 		message := rsp.ErrResponse.Message
-		if strings.EqualFold(code, wechatOrderClosedCode) {
+		if strings.EqualFold(code, wechatOrderClosedCode) || strings.EqualFold(code, wechatOrderNotExistCode) {
 			return markWechatOrderExpired(ctx, topUp, "close_order_closed")
 		}
 		logger.LogWarn(ctx, common.LogText("WeChat order close rejected trade_no=%s%s status=%d error=%q", topUp.TradeNo, wechatRequestLogSuffix(requestID), rsp.Code, wechatErrorText(code, message)))
 		return false
 	}
 	return markWechatOrderExpired(ctx, topUp, "close")
+}
+
+// closeWechatPendingTopUp 调用微信关单；订单已支付时按现有结算逻辑入账并返回 paid=true，
+// 渠道明确已关闭/订单不存在返回 closed=true，网络或结果不明确返回可重试错误。
+func closeWechatPendingTopUp(ctx context.Context, client *wechatv3.ClientV3, topUp *model.TopUp, callerIp string) (closed bool, paid bool, err error) {
+	traceCtx, meta := withWechatRequestMeta(ctx)
+	closeCtx, cancel := context.WithTimeout(traceCtx, wechatQueryTimeout)
+	defer cancel()
+	rsp, err := client.V3TransactionCloseOrder(closeCtx, topUp.TradeNo)
+	requestID := meta.getRequestID()
+	if err != nil {
+		logger.LogWarn(ctx, common.LogText("WeChat user close order failed trade_no=%s%s error=%q", topUp.TradeNo, wechatRequestLogSuffix(requestID), sanitizeWechatLogValue(err.Error())))
+		return false, false, errTopUpCloseRetry
+	}
+	if rsp == nil {
+		return false, false, errTopUpCloseRetry
+	}
+	if rsp.Code == wechatv3.Success {
+		return true, false, nil
+	}
+	code := strings.TrimSpace(rsp.ErrResponse.Code)
+	if strings.EqualFold(code, wechatOrderClosedCode) || strings.EqualFold(code, wechatOrderNotExistCode) {
+		return true, false, nil
+	}
+	logger.LogWarn(ctx, common.LogText("WeChat user close order rejected trade_no=%s%s status=%d error=%q", topUp.TradeNo, wechatRequestLogSuffix(requestID), rsp.Code, wechatErrorText(code, rsp.ErrResponse.Message)))
+
+	queryCtx, queryCancel := context.WithTimeout(traceCtx, wechatQueryTimeout)
+	defer queryCancel()
+	queryRsp, queryErr := client.V3TransactionQueryOrder(queryCtx, wechatv3.OutTradeNo, topUp.TradeNo)
+	queryRequestID := meta.getRequestID()
+	if queryErr != nil || queryRsp == nil {
+		if queryErr != nil {
+			logger.LogWarn(ctx, common.LogText("WeChat close fallback query failed trade_no=%s%s error=%q", topUp.TradeNo, wechatRequestLogSuffix(queryRequestID), sanitizeWechatLogValue(queryErr.Error())))
+		}
+		return false, false, errTopUpCloseRetry
+	}
+	if queryRsp.Code != wechatv3.Success {
+		queryCode := strings.TrimSpace(queryRsp.ErrResponse.Code)
+		if strings.EqualFold(queryCode, wechatOrderNotExistCode) {
+			return true, false, nil
+		}
+		logger.LogWarn(ctx, common.LogText("WeChat close fallback query rejected trade_no=%s%s status=%d error=%q", topUp.TradeNo, wechatRequestLogSuffix(queryRequestID), queryRsp.Code, wechatErrorText(queryCode, queryRsp.ErrResponse.Message)))
+		return false, false, errTopUpCloseRetry
+	}
+	order := queryRsp.Response
+	if err := validateWechatQueryIdentity(topUp, order); err != nil {
+		logger.LogError(ctx, common.LogText("WeChat close fallback query identity mismatch trade_no=%s%s reason=%s", topUp.TradeNo, wechatRequestLogSuffix(queryRequestID), err.Error()))
+		return false, false, errTopUpCloseRetry
+	}
+	switch order.TradeState {
+	case wechatTradeStateSuccess:
+		if order.TransactionId == "" {
+			return false, false, errTopUpCloseRetry
+		}
+		if err := validateWechatQueryAmount(topUp, order.Amount); err != nil {
+			logger.LogError(ctx, common.LogText("WeChat close fallback query amount invalid trade_no=%s%s reason=%s", topUp.TradeNo, wechatRequestLogSuffix(queryRequestID), err.Error()))
+			return false, false, errTopUpCloseRetry
+		}
+		alreadyDone, late, settleErr := model.RechargeWechat(
+			topUp.TradeNo, order.TransactionId, int64(order.Amount.Total), order.Amount.Currency, callerIp,
+		)
+		if settleErr != nil {
+			if errors.Is(settleErr, model.ErrTopUpStatusInvalid) {
+				fresh := model.GetTopUpByTradeNo(topUp.TradeNo)
+				if fresh != nil && fresh.Status == common.TopUpStatusSuccess {
+					return false, true, nil
+				}
+				if fresh != nil && fresh.Status == common.TopUpStatusClosed {
+					return true, false, nil
+				}
+			}
+			logger.LogError(ctx, common.LogText("WeChat close fallback settlement failed trade_no=%s%s error=%q", topUp.TradeNo, wechatRequestLogSuffix(queryRequestID), sanitizeWechatLogValue(settleErr.Error())))
+			return false, false, errTopUpCloseRetry
+		}
+		wechatStatusQueryTimes.Delete(topUp.TradeNo)
+		if alreadyDone {
+			logger.LogInfo(ctx, common.LogText("WeChat close fallback duplicate settlement ignored trade_no=%s%s", topUp.TradeNo, wechatRequestLogSuffix(queryRequestID)))
+		} else if late {
+			logger.LogWarn(ctx, common.LogText("WeChat close fallback LATE top-up succeeded trade_no=%s%s", topUp.TradeNo, wechatRequestLogSuffix(queryRequestID)))
+		} else {
+			logger.LogInfo(ctx, common.LogText("WeChat close fallback top-up succeeded trade_no=%s%s", topUp.TradeNo, wechatRequestLogSuffix(queryRequestID)))
+		}
+		return false, true, nil
+	case wechatTradeStateClosed:
+		return true, false, nil
+	case wechatTradeStateNotPay, wechatTradeStatePaying:
+		return false, false, errTopUpCloseRetry
+	default:
+		return false, false, errTopUpCloseRetry
+	}
 }
 
 func validateWechatQueryIdentity(topUp *model.TopUp, order *wechatv3.QueryOrder) error {
@@ -539,6 +629,9 @@ func validateWechatQueryAmount(topUp *model.TopUp, amount *wechatv3.Amount) erro
 // settleWechatOrderByQuery 查询微信订单并完成入账/过期/失败状态收敛。
 // 第二个返回值表示结果是否已终止（后台对账不再反复复查）。
 func settleWechatOrderByQuery(ctx context.Context, client *wechatv3.ClientV3, topUp *model.TopUp, callerIp string) (string, bool) {
+	if topUp != nil && (topUp.Status == common.TopUpStatusSuccess || topUp.Status == common.TopUpStatusClosed || topUp.Status == common.TopUpStatusFailed) {
+		return currentWechatOrderStatus(topUp), true
+	}
 	traceCtx, meta := withWechatRequestMeta(ctx)
 	queryCtx, cancel := context.WithTimeout(traceCtx, wechatQueryTimeout)
 	defer cancel()
