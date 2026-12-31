@@ -179,6 +179,45 @@ export function isWechatDirectPayment(paymentType: string): boolean {
   return paymentType === PAYMENT_TYPES.WECHAT_DIRECT
 }
 
+/** 判断支付方式是否为公对公转账（人工审核）。 */
+export function isBankTransferPayment(paymentType: string): boolean {
+  return paymentType === PAYMENT_TYPES.BANK_TRANSFER
+}
+
+/**
+ * 公对公转账资格提示文案 key：后端返回稳定 reason code，未来接入企业实名认证
+ * 只需修改后端 getBankTransferEligibility，前端仅按 reason 映射提示文案。
+ */
+export function getBankTransferIneligibleMessageKey(reason?: string): string {
+  if (reason === 'enterprise_verification_required') {
+    return 'Tip: Please complete enterprise verification first. After approval, you can make bank transfer payments.'
+  }
+  return 'Bank transfer top-up is not available for your account'
+}
+
+export function getBankTransferResponseError(
+  response: unknown,
+  fallback: string
+): string {
+  const translated = getPaymentErrorTranslation(response)
+  if (translated) return translated
+  if (response && typeof response === 'object') {
+    const body = response as Record<string, unknown>
+    if (
+      typeof body.message === 'string' &&
+      body.message &&
+      body.message !== 'error' &&
+      body.message !== 'success'
+    ) {
+      return body.message
+    }
+    if (typeof body.data === 'string' && body.data) {
+      return body.data
+    }
+  }
+  return fallback
+}
+
 /** 校验微信支付 Native 返回的 code_url，只允许微信支付二维码链接。 */
 export function isWechatPayCodeUrl(value: string): boolean {
   const trimmed = value.trim()
@@ -266,6 +305,10 @@ export function getMinTopupAmount(topupInfo: TopupInfo | null): number {
 
   if (topupInfo.enable_wechat_topup) {
     return topupInfo.wechat_min_topup || DEFAULT_MIN_TOPUP
+  }
+
+  if (topupInfo.enable_bank_transfer_topup) {
+    return topupInfo.bank_transfer_min_topup || DEFAULT_MIN_TOPUP
   }
 
   if (topupInfo.enable_stripe_topup) {

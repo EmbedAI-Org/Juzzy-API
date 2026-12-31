@@ -207,3 +207,47 @@ func TestValidateWechatOption(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateBankTransferOption(t *testing.T) {
+	valid := []struct{ key, value string }{
+		{"BankTransferEnabled", "true"},
+		{"BankTransferEnabled", "false"},
+		{"BankTransferAccountName", "Example Co., Ltd."},
+		{"BankTransferBankName", "Example Bank"},
+		{"BankTransferAccountNumber", "6222021234567890123"},
+		{"BankTransferAccountNumber", ""},
+		{"BankTransferBankCode", "102100099996"},
+		{"BankTransferBankCode", ""},
+		{"BankTransferInstructions", "Please include the order number in the transfer remarks."},
+		{"BankTransferMinTopUp", "1"},
+		{"UnrelatedOption", "anything"},
+	}
+	for _, tc := range valid {
+		if err := ValidateBankTransferOption(tc.key, tc.value); err != nil {
+			t.Errorf("ValidateBankTransferOption(%q) unexpected error: %v", tc.key, err)
+		}
+	}
+	invalid := []struct{ key, value string }{
+		{"BankTransferEnabled", "1"},
+		{"BankTransferEnabled", "TRUE"},
+		{"BankTransferAccountName", strings.Repeat("a", 129)},
+		{"BankTransferBankName", "Bank\nName"},
+		{"BankTransferAccountNumber", "abc123"},
+		{"BankTransferAccountNumber", "12345"},
+		{"BankTransferAccountNumber", strings.Repeat("1", 33)},
+		{"BankTransferBankCode", "12"},
+		{"BankTransferBankCode", "ABC1234567"},
+		{"BankTransferInstructions", strings.Repeat("a", 2001)},
+		{"BankTransferMinTopUp", "0"},
+		{"BankTransferMinTopUp", "-1"},
+		{"BankTransferMinTopUp", "abc"},
+	}
+	for _, tc := range invalid {
+		if err := ValidateBankTransferOption(tc.key, tc.value); err == nil {
+			t.Errorf("ValidateBankTransferOption(%q, %q) expected error", tc.key, tc.value)
+		}
+	}
+	assert.True(t, IsBankTransferConfigComplete("Example Co., Ltd.", "Example Bank", "6222021234567890123"))
+	assert.False(t, IsBankTransferConfigComplete("", "Example Bank", "6222021234567890123"))
+	assert.False(t, IsBankTransferConfigComplete("Example Co., Ltd.", "Example Bank", "bad"))
+}

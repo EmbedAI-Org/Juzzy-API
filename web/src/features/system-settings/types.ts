@@ -350,6 +350,13 @@ export type BillingSettings = {
   WechatPayPublicKeyPEMConfigured: boolean
   WechatNotifyURLValid: boolean
   WechatServerAddressNotifyURLValid: boolean
+  BankTransferEnabled: boolean
+  BankTransferAccountName: string
+  BankTransferBankName: string
+  BankTransferAccountNumber: string
+  BankTransferBankCode: string
+  BankTransferInstructions: string
+  BankTransferMinTopUp: number
   StripeApiSecret: string
   StripeWebhookSecret: string
   StripePriceId: string

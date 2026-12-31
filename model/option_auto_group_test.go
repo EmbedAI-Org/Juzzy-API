@@ -319,3 +319,130 @@ func TestWechatPayEnabledTransitionUsesEffectiveBulkConfig(t *testing.T) {
 		assert.Empty(t, setting.WechatNotifyURL)
 	})
 }
+
+func TestBankTransferEnabledTransitionUsesEffectiveBulkConfig(t *testing.T) {
+	orig := struct {
+		enabled       bool
+		accountName   string
+		bankName      string
+		accountNumber string
+		bankCode      string
+		instructions  string
+		minTopUp      int
+		optionMap     map[string]string
+	}{
+		setting.BankTransferEnabled,
+		setting.BankTransferAccountName,
+		setting.BankTransferBankName,
+		setting.BankTransferAccountNumber,
+		setting.BankTransferBankCode,
+		setting.BankTransferInstructions,
+		setting.BankTransferMinTopUp,
+		maps.Clone(common.OptionMap),
+	}
+	cleanupKeys := []string{
+		"BankTransferEnabled", "BankTransferAccountName", "BankTransferBankName",
+		"BankTransferAccountNumber", "BankTransferBankCode", "BankTransferInstructions",
+		"BankTransferMinTopUp",
+	}
+	t.Cleanup(func() {
+		setting.BankTransferEnabled = orig.enabled
+		setting.BankTransferAccountName = orig.accountName
+		setting.BankTransferBankName = orig.bankName
+		setting.BankTransferAccountNumber = orig.accountNumber
+		setting.BankTransferBankCode = orig.bankCode
+		setting.BankTransferInstructions = orig.instructions
+		setting.BankTransferMinTopUp = orig.minTopUp
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = maps.Clone(orig.optionMap)
+		common.OptionMapRWMutex.Unlock()
+		require.NoError(t, DB.AutoMigrate(&Option{}))
+		for _, key := range cleanupKeys {
+			require.NoError(t, DB.Where(&Option{Key: key}).Delete(&Option{}).Error)
+		}
+	})
+	reset := func() {
+		setting.BankTransferEnabled = false
+		setting.BankTransferAccountName = ""
+		setting.BankTransferBankName = ""
+		setting.BankTransferAccountNumber = ""
+		setting.BankTransferBankCode = ""
+		setting.BankTransferInstructions = ""
+		setting.BankTransferMinTopUp = 1
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = map[string]string{}
+		common.OptionMapRWMutex.Unlock()
+		require.NoError(t, DB.AutoMigrate(&Option{}))
+		for _, key := range cleanupKeys {
+			require.NoError(t, DB.Where(&Option{Key: key}).Delete(&Option{}).Error)
+		}
+	}
+	validConfig := map[string]string{
+		"BankTransferEnabled":       "true",
+		"BankTransferAccountName":   "Example Co., Ltd.",
+		"BankTransferBankName":      "Example Bank",
+		"BankTransferAccountNumber": "6222021234567890123",
+		"BankTransferMinTopUp":      "2",
+	}
+
+	t.Run("enabling incomplete configuration lists missing fields", func(t *testing.T) {
+		reset()
+		err := UpdateOptionsBulk(map[string]string{"BankTransferEnabled": "true"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "Bank transfer top-up cannot be enabled")
+		assert.Contains(t, err.Error(), "BankTransferAccountName")
+		assert.Contains(t, err.Error(), "BankTransferBankName")
+		assert.Contains(t, err.Error(), "BankTransferAccountNumber")
+		assert.False(t, setting.BankTransferEnabled)
+
+		err = UpdateOption("BankTransferEnabled", "true")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "BankTransferAccountName")
+		assert.False(t, setting.BankTransferEnabled)
+	})
+
+	t.Run("enabling rejects invalid account number", func(t *testing.T) {
+		reset()
+		values := maps.Clone(validConfig)
+		values["BankTransferAccountNumber"] = "not-a-number"
+		require.Error(t, UpdateOptionsBulk(values))
+		assert.False(t, setting.BankTransferEnabled)
+	})
+
+	t.Run("first bulk save with complete public configuration succeeds", func(t *testing.T) {
+		reset()
+		require.NoError(t, UpdateOptionsBulk(validConfig))
+		assert.True(t, setting.BankTransferEnabled)
+		assert.Equal(t, "Example Co., Ltd.", setting.BankTransferAccountName)
+		assert.Equal(t, "Example Bank", setting.BankTransferBankName)
+		assert.Equal(t, "6222021234567890123", setting.BankTransferAccountNumber)
+		assert.Equal(t, 2, setting.BankTransferMinTopUp)
+	})
+
+	t.Run("enabled configuration rejects clearing required fields", func(t *testing.T) {
+		reset()
+		require.NoError(t, UpdateOptionsBulk(validConfig))
+		err := UpdateOptionsBulk(map[string]string{"BankTransferAccountName": ""})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "BankTransferAccountName")
+		assert.Equal(t, "Example Co., Ltd.", setting.BankTransferAccountName)
+		err = UpdateOption("BankTransferAccountNumber", "")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "BankTransferAccountNumber")
+	})
+
+	t.Run("disabled allows clearing configuration", func(t *testing.T) {
+		reset()
+		require.NoError(t, UpdateOptionsBulk(validConfig))
+		require.NoError(t, UpdateOptionsBulk(map[string]string{
+			"BankTransferEnabled":       "false",
+			"BankTransferAccountName":   "",
+			"BankTransferBankName":      "",
+			"BankTransferAccountNumber": "",
+		}))
+		assert.False(t, setting.BankTransferEnabled)
+		assert.Empty(t, setting.BankTransferAccountName)
+		assert.Empty(t, setting.BankTransferBankName)
+		assert.Empty(t, setting.BankTransferAccountNumber)
+	})
+}

@@ -452,3 +452,91 @@ it('allows WeChat direct refund applications without exposing internal failure r
     screen.getAllByRole('button', { name: 'Apply for refund' })
   ).toHaveLength(1)
 })
+
+it('opens the bank transfer panel from history and never offers refunds for bank orders', async () => {
+  const records = [
+    makeRecord({
+      id: 51,
+      trade_no: 'bt-unsubmitted',
+      status: 'pending',
+      payment_method: 'bank_transfer',
+      bank_transfer: {
+        pay_amount_fen: 1000,
+        review_status: '',
+        submitted_at: 0,
+        has_receipt: false,
+      },
+    }),
+    makeRecord({
+      id: 52,
+      trade_no: 'bt-rejected',
+      status: 'failed',
+      payment_method: 'bank_transfer',
+      bank_transfer: {
+        pay_amount_fen: 1000,
+        review_status: 'rejected',
+        reject_reason: 'blurry receipt',
+        submitted_at: 100,
+        reviewed_at: 200,
+        has_receipt: true,
+      },
+    }),
+    makeRecord({
+      id: 53,
+      trade_no: 'bt-in-review',
+      status: 'pending',
+      payment_method: 'bank_transfer',
+      bank_transfer: {
+        pay_amount_fen: 1000,
+        review_status: 'pending',
+        submitted_at: 100,
+        has_receipt: true,
+      },
+    }),
+    makeRecord({
+      id: 54,
+      trade_no: 'bt-approved',
+      status: 'success',
+      payment_method: 'bank_transfer',
+      bank_transfer: {
+        pay_amount_fen: 1000,
+        review_status: 'approved',
+        submitted_at: 100,
+        reviewed_at: 200,
+        has_receipt: true,
+      },
+    }),
+  ]
+  mockApi(records, 100)
+  const onOpenChange = vi.fn()
+  const onOpenBankTransfer = vi.fn()
+  render(
+    <I18nextProvider i18n={i18n}>
+      <BillingHistoryDialog
+        open
+        onOpenChange={onOpenChange}
+        onOpenBankTransfer={onOpenBankTransfer}
+      />
+    </I18nextProvider>
+  )
+  await screen.findByText('bt-unsubmitted')
+
+  expect(screen.getByText('Status: Pending transfer')).toBeVisible()
+  expect(screen.getByText('Status: Pending review')).toBeVisible()
+  expect(screen.getByText('Status: Rejected')).toBeVisible()
+  expect(screen.getByText('Status: Payment successful')).toBeVisible()
+  expect(screen.getByText('blurry receipt')).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Apply for refund' })
+  ).not.toBeInTheDocument()
+
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Fill in payment info' }))
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+  expect(onOpenBankTransfer).toHaveBeenCalledWith('bt-unsubmitted')
+
+  await user.click(
+    screen.getByRole('button', { name: 'Resubmit payment info' })
+  )
+  expect(onOpenBankTransfer).toHaveBeenLastCalledWith('bt-rejected')
+})

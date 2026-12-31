@@ -110,3 +110,6 @@ topup.wechat_refund_abnormal_content: "微信支付訂單 {{.TradeNo}}（使用�
 topup.wechat_refund_failed_subject: "微信支付退款失敗"
 topup.wechat_refund_failed_content: "微信支付訂單 {{.TradeNo}}（使用者 ID：{{.UserId}}，退款單號：{{.RefundNo}}，金額：{{.Amount}}）退款失敗：{{.Reason}}。使用者額度已恢復。"
 topup.wechat_pay_config_incomplete: "無法啟用微信支付，必填設定缺失或無效：{{.Fields}}"
+topup.bank_transfer_config_incomplete: "無法啟用公對公轉帳，必填設定缺失或無效：{{.Fields}}"
+topup.bank_transfer_submitted_subject: "新的公對公轉帳儲值申請"
+topup.bank_transfer_submitted_content: "使用者 {{.Username}}（ID：{{.UserId}}）提交了公對公轉帳訂單 {{.TradeNo}} 的付款資訊。付款公司：{{.PayerCompany}}；金額：{{.Amount}}。"

@@ -241,3 +241,52 @@ it('shows internal refund failure reasons to administrators in billing history',
   expect(screen.getByText(/Refund failure reason/)).toBeVisible()
   expect(screen.getByText(/ABNORMAL: WeChat refund is abnormal/)).toBeVisible()
 })
+
+it('hides admin completion actions for bank transfer orders', async () => {
+  await renderBillingHistory([
+    makeRecord({
+      id: 61,
+      status: 'pending',
+      payment_method: 'bank_transfer',
+      trade_no: 'bt-pending',
+      bank_transfer: {
+        pay_amount_fen: 1000,
+        review_status: '',
+        submitted_at: 0,
+        has_receipt: false,
+      },
+    }),
+    makeRecord({
+      id: 62,
+      status: 'expired',
+      payment_method: 'bank_transfer',
+      trade_no: 'bt-expired',
+      bank_transfer: {
+        pay_amount_fen: 1000,
+        review_status: '',
+        submitted_at: 0,
+        has_receipt: false,
+      },
+    }),
+    makeRecord({
+      id: 63,
+      status: 'success',
+      payment_method: 'bank_transfer',
+      trade_no: 'bt-success',
+      bank_transfer: {
+        pay_amount_fen: 1000,
+        review_status: 'approved',
+        submitted_at: 100,
+        reviewed_at: 200,
+        has_receipt: true,
+      },
+    }),
+  ])
+
+  expect(
+    screen.queryByRole('button', { name: 'Complete Order' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Force Complete' })
+  ).not.toBeInTheDocument()
+})

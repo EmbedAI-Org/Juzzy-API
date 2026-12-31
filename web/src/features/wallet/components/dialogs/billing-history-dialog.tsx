@@ -75,12 +75,14 @@ interface BillingHistoryDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   refreshKey?: number
+  onOpenBankTransfer?: (tradeNo: string) => void
 }
 
 export function BillingHistoryDialog({
   open,
   onOpenChange,
   refreshKey = 0,
+  onOpenBankTransfer,
 }: BillingHistoryDialogProps) {
   const { t } = useTranslation()
   const {
@@ -314,6 +316,13 @@ export function BillingHistoryDialog({
               <div className='space-y-3'>
                 {records.map((record) => {
                   const orderStatus = getOrderDisplayStatus(record)
+                  const canOperateBankTransfer =
+                    record.payment_method === 'bank_transfer' &&
+                    record.bank_transfer &&
+                    ((record.status === 'pending' &&
+                      record.bank_transfer.review_status === '') ||
+                      (record.status === 'failed' &&
+                        record.bank_transfer.review_status === 'rejected'))
                   return (
                     <div
                       key={record.id}
@@ -417,6 +426,61 @@ export function BillingHistoryDialog({
                           </div>
                         )}
 
+                      {record.payment_method === 'bank_transfer' &&
+                        record.bank_transfer && (
+                          <div className='mt-3 space-y-2 text-sm'>
+                            {record.bank_transfer.reject_reason && (
+                              <div className='border-destructive/30 bg-destructive/5 rounded-md border p-3'>
+                                <span className='text-muted-foreground'>
+                                  {t('Reject Reason')}:{' '}
+                                </span>
+                                <span>
+                                  {record.bank_transfer.reject_reason}
+                                </span>
+                              </div>
+                            )}
+                            <div className='text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs'>
+                              {record.bank_transfer.submitted_at > 0 && (
+                                <span>
+                                  {t('Submitted at')}:{' '}
+                                  {formatTimestamp(
+                                    record.bank_transfer.submitted_at
+                                  )}
+                                </span>
+                              )}
+                              {record.bank_transfer.reviewed_at &&
+                              record.bank_transfer.reviewed_at > 0 ? (
+                                <span>
+                                  {t('Reviewed at')}:{' '}
+                                  {formatTimestamp(
+                                    record.bank_transfer.reviewed_at
+                                  )}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        )}
+
+                      {!isAdmin &&
+                        canOperateBankTransfer &&
+                        onOpenBankTransfer && (
+                          <div className='mt-4 flex justify-end'>
+                            <Button
+                              size='sm'
+                              variant='outline'
+                              onClick={() => {
+                                onOpenChange(false)
+                                onOpenBankTransfer(record.trade_no)
+                              }}
+                            >
+                              {record.bank_transfer?.review_status ===
+                              'rejected'
+                                ? t('Resubmit payment info')
+                                : t('Fill in payment info')}
+                            </Button>
+                          </div>
+                        )}
+
                       {!isAdmin && isAlipayRefundable(record) && (
                         <div className='mt-4 flex justify-end'>
                           <Button
@@ -438,6 +502,7 @@ export function BillingHistoryDialog({
 
                       {/* Admin Actions */}
                       {isAdmin &&
+                        record.payment_method !== 'bank_transfer' &&
                         (record.status === 'pending' ||
                           (record.status === 'expired' &&
                             (record.payment_method === 'alipay_direct' ||

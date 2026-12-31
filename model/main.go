@@ -359,6 +359,8 @@ func migrateDB() error {
 		&Log{},
 		&Midjourney{},
 		&TopUp{},
+		&BankTransferOrderDetail{},
+		&BankTransferBankTxnClaim{},
 		&QuotaData{},
 		&Task{},
 		&TaskPlugin{},

@@ -34,6 +34,19 @@ interface StatusConfig {
  * Unified order status shown on history cards (payment + refund state combined).
  */
 export function getOrderDisplayStatus(record: TopupRecord): StatusConfig {
+  if (record.payment_method === 'bank_transfer') {
+    const reviewStatus = record.bank_transfer?.review_status
+    if (reviewStatus === 'approved' || record.status === 'success') {
+      return { variant: 'success', label: 'Payment successful' }
+    }
+    if (reviewStatus === 'rejected' || record.status === 'failed') {
+      return { variant: 'danger', label: 'Rejected' }
+    }
+    if (reviewStatus === 'pending') {
+      return { variant: 'info', label: 'Pending review' }
+    }
+    return { variant: 'warning', label: 'Pending transfer' }
+  }
   if (record.status === 'pending') {
     return { variant: 'warning', label: 'Pending payment' }
   }
@@ -139,6 +152,7 @@ export const PAYMENT_METHOD_NAMES: Record<string, string> = {
   alipay_direct: 'Alipay',
   wxpay: 'WeChat Pay',
   wechat_direct: 'WeChat Pay',
+  bank_transfer: 'Bank Transfer',
   waffo: 'Waffo',
 }
 

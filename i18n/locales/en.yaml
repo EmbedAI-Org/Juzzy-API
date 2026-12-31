@@ -109,3 +109,6 @@ topup.wechat_refund_abnormal_content: "WeChat Pay order {{.TradeNo}} (user ID: {
 topup.wechat_refund_failed_subject: "WeChat Pay refund failed"
 topup.wechat_refund_failed_content: "WeChat Pay order {{.TradeNo}} (user ID: {{.UserId}}, refund number: {{.RefundNo}}, amount: {{.Amount}}) refund failed: {{.Reason}}. User quota has been restored."
 topup.wechat_pay_config_incomplete: "WeChat Pay cannot be enabled. Missing or invalid required configuration: {{.Fields}}"
+topup.bank_transfer_config_incomplete: "Bank transfer top-up cannot be enabled. Missing or invalid required configuration: {{.Fields}}"
+topup.bank_transfer_submitted_subject: "New bank transfer payment request"
+topup.bank_transfer_submitted_content: "User {{.Username}} (ID: {{.UserId}}) submitted bank transfer payment information for order {{.TradeNo}}. Payer: {{.PayerCompany}}; amount: {{.Amount}}."

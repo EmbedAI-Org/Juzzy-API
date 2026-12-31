@@ -131,5 +131,8 @@ const (
 	MsgWechatRefundFailedSubject   = "topup.wechat_refund_failed_subject"
 	MsgWechatRefundFailedContent   = "topup.wechat_refund_failed_content"
 
-	MsgWechatPayConfigIncomplete = "topup.wechat_pay_config_incomplete"
+	MsgWechatPayConfigIncomplete    = "topup.wechat_pay_config_incomplete"
+	MsgBankTransferConfigIncomplete = "topup.bank_transfer_config_incomplete"
+	MsgBankTransferSubmittedSubject = "topup.bank_transfer_submitted_subject"
+	MsgBankTransferSubmittedContent = "topup.bank_transfer_submitted_content"
 )

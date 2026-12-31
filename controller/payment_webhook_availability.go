@@ -71,6 +71,20 @@ func isWechatTopUpEnabled() bool {
 	return setting.ValidateWechatNotifyURL(notifyURL) == nil
 }
 
+func isBankTransferTopUpEnabled() bool {
+	if !isPaymentComplianceConfirmed() {
+		return false
+	}
+	if !setting.BankTransferEnabled {
+		return false
+	}
+	return setting.IsBankTransferConfigComplete(
+		setting.BankTransferAccountName,
+		setting.BankTransferBankName,
+		setting.BankTransferAccountNumber,
+	)
+}
+
 func isStripeTopUpEnabled() bool {
 	if !isPaymentComplianceConfirmed() {
 		return false

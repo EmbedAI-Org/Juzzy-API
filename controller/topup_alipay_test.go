@@ -101,7 +101,7 @@ func setupAlipayTestDB(t *testing.T) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.Log{}, &model.AuditLog{}, &model.SubscriptionPlan{}, &model.SubscriptionOrder{}, &model.UserSubscription{}, &model.UserSession{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.BankTransferOrderDetail{}, &model.BankTransferBankTxnClaim{}, &model.Log{}, &model.AuditLog{}, &model.SubscriptionPlan{}, &model.SubscriptionOrder{}, &model.UserSubscription{}, &model.UserSession{}))
 
 	model.DB = db
 	model.LOG_DB = db

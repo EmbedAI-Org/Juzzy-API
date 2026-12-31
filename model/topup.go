@@ -38,11 +38,14 @@ type TopUp struct {
 	PayURL           string `json:"-" gorm:"type:varchar(512);default:''"`
 	RefundNo         string `json:"refund_no" gorm:"type:varchar(64);default:''"`
 	RefundFailReason string `json:"refund_fail_reason" gorm:"type:varchar(255);default:''"`
+	// 公对公转账订单的非持久化明细视图，仅查询返回列表时附加。
+	BankTransfer *BankTransferOrderView `json:"bank_transfer,omitempty" gorm:"-"`
 }
 
 const (
 	PaymentMethodAlipay       = "alipay_direct"
 	PaymentMethodWechat       = "wechat_direct"
+	PaymentMethodBankTransfer = "bank_transfer"
 	PaymentMethodStripe       = "stripe"
 	PaymentMethodCreem        = "creem"
 	PaymentMethodWaffo        = "waffo"
@@ -54,6 +57,7 @@ const (
 	PaymentProviderEpay         = "epay"
 	PaymentProviderAlipay       = "alipay"
 	PaymentProviderWechat       = "wechat"
+	PaymentProviderBankTransfer = "bank_transfer"
 	PaymentProviderStripe       = "stripe"
 	PaymentProviderCreem        = "creem"
 	PaymentProviderWaffo        = "waffo"
@@ -578,10 +582,11 @@ func topUpQueryCutoff() int64 {
 }
 
 // userTopUpQueryCondition 返回用户历史订单可见条件：普通记录限制最近 30 天，
-// 支付宝直连与微信直连的成功订单不受时间窗口限制，便于查看和申请退款。
+// 支付宝直连与微信直连的成功订单不受时间窗口限制，便于查看和申请退款；
+// 公对公转账订单供本人长期查看回单与发票，不受时间窗口和状态限制。
 func userTopUpQueryCondition(userId int) (string, []any) {
-	return "user_id = ? AND (create_time >= ? OR (payment_provider = ? AND status = ?) OR (payment_provider = ? AND status = ?))",
-		[]any{userId, topUpQueryCutoff(), PaymentProviderAlipay, common.TopUpStatusSuccess, PaymentProviderWechat, common.TopUpStatusSuccess}
+	return "user_id = ? AND (create_time >= ? OR (payment_provider = ? AND status = ?) OR (payment_provider = ? AND status = ?) OR payment_provider = ?)",
+		[]any{userId, topUpQueryCutoff(), PaymentProviderAlipay, common.TopUpStatusSuccess, PaymentProviderWechat, common.TopUpStatusSuccess, PaymentProviderBankTransfer}
 }
 
 func GetUserTopUps(userId int, pageInfo *common.PageInfo, refundStatus ...string) (topups []*TopUp, total int64, err error) {
@@ -616,6 +621,11 @@ func GetUserTopUps(userId int, pageInfo *common.PageInfo, refundStatus ...string
 		return nil, 0, err
 	}
 
+	if err = attachBankTransferViews(tx, topups, false); err != nil {
+		tx.Rollback()
+		return nil, 0, err
+	}
+
 	// Commit transaction
 	if err = tx.Commit().Error; err != nil {
 		return nil, 0, err
@@ -642,6 +652,11 @@ func GetAllTopUps(pageInfo *common.PageInfo) (topups []*TopUp, total int64, err 
 	}
 
 	if err = tx.Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error; err != nil {
+		tx.Rollback()
+		return nil, 0, err
+	}
+
+	if err = attachBankTransferViews(tx, topups, true); err != nil {
 		tx.Rollback()
 		return nil, 0, err
 	}
@@ -695,6 +710,11 @@ func SearchUserTopUps(userId int, keyword string, pageInfo *common.PageInfo, ref
 		return nil, 0, common.NewMessage("Failed to search top-up records")
 	}
 
+	if err = attachBankTransferViews(tx, topups, false); err != nil {
+		tx.Rollback()
+		return nil, 0, err
+	}
+
 	if err = tx.Commit().Error; err != nil {
 		return nil, 0, err
 	}
@@ -733,6 +753,11 @@ func SearchAllTopUps(keyword string, pageInfo *common.PageInfo) (topups []*TopUp
 		tx.Rollback()
 		common.SysError(common.LogText("failed to search topups: %s", err.Error()))
 		return nil, 0, common.NewMessage("Failed to search top-up records")
+	}
+
+	if err = attachBankTransferViews(tx, topups, true); err != nil {
+		tx.Rollback()
+		return nil, 0, err
 	}
 
 	if err = tx.Commit().Error; err != nil {
@@ -776,6 +801,10 @@ func manualCompleteTopUp(tradeNo string, providerTradeNo string, callerIp string
 		// 行级锁，避免并发补单
 		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(topUp).Error; err != nil {
 			return common.NewMessage("Top-up order does not exist")
+		}
+
+		if topUp.PaymentProvider == PaymentProviderBankTransfer {
+			return common.NewMessage("Bank transfer orders must be reviewed in bank transfer management")
 		}
 
 		if providerTradeNo != "" {

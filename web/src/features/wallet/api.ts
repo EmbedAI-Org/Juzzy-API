@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
+import { createServerError } from '@/lib/server-error-message'
 
 import type {
   RedemptionRequest,
@@ -33,6 +34,13 @@ import type {
   AlipayStatusResponse,
   WechatPaymentResponse,
   WechatStatusResponse,
+  BankTransferPayResponse,
+  BankTransferOrderResponse,
+  BankTransferSubmitResponse,
+  BankTransferRequestListResponse,
+  BankTransferPendingCountResponse,
+  BankTransferApproveRequest,
+  BankTransferRejectRequest,
   AffiliateCodeResponse,
   AffiliateTransferResponse,
   BillingHistoryResponse,
@@ -192,6 +200,166 @@ export async function getWechatStatus(
     skipBusinessError: true,
     disableDuplicate: true,
   } as Record<string, unknown>)
+  return res.data
+}
+
+/** 创建公对公转账订单（不调用外部支付接口） */
+export async function requestBankTransferPayment(
+  request: PaymentRequest
+): Promise<BankTransferPayResponse> {
+  const res = await api.post('/api/user/bank-transfer/pay', request, {
+    skipBusinessError: true,
+  } as Record<string, unknown>)
+  return res.data
+}
+
+/** 查询本人公对公订单详情 */
+export async function getBankTransferOrder(
+  tradeNo: string
+): Promise<BankTransferOrderResponse> {
+  const res = await api.get(
+    `/api/user/bank-transfer/order/${encodeURIComponent(tradeNo)}`,
+    {
+      skipBusinessError: true,
+      disableDuplicate: true,
+    } as Record<string, unknown>
+  )
+  return res.data
+}
+
+/** 提交公对公付款信息与回单 */
+export async function submitBankTransferOrder(
+  formData: FormData
+): Promise<BankTransferSubmitResponse> {
+  const res = await api.post('/api/user/bank-transfer/submit', formData, {
+    skipBusinessError: true,
+  } as Record<string, unknown>)
+  return res.data
+}
+
+const bankTransferReceiptMimeTypes = new Set([
+  'image/jpeg',
+  'image/png',
+  'application/pdf',
+])
+
+function parseJsonText(text: string): unknown | null {
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  try {
+    return JSON.parse(trimmed) as unknown
+  } catch {
+    return null
+  }
+}
+
+async function parseJsonBlob(blob: Blob): Promise<unknown | null> {
+  try {
+    return parseJsonText(await blob.text())
+  } catch {
+    return null
+  }
+}
+
+async function requestBankTransferReceiptBlob(
+  url: string,
+  signal?: AbortSignal
+): Promise<Blob> {
+  let response
+  try {
+    response = await api.get<Blob>(url, {
+      responseType: 'blob',
+      skipBusinessError: true,
+      skipErrorHandler: true,
+      disableDuplicate: true,
+      signal,
+    } as Record<string, unknown>)
+  } catch (error) {
+    const errorData = (error as { response?: { data?: unknown } })?.response
+      ?.data
+    if (errorData instanceof Blob) {
+      const parsed = await parseJsonBlob(errorData)
+      if (parsed !== null) throw createServerError(parsed)
+      throw new Error('')
+    }
+    if (errorData && typeof errorData === 'object') {
+      throw createServerError(errorData)
+    }
+    throw error
+  }
+  const data = response.data
+  if (data instanceof Blob) {
+    const contentType = data.type.split(';')[0].trim().toLowerCase()
+    if (bankTransferReceiptMimeTypes.has(contentType)) return data
+    const parsed = await parseJsonBlob(data)
+    if (parsed !== null) throw createServerError(parsed)
+    throw new Error('')
+  }
+  if (typeof data === 'string') {
+    const parsed = parseJsonText(data)
+    if (parsed !== null) throw createServerError(parsed)
+    throw new Error('')
+  }
+  if (data && typeof data === 'object') {
+    throw createServerError(data)
+  }
+  throw new Error('')
+}
+
+export function getBankTransferReceiptBlob(
+  tradeNo: string,
+  signal?: AbortSignal
+): Promise<Blob> {
+  return requestBankTransferReceiptBlob(
+    `/api/user/bank-transfer/receipt/${encodeURIComponent(tradeNo)}`,
+    signal
+  )
+}
+
+export function getAdminBankTransferReceiptBlob(
+  tradeNo: string,
+  signal?: AbortSignal
+): Promise<Blob> {
+  return requestBankTransferReceiptBlob(
+    `/api/admin/topup/bank-transfer/receipt/${encodeURIComponent(tradeNo)}`,
+    signal
+  )
+}
+
+export async function getBankTransferRequests(
+  page: number,
+  pageSize: number,
+  keyword?: string,
+  status?: string
+): Promise<BankTransferRequestListResponse> {
+  const params = new URLSearchParams({
+    p: page.toString(),
+    page_size: pageSize.toString(),
+  })
+  if (keyword) params.append('keyword', keyword)
+  if (status) params.append('status', status)
+  const res = await api.get(
+    `/api/admin/topup/bank-transfer/requests?${params.toString()}`
+  )
+  return res.data
+}
+
+export async function getBankTransferPendingCount(): Promise<BankTransferPendingCountResponse> {
+  const res = await api.get('/api/admin/topup/bank-transfer/pending_count')
+  return res.data
+}
+
+export async function approveBankTransfer(
+  request: BankTransferApproveRequest
+): Promise<ApiResponse> {
+  const res = await api.post('/api/admin/topup/bank-transfer/approve', request)
+  return res.data
+}
+
+export async function rejectBankTransfer(
+  request: BankTransferRejectRequest
+): Promise<ApiResponse> {
+  const res = await api.post('/api/admin/topup/bank-transfer/reject', request)
   return res.data
 }
 

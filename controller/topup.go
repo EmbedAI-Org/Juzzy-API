@@ -96,6 +96,28 @@ func GetTopUpInfo(c *gin.Context) {
 		}
 	}
 
+	// 公对公转账充值方式；资格校验结果单独返回，资格不可用时仍在 pay_methods 中保留入口，
+	// 由前端在页内显示企业认证提示，不隐藏支付方式按钮。
+	enableBankTransfer := isBankTransferTopUpEnabled()
+	if enableBankTransfer {
+		hasBankTransfer := false
+		for _, method := range payMethods {
+			if method["type"] == model.PaymentMethodBankTransfer {
+				hasBankTransfer = true
+				break
+			}
+		}
+		if !hasBankTransfer {
+			payMethods = append(payMethods, map[string]string{
+				"name":      "公对公转账",
+				"type":      model.PaymentMethodBankTransfer,
+				"color":     "#0F766E",
+				"min_topup": strconv.FormatInt(getBankTransferMinTopup(), 10),
+			})
+		}
+	}
+	bankTransferEligible, bankTransferIneligibleReason := getBankTransferEligibility(c.GetInt("id"))
+
 	// Waffo Pancake is displayed above the standard Waffo gateway.
 	enableWaffoPancake := isWaffoPancakeTopUpEnabled()
 	if enableWaffoPancake {
@@ -145,6 +167,10 @@ func GetTopUpInfo(c *gin.Context) {
 		"alipay_min_topup":                 getAlipayMinTopup(),
 		"enable_wechat_topup":              enableWechat,
 		"wechat_min_topup":                 getWechatMinTopup(),
+		"enable_bank_transfer_topup":       enableBankTransfer,
+		"bank_transfer_min_topup":          getBankTransferMinTopup(),
+		"bank_transfer_eligible":           bankTransferEligible,
+		"bank_transfer_ineligible_reason":  bankTransferIneligibleReason,
 		"enable_stripe_topup":              isStripeTopUpEnabled(),
 		"enable_creem_topup":               isCreemTopUpEnabled(),
 		"enable_waffo_topup":               enableWaffo,
@@ -673,6 +699,10 @@ func AdminCompleteTopUp(c *gin.Context) {
 	defer UnlockOrder(req.TradeNo)
 
 	topUp := model.GetTopUpByTradeNo(req.TradeNo)
+	if topUp != nil && topUp.PaymentProvider == model.PaymentProviderBankTransfer {
+		common.ApiError(c, common.NewMessage("Bank transfer orders must be reviewed in bank transfer management"))
+		return
+	}
 	needsAlipayVerify := needsAlipayManualCompleteVerification(topUp)
 	needsWechatVerify := needsWechatManualCompleteVerification(topUp)
 	forceBypass := req.Force && needsAlipayVerify

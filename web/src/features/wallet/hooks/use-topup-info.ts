@@ -59,7 +59,8 @@ function parsePaymentMethods(
   data: unknown,
   stripeMinTopup: number,
   alipayMinTopup: number,
-  wechatMinTopup: number
+  wechatMinTopup: number,
+  bankTransferMinTopup: number
 ): PaymentMethod[] {
   return parseJsonArray(data)
     .filter(
@@ -78,6 +79,8 @@ function parsePaymentMethods(
         minTopup = alipayMinTopup
       } else if (minTopup <= 0 && type === 'wechat_direct') {
         minTopup = wechatMinTopup
+      } else if (minTopup <= 0 && type === 'bank_transfer') {
+        minTopup = bankTransferMinTopup
       }
 
       return {
@@ -195,7 +198,8 @@ export function useTopupInfo() {
           response.data.pay_methods,
           response.data.stripe_min_topup,
           response.data.alipay_min_topup || 1,
-          response.data.wechat_min_topup || 1
+          response.data.wechat_min_topup || 1,
+          response.data.bank_transfer_min_topup || 1
         ),
         amount_options: parseAmountOptions(response.data.amount_options),
         discount: parseDiscountMap(response.data.discount),

@@ -500,6 +500,10 @@ const AUDIT_TEMPLATES: Record<string, string> = {
     'Force-approved Alipay refund for order {{trade_no}} (paid amount {{amount}}, quota {{quota}})',
   'user.topup_refund_reject':
     'Rejected Alipay refund for order {{trade_no}}: {{reason}}',
+  'user.topup_bank_transfer_approve':
+    'Approved bank transfer top-up order {{trade_no}} (amount {{amount}}, bank transaction {{bank_txn_no}})',
+  'user.topup_bank_transfer_reject':
+    'Rejected bank transfer top-up order {{trade_no}}: {{reason}}',
   'user.reset_passkey': 'Reset the user passkey',
   'user.oauth_unbind': 'Removed an OAuth binding for the user',
   // System settings

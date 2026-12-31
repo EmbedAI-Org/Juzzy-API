@@ -132,6 +132,10 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/alipay/status", controller.GetAlipayStatus)
 				selfRoute.POST("/wechat/pay", middleware.CriticalRateLimit(), controller.RequestWechatPay)
 				selfRoute.GET("/wechat/status", controller.GetWechatStatus)
+				selfRoute.POST("/bank-transfer/pay", middleware.CriticalRateLimit(), controller.RequestBankTransferPay)
+				selfRoute.GET("/bank-transfer/order/:trade_no", controller.GetBankTransferOrder)
+				selfRoute.POST("/bank-transfer/submit", middleware.CriticalRateLimit(), controller.SubmitBankTransferOrder)
+				selfRoute.GET("/bank-transfer/receipt/:trade_no", controller.GetBankTransferReceipt)
 				selfRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), controller.RequestStripePay)
 				selfRoute.POST("/stripe/amount", controller.RequestStripeAmount)
 				selfRoute.POST("/creem/pay", middleware.CriticalRateLimit(), controller.RequestCreemPay)
@@ -183,6 +187,16 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.GET("/2fa/stats", controller.Admin2FAStats)
 				adminRoute.DELETE("/:id/2fa", controller.AdminDisable2FA)
 			}
+		}
+
+		adminBankTransferRoute := apiRouter.Group("/admin")
+		adminBankTransferRoute.Use(middleware.DisableCache(), middleware.AdminAuth())
+		{
+			adminBankTransferRoute.GET("/topup/bank-transfer/requests", controller.GetBankTransferRequests)
+			adminBankTransferRoute.GET("/topup/bank-transfer/pending_count", controller.GetBankTransferPendingCount)
+			adminBankTransferRoute.POST("/topup/bank-transfer/approve", controller.ApproveBankTransfer)
+			adminBankTransferRoute.POST("/topup/bank-transfer/reject", controller.RejectBankTransfer)
+			adminBankTransferRoute.GET("/topup/bank-transfer/receipt/:trade_no", controller.AdminGetBankTransferReceipt)
 		}
 
 		// Subscription billing (plans, purchase, admin management)

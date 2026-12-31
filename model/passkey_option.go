@@ -107,6 +107,9 @@ func UpdatePasskeyDomainOptions(values map[string]string, preview bool, confirma
 	if err := validateWechatConfigTransition(values); err != nil {
 		return nil, err
 	}
+	if err := validateBankTransferConfigTransition(values); err != nil {
+		return nil, err
+	}
 	var change *PasskeyDomainChange
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		settings, serverAddress, err := lockPasskeyDomainSettings(tx)

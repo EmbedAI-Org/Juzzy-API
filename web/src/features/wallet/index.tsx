@@ -26,6 +26,7 @@ import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
+import { BankTransferManagementDialog } from './components/dialogs/bank-transfer-management-dialog'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
@@ -46,6 +47,7 @@ import {
   useAlipayPayment,
   useWechatPayment,
 } from './hooks'
+import { useBankTransferPendingCount } from './hooks/use-bank-transfer-pending-count'
 import { useRefundPendingCount } from './hooks/use-refund-pending-count'
 import {
   getDefaultPaymentType,
@@ -53,6 +55,7 @@ import {
   dispatchSelectedPayment,
   isAlipayDirectPayment,
   isWechatDirectPayment,
+  isBankTransferPayment,
 } from './lib'
 import type {
   UserWalletData,
@@ -83,6 +86,11 @@ export function Wallet(props: WalletProps) {
   const [billingDialogOpen, setBillingDialogOpen] = useState(false)
   const [billingHistoryRefreshKey, setBillingHistoryRefreshKey] = useState(0)
   const [refundDialogOpen, setRefundDialogOpen] = useState(false)
+  const [bankTransferDialogOpen, setBankTransferDialogOpen] = useState(false)
+  const [bankTransferMode, setBankTransferMode] = useState(false)
+  const [bankTransferTradeNo, setBankTransferTradeNo] = useState<string | null>(
+    null
+  )
   const [redemptionCode, setRedemptionCode] = useState('')
   const [creemDialogOpen, setCreemDialogOpen] = useState(false)
   const [selectedCreemProduct, setSelectedCreemProduct] =
@@ -95,11 +103,24 @@ export function Wallet(props: WalletProps) {
   const isAdmin = useIsAdmin()
   const { pendingRefundCount, refreshPendingRefundCount } =
     useRefundPendingCount(isAdmin)
+  const { pendingBankTransferCount, refreshPendingBankTransferCount } =
+    useBankTransferPendingCount(isAdmin)
 
   const handleOpenRefundManagement = useCallback(() => {
     setRefundDialogOpen(true)
     void refreshPendingRefundCount()
   }, [refreshPendingRefundCount])
+
+  const handleOpenBankTransferManagement = useCallback(() => {
+    setBankTransferDialogOpen(true)
+    void refreshPendingBankTransferCount()
+  }, [refreshPendingBankTransferCount])
+
+  const handleOpenBankTransferOrder = useCallback((tradeNo: string) => {
+    setBillingDialogOpen(false)
+    setBankTransferTradeNo(tradeNo)
+    setBankTransferMode(true)
+  }, [])
 
   // Calculate effective exchange rate - when display type is USD, use rate of 1
   const effectiveUsdExchangeRate = useMemo(() => {
@@ -210,6 +231,21 @@ export function Wallet(props: WalletProps) {
 
   // Handle payment method selection
   const handlePaymentMethodSelect = async (method: PaymentMethod) => {
+    if (isBankTransferPayment(method.type)) {
+      setSelectedPaymentMethod(method)
+      setSelectedWaffoMethodIndex(null)
+      setBankTransferTradeNo(null)
+      setBankTransferMode(true)
+      setPaymentLoading(method.type)
+      try {
+        await calculatePaymentAmount(topupAmount, method.type)
+      } finally {
+        setPaymentLoading(null)
+      }
+      return
+    }
+    setBankTransferMode(false)
+    setBankTransferTradeNo(null)
     setSelectedPaymentMethod(method)
     setSelectedWaffoMethodIndex(null)
     setPaymentLoading(method.type)
@@ -377,6 +413,14 @@ export function Wallet(props: WalletProps) {
                     isAdmin ? handleOpenRefundManagement : undefined
                   }
                   pendingRefundCount={isAdmin ? pendingRefundCount : undefined}
+                  onOpenBankTransferManagement={
+                    isAdmin ? handleOpenBankTransferManagement : undefined
+                  }
+                  pendingBankTransferCount={
+                    isAdmin ? pendingBankTransferCount : undefined
+                  }
+                  bankTransferMode={bankTransferMode}
+                  bankTransferTradeNo={bankTransferTradeNo}
                   creemProducts={topupInfo?.creem_products}
                   enableCreemTopup={topupInfo?.enable_creem_topup}
                   onCreemProductSelect={handleCreemProductSelect}
@@ -442,14 +486,22 @@ export function Wallet(props: WalletProps) {
         open={billingDialogOpen}
         onOpenChange={setBillingDialogOpen}
         refreshKey={billingHistoryRefreshKey}
+        onOpenBankTransfer={handleOpenBankTransferOrder}
       />
 
       {isAdmin && (
-        <RefundManagementDialog
-          open={refundDialogOpen}
-          onOpenChange={setRefundDialogOpen}
-          onChanged={() => void refreshPendingRefundCount()}
-        />
+        <>
+          <RefundManagementDialog
+            open={refundDialogOpen}
+            onOpenChange={setRefundDialogOpen}
+            onChanged={() => void refreshPendingRefundCount()}
+          />
+          <BankTransferManagementDialog
+            open={bankTransferDialogOpen}
+            onOpenChange={setBankTransferDialogOpen}
+            onChanged={() => void refreshPendingBankTransferCount()}
+          />
+        </>
       )}
 
       <CreemConfirmDialog

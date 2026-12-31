@@ -120,3 +120,70 @@ it('does not show Refund Management for non-admin cards', () => {
   ).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Order History' })).toBeVisible()
 })
+
+it('keeps the bank transfer method clickable below its minimum and only disables other methods', async () => {
+  const onPaymentMethodSelect = vi.fn()
+  renderCard({
+    topupInfo: {
+      enable_online_topup: true,
+      enable_bank_transfer_topup: true,
+      bank_transfer_min_topup: 5,
+      bank_transfer_eligible: true,
+      bank_transfer_ineligible_reason: '',
+      enable_stripe_topup: false,
+      pay_methods: [
+        { name: 'Alipay', type: 'alipay_direct', min_topup: 5 },
+        { name: 'Bank Transfer', type: 'bank_transfer', min_topup: 5 },
+      ],
+      min_topup: 5,
+      stripe_min_topup: 1,
+      amount_options: [],
+      discount: {},
+      enable_redemption: false,
+    },
+    topupAmount: 1,
+    onPaymentMethodSelect,
+  })
+
+  const alipayButton = screen.getByRole('button', { name: /^Alipay/ })
+  const bankButton = screen.getByRole('button', { name: 'Bank Transfer' })
+  expect(alipayButton).toBeDisabled()
+  expect(bankButton).toBeEnabled()
+  await userEvent.setup().click(bankButton)
+  expect(onPaymentMethodSelect).toHaveBeenCalledWith(
+    expect.objectContaining({ type: 'bank_transfer' })
+  )
+})
+
+it('replaces presets with the inline bank transfer panel while bank mode is active', () => {
+  renderCard({
+    topupInfo: {
+      enable_online_topup: true,
+      enable_bank_transfer_topup: true,
+      bank_transfer_min_topup: 2,
+      bank_transfer_eligible: true,
+      bank_transfer_ineligible_reason: '',
+      enable_stripe_topup: false,
+      pay_methods: [
+        { name: 'Alipay', type: 'alipay_direct', min_topup: 1 },
+        { name: 'Bank Transfer', type: 'bank_transfer', min_topup: 2 },
+      ],
+      min_topup: 1,
+      stripe_min_topup: 1,
+      amount_options: [],
+      discount: {},
+      enable_redemption: false,
+    },
+    presetAmounts: [{ value: 77, discount: 1 }],
+    topupAmount: 10,
+    paymentAmount: 10,
+    bankTransferMode: true,
+  })
+
+  expect(screen.queryByText('77')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: 'Generate Transfer Order' })
+  ).toBeVisible()
+  expect(screen.getByRole('spinbutton')).toHaveValue(10)
+  expect(screen.getByText('Amount to pay:')).toBeVisible()
+})

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import i18next from 'i18next'
-import { CreditCard, Landmark } from 'lucide-react'
+import { Building2, CreditCard, Landmark } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { IconAlipay, IconWeChat, IconStripe } from '@/assets/brand-icons'
@@ -124,6 +124,13 @@ export function getPaymentIcon(
         <IconWeChat
           className={className}
           style={{ color: PAYMENT_ICON_COLORS[PAYMENT_TYPES.WECHAT_DIRECT] }}
+        />
+      )
+    case PAYMENT_TYPES.BANK_TRANSFER:
+      return (
+        <Building2
+          className={className}
+          style={{ color: PAYMENT_ICON_COLORS[PAYMENT_TYPES.BANK_TRANSFER] }}
         />
       )
     case PAYMENT_TYPES.STRIPE:

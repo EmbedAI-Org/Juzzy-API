@@ -181,6 +181,13 @@ const BILLING_SECTIONS = [
           WechatNotifyURLValid: settings.WechatNotifyURLValid ?? false,
           WechatServerAddressNotifyURLValid:
             settings.WechatServerAddressNotifyURLValid ?? false,
+          BankTransferEnabled: settings.BankTransferEnabled ?? false,
+          BankTransferAccountName: settings.BankTransferAccountName ?? '',
+          BankTransferBankName: settings.BankTransferBankName ?? '',
+          BankTransferAccountNumber: settings.BankTransferAccountNumber ?? '',
+          BankTransferBankCode: settings.BankTransferBankCode ?? '',
+          BankTransferInstructions: settings.BankTransferInstructions ?? '',
+          BankTransferMinTopUp: settings.BankTransferMinTopUp ?? 1,
           StripeApiSecret: settings.StripeApiSecret,
           StripeWebhookSecret: settings.StripeWebhookSecret,
           StripePriceId: settings.StripePriceId,

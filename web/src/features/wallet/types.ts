@@ -60,6 +60,82 @@ export type WechatStatusResponse = ApiResponse<{
   status: TopupStatus | 'failed'
   expires_at?: number
 }>
+export type BankTransferReviewStatus = '' | 'pending' | 'approved' | 'rejected'
+export interface BankTransferOrderView {
+  pay_amount_fen: number
+  review_status: BankTransferReviewStatus
+  reject_reason?: string
+  submitted_at: number
+  reviewed_at?: number
+  has_receipt: boolean
+  receipt_original_name?: string
+  receipt_mime?: string
+  receipt_size?: number
+  receipt_sha256?: string
+  payer_company?: string
+  payer_bank?: string
+  bank_txn_no?: string
+  invoice_title?: string
+  tax_no?: string
+  invoice_email?: string
+  reviewed_by?: number
+  review_remark?: string
+}
+export interface BankTransferReceiver {
+  account_name: string
+  bank_name: string
+  account_number: string
+  bank_code?: string
+}
+export interface BankTransferOrder {
+  trade_no: string
+  status: TopupStatus
+  review_status: BankTransferReviewStatus
+  reject_reason?: string
+  pay_money: string
+  pay_amount_fen?: number
+  create_time: number
+  complete_time?: number
+  submitted_at?: number
+  reviewed_at?: number
+  submitted: boolean
+  can_submit: boolean
+  payer_company?: string
+  payer_bank?: string
+  bank_txn_no?: string
+  invoice_title?: string
+  tax_no?: string
+  invoice_email?: string
+  has_receipt?: boolean
+  receipt_original_name?: string
+  receipt_mime?: string
+  receipt_size?: number
+  receiver: BankTransferReceiver
+  instructions?: string
+}
+export type BankTransferPayResponse = ApiResponse<BankTransferOrder>
+export type BankTransferOrderResponse = ApiResponse<BankTransferOrder>
+export type BankTransferSubmitResponse = ApiResponse<BankTransferOrder>
+export type BankTransferPendingCountResponse = ApiResponse<number>
+export interface BankTransferRequestRecord extends TopupRecord {
+  username: string
+  email: string
+  bank_transfer?: BankTransferOrderView
+}
+export type BankTransferRequestListResponse = ApiResponse<{
+  items: BankTransferRequestRecord[]
+  total: number
+}>
+export interface BankTransferApproveRequest {
+  trade_no: string
+  received_amount: string
+  bank_txn_no: string
+  remark?: string
+}
+export interface BankTransferRejectRequest {
+  trade_no: string
+  reason: string
+}
 export type AffiliateCodeResponse = ApiResponse<string>
 export type AffiliateTransferResponse = ApiResponse
 export type CreemPaymentResponse = ApiResponse<{ checkout_url: string }>
@@ -151,6 +227,14 @@ export interface TopupInfo {
   enable_wechat_topup?: boolean
   /** Minimum topup amount for WeChat Pay direct */
   wechat_min_topup?: number
+  /** Whether bank transfer topup is enabled */
+  enable_bank_transfer_topup?: boolean
+  /** Minimum topup amount for bank transfer */
+  bank_transfer_min_topup?: number
+  /** Whether the current user is eligible for bank transfer */
+  bank_transfer_eligible?: boolean
+  /** Stable reason code when the user is not eligible */
+  bank_transfer_ineligible_reason?: string
   /** Whether Stripe topup is enabled */
   enable_stripe_topup: boolean
   /** Available payment methods */
@@ -326,6 +410,8 @@ export interface TopupRecord {
   refund_no?: string
   /** Refund failure or abnormal reason */
   refund_fail_reason?: string
+  /** Bank transfer order details when payment_method is bank_transfer */
+  bank_transfer?: BankTransferOrderView
 }
 
 /**

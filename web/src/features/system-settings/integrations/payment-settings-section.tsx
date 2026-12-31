@@ -293,6 +293,19 @@ const paymentSchema = z.object({
   WechatPayPublicKeyPEMConfigured: z.boolean(),
   WechatNotifyURLValid: z.boolean(),
   WechatServerAddressNotifyURLValid: z.boolean(),
+  BankTransferEnabled: z.boolean(),
+  BankTransferAccountName: z.string(),
+  BankTransferBankName: z.string(),
+  BankTransferAccountNumber: z.string().refine((value) => {
+    const trimmed = value.trim()
+    return !trimmed || /^\d{6,32}$/.test(trimmed)
+  }, 'The bank transfer receiving account number is invalid'),
+  BankTransferBankCode: z.string().refine((value) => {
+    const trimmed = value.trim()
+    return !trimmed || /^\d{6,20}$/.test(trimmed)
+  }, 'The bank transfer bank code is invalid'),
+  BankTransferInstructions: z.string(),
+  BankTransferMinTopUp: z.coerce.number().min(1),
   StripeApiSecret: z.string(),
   StripeWebhookSecret: z.string(),
   StripePriceId: z.string(),
@@ -378,6 +391,21 @@ function getWechatMissingRequiredFieldKeys(values: PaymentFormValues) {
     }
   }
   if (!notifyValid) missing.push('WeChat Pay Notify URL')
+  return missing
+}
+
+function getBankTransferMissingRequiredFieldKeys(values: PaymentFormValues) {
+  const missing: string[] = []
+  if (!values.BankTransferAccountName.trim()) {
+    missing.push('Receiving account name')
+  }
+  if (!values.BankTransferBankName.trim()) {
+    missing.push('Bank name')
+  }
+  const accountNumber = values.BankTransferAccountNumber.trim()
+  if (!accountNumber || !/^\d{6,32}$/.test(accountNumber)) {
+    missing.push('Receiving account number')
+  }
   return missing
 }
 type PaymentBaseFormValues = Omit<
@@ -652,6 +680,13 @@ export function PaymentSettingsSection({
       WechatRefundNotifyURL: values.WechatRefundNotifyURL.trim(),
       WechatMinTopUp: values.WechatMinTopUp,
       WechatLatePaymentGraceHours: values.WechatLatePaymentGraceHours,
+      BankTransferEnabled: values.BankTransferEnabled,
+      BankTransferAccountName: values.BankTransferAccountName.trim(),
+      BankTransferBankName: values.BankTransferBankName.trim(),
+      BankTransferAccountNumber: values.BankTransferAccountNumber.trim(),
+      BankTransferBankCode: values.BankTransferBankCode.trim(),
+      BankTransferInstructions: values.BankTransferInstructions.trim(),
+      BankTransferMinTopUp: values.BankTransferMinTopUp,
       StripeApiSecret: values.StripeApiSecret.trim(),
       StripeWebhookSecret: values.StripeWebhookSecret.trim(),
       StripePriceId: values.StripePriceId.trim(),
@@ -723,6 +758,16 @@ export function PaymentSettingsSection({
       WechatMinTopUp: initialRef.current.WechatMinTopUp,
       WechatLatePaymentGraceHours:
         initialRef.current.WechatLatePaymentGraceHours,
+      BankTransferEnabled: initialRef.current.BankTransferEnabled,
+      BankTransferAccountName:
+        initialRef.current.BankTransferAccountName.trim(),
+      BankTransferBankName: initialRef.current.BankTransferBankName.trim(),
+      BankTransferAccountNumber:
+        initialRef.current.BankTransferAccountNumber.trim(),
+      BankTransferBankCode: initialRef.current.BankTransferBankCode.trim(),
+      BankTransferInstructions:
+        initialRef.current.BankTransferInstructions.trim(),
+      BankTransferMinTopUp: initialRef.current.BankTransferMinTopUp,
       StripeApiSecret: initialRef.current.StripeApiSecret.trim(),
       StripeWebhookSecret: initialRef.current.StripeWebhookSecret.trim(),
       StripePriceId: initialRef.current.StripePriceId.trim(),
@@ -981,6 +1026,54 @@ export function PaymentSettingsSection({
 
     if (!initial.WechatPayEnabled && sanitized.WechatPayEnabled) {
       updates.push({ key: 'WechatPayEnabled', value: true })
+    }
+
+    // 对公转账同样先关闭再清空配置、最后开启，保证后端按生效配置校验。
+    if (initial.BankTransferEnabled && !sanitized.BankTransferEnabled) {
+      updates.push({ key: 'BankTransferEnabled', value: false })
+    }
+    if (sanitized.BankTransferAccountName !== initial.BankTransferAccountName) {
+      updates.push({
+        key: 'BankTransferAccountName',
+        value: sanitized.BankTransferAccountName,
+      })
+    }
+    if (sanitized.BankTransferBankName !== initial.BankTransferBankName) {
+      updates.push({
+        key: 'BankTransferBankName',
+        value: sanitized.BankTransferBankName,
+      })
+    }
+    if (
+      sanitized.BankTransferAccountNumber !== initial.BankTransferAccountNumber
+    ) {
+      updates.push({
+        key: 'BankTransferAccountNumber',
+        value: sanitized.BankTransferAccountNumber,
+      })
+    }
+    if (sanitized.BankTransferBankCode !== initial.BankTransferBankCode) {
+      updates.push({
+        key: 'BankTransferBankCode',
+        value: sanitized.BankTransferBankCode,
+      })
+    }
+    if (
+      sanitized.BankTransferInstructions !== initial.BankTransferInstructions
+    ) {
+      updates.push({
+        key: 'BankTransferInstructions',
+        value: sanitized.BankTransferInstructions,
+      })
+    }
+    if (sanitized.BankTransferMinTopUp !== initial.BankTransferMinTopUp) {
+      updates.push({
+        key: 'BankTransferMinTopUp',
+        value: sanitized.BankTransferMinTopUp,
+      })
+    }
+    if (!initial.BankTransferEnabled && sanitized.BankTransferEnabled) {
+      updates.push({ key: 'BankTransferEnabled', value: true })
     }
 
     if (
@@ -1301,11 +1394,14 @@ export function PaymentSettingsSection({
           />
           <Tabs defaultValue='general' className='min-w-0'>
             <div className='overflow-x-auto pb-1'>
-              <TabsList className='grid min-w-[57rem] grid-cols-8'>
+              <TabsList className='grid min-w-[64rem] grid-cols-9'>
                 <TabsTrigger value='general'>{t('General')}</TabsTrigger>
                 <TabsTrigger value='epay'>Epay</TabsTrigger>
                 <TabsTrigger value='alipay'>{t('Alipay')}</TabsTrigger>
                 <TabsTrigger value='wechat'>{t('WeChat Pay')}</TabsTrigger>
+                <TabsTrigger value='bank-transfer'>
+                  {t('Bank Transfer')}
+                </TabsTrigger>
                 <TabsTrigger value='stripe'>{t('Stripe')}</TabsTrigger>
                 <TabsTrigger value='creem'>Creem</TabsTrigger>
                 <TabsTrigger value='waffo-pancake'>Waffo Pancake</TabsTrigger>
@@ -2454,6 +2550,226 @@ export function PaymentSettingsSection({
               </div>
             </TabsContent>
 
+            <TabsContent
+              value='bank-transfer'
+              className={paymentTabContentClassName}
+            >
+              <div className='space-y-4'>
+                <div>
+                  <h3 className='text-lg font-medium'>{t('Bank Transfer')}</h3>
+                  <p className='text-muted-foreground text-sm'>
+                    {t(
+                      'Configuration for corporate bank transfer top-up with manual review'
+                    )}
+                  </p>
+                  <p className='text-muted-foreground mt-1 text-xs'>
+                    {t('* Required field')}
+                  </p>
+                </div>
+
+                <FormField
+                  control={form.control}
+                  name='BankTransferEnabled'
+                  render={({ field }) => (
+                    <FormItem>
+                      <div className='flex items-center gap-3'>
+                        <FormLabel>{t('Enable Bank Transfer')}</FormLabel>
+                        <FormControl>
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={(checked) => {
+                              if (checked) {
+                                const missing =
+                                  getBankTransferMissingRequiredFieldKeys(
+                                    form.getValues()
+                                  )
+                                if (missing.length > 0) {
+                                  toast.error(
+                                    t(
+                                      'Cannot enable Bank Transfer. Complete the following required fields: {{fields}}',
+                                      {
+                                        fields: missing
+                                          .map((key) => t(key))
+                                          .join(', '),
+                                      }
+                                    )
+                                  )
+                                  return
+                                }
+                              }
+                              field.onChange(checked)
+                            }}
+                          />
+                        </FormControl>
+                      </div>
+                      <FormDescription>
+                        {t(
+                          'Show Bank Transfer as a top-up method when enabled and configuration is complete'
+                        )}
+                      </FormDescription>
+                    </FormItem>
+                  )}
+                />
+
+                <div className='rounded-md bg-blue-50 p-4 text-sm text-blue-900 dark:bg-blue-950 dark:text-blue-100'>
+                  <p>
+                    {t(
+                      'The receiving bank account information is shown to users after they create a bank transfer order. Receipt files are stored in a private directory.'
+                    )}
+                  </p>
+                </div>
+
+                <div className='grid gap-6 md:grid-cols-2'>
+                  <FormField
+                    control={form.control}
+                    name='BankTransferAccountName'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>
+                          {t('Receiving account name')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='Example Co., Ltd.'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Name of the company receiving the bank transfer')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='BankTransferBankName'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>{t('Bank name')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='Example Bank'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Name of the receiving bank branch')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='BankTransferAccountNumber'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel required>
+                          {t('Receiving account number')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            inputMode='numeric'
+                            placeholder='6222021234567890123'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Digits only, 6 to 32 characters')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='BankTransferBankCode'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Bank code')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            inputMode='numeric'
+                            placeholder='102100099996'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Optional 6 to 20 digit bank routing number')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='BankTransferInstructions'
+                    render={({ field }) => (
+                      <FormItem className='md:col-span-2'>
+                        <FormLabel>{t('Transfer instructions')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={3}
+                            placeholder={t(
+                              'Please include the order number in the transfer remarks.'
+                            )}
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Shown to users on the bank transfer payment panel'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='BankTransferMinTopUp'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Minimum top-up')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            step='1'
+                            min={1}
+                            {...safeNumberFieldProps(field)}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Minimum top-up amount for Bank Transfer')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              </div>
+            </TabsContent>
             <TabsContent value='stripe' className={paymentTabContentClassName}>
               <div className='space-y-4'>
                 <div>
