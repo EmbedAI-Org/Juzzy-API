@@ -77,7 +77,6 @@ export const SETTING_LABELS: Record<string, string> = {
   'feature.data_export_enabled': 'Data Export',
   'feature.drawing_enabled': 'Drawing',
   'security.turnstile_enabled': 'Turnstile Verification',
-  'deployment.io_net_api_key_configured': 'IO.NET API Key Configured',
   'oauth.github_client_id': 'GitHub Client ID',
   'oauth.github_client_secret': 'GitHub Client Secret',
   'payment.epay_key': 'EPay Key',

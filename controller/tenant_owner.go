@@ -134,8 +134,6 @@ func defaultTenantSettingValue(tenantID int64, key string) (string, bool) {
 		return jsonBoolValue(common.DrawingEnabled), true
 	case "security.turnstile_enabled":
 		return jsonBoolValue(common.TurnstileCheckEnabled), true
-	case "deployment.io_net_api_key_configured":
-		return jsonBoolValue(strings.TrimSpace(common.OptionMap["model_deployment.ionet.api_key"]) != ""), true
 	default:
 		return "", false
 	}
