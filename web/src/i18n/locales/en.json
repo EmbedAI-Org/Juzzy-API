@@ -8251,5 +8251,14 @@
   "Leave both blank if not configured": "Leave both blank if not configured",
   "Min (CNY / 1M)": "Min (CNY / 1M)",
   "Max (CNY / 1M)": "Max (CNY / 1M)",
-  "Save model bounds": "Save model bounds"
+  "Save model bounds": "Save model bounds",
+  "Token expression": "Token expression",
+  "Per-request": "Per-request",
+  "Token ratio": "Token ratio",
+  "CNY / 1M tokens": "CNY / 1M tokens",
+  "Billing expression": "Billing expression",
+  "Billing expression is required": "Billing expression is required",
+  "All branches are preserved and validated against Root token price bounds on save.": "All branches are preserved and validated against Root token price bounds on save.",
+  "Per-request price (CNY)": "Per-request price (CNY)",
+  "This model is unpriced and cannot be edited here.": "This model is unpriced and cannot be edited here."
 }

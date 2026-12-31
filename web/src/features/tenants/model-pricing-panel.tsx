@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import {
   DEFAULT_QUOTA_PER_UNIT,
   RATIO_PRICE_ITEM_KEYS,
@@ -37,6 +38,7 @@ import {
   priceItemLabelKey,
   readFiniteNumber,
 } from '@/features/model-pricing/token-price'
+import { markServerErrorHandled } from '@/lib/handle-server-error'
 import { getServerMessage } from '@/lib/server-error-message'
 
 import {
@@ -168,6 +170,16 @@ function TenantPricingRow(props: {
   const [completionPrice, setCompletionPrice] = useState(
     formatDecimalInput(derived.c)
   )
+  const [exprPrices, setExprPrices] = useState<Record<string, string>>(
+    () => ({ ...item.expr_items })
+  )
+  const [complexExpr, setComplexExpr] = useState(
+    () => item.billing_expr || ''
+  )
+  const [perCallPrice, setPerCallPrice] = useState(() => {
+    const mp = readFiniteNumber(item.effective.ModelPrice)
+    return mp !== null ? formatDecimalInput(mp) : ''
+  })
   const [formError, setFormError] = useState('')
 
   const hasModelPrice =
@@ -175,7 +187,22 @@ function TenantPricingRow(props: {
     item.billing_mode !== 'tiered_expr'
   const hasExpression =
     item.billing_mode === 'tiered_expr' || Boolean(item.billing_expr)
-  const isTokenBased = !hasModelPrice && !hasExpression
+  let inferredPricingKind: 'token_expr' | 'per_call' | 'token_ratio' =
+    'token_ratio'
+  if (hasExpression) {
+    inferredPricingKind = 'token_expr'
+  } else if (hasModelPrice) {
+    inferredPricingKind = 'per_call'
+  }
+  const pricingKind = item.pricing_kind ?? inferredPricingKind
+  const isTokenRatio = pricingKind === 'token_ratio'
+  const isTokenExpr = pricingKind === 'token_expr'
+  const isPerCall = pricingKind === 'per_call'
+  const isExprEditable =
+    isTokenExpr &&
+    Boolean(item.expr_editable) &&
+    Object.keys(item.expr_items ?? {}).length > 0
+  const isComplexExpr = isTokenExpr && !isExprEditable
   const hasOverride = Boolean(item.price_config && item.price_config.trim())
   const activeBounds = new Map(
     item.bounds
@@ -187,10 +214,13 @@ function TenantPricingRow(props: {
   )
 
   const saveMutation = useMutation({
-    mutationFn: async (config: Record<string, unknown> | '') => {
+    mutationFn: async (payload: {
+      price_config?: Record<string, unknown> | ''
+      token_prices?: Record<string, string>
+    }) => {
       const entry = {
         model_name: item.model_name,
-        price_config: config,
+        ...payload,
         constraint_version: item.constraint_version,
       }
       if (props.admin && props.tenantId) {
@@ -205,6 +235,7 @@ function TenantPricingRow(props: {
     },
     onError: (error) => {
       setFormError(extractErrorText(error, t('Failed to save pricing')))
+      markServerErrorHandled(error)
     },
   })
 
@@ -252,11 +283,79 @@ function TenantPricingRow(props: {
 
   const handleSave = () => {
     setFormError('')
-    if (!isTokenBased) {
-      setFormError(
-        t(
-          'This model uses per-request or expression billing; token unit prices cannot be edited here.'
+    if (isExprEditable) {
+      const keys = Object.keys(item.expr_items ?? {})
+      if (activeBounds.size === 0) {
+        setFormError(
+          t(
+            'No active token price bounds are configured for this model. Ask Root to configure bounds first.'
+          )
         )
+        return
+      }
+      const missingExprBounds = keys.filter((key) => !activeBounds.has(key))
+      if (missingExprBounds.length > 0) {
+        setFormError(
+          t('Missing active bounds for: {{items}}', {
+            items: missingExprBounds
+              .map((key) => t(priceItemLabelKey(key)))
+              .join(', '),
+          })
+        )
+        return
+      }
+      const nextTokenPrices: Record<string, string> = {}
+      for (const key of keys) {
+        const raw = (exprPrices[key] ?? '').trim()
+        const labelKey = priceItemLabelKey(key)
+        const parsed = validatePrice(raw, labelKey)
+        if ('error' in parsed) {
+          setFormError(parsed.error)
+          return
+        }
+        const boundErr = checkBound(parsed.value, key, labelKey)
+        if (boundErr) {
+          setFormError(boundErr)
+          return
+        }
+        nextTokenPrices[key] = raw
+      }
+      saveMutation.mutate({ token_prices: nextTokenPrices })
+      return
+    }
+    if (isComplexExpr) {
+      const trimmedExpr = complexExpr.trim()
+      if (!trimmedExpr) {
+        setFormError(t('Billing expression is required'))
+        return
+      }
+      saveMutation.mutate({
+        price_config: {
+          'billing_setting.billing_mode': 'tiered_expr',
+          'billing_setting.billing_expr': trimmedExpr,
+        },
+      })
+      return
+    }
+    if (isPerCall) {
+      const parsedPerCall = validatePrice(
+        perCallPrice,
+        'Per-request price (CNY)'
+      )
+      if ('error' in parsedPerCall) {
+        setFormError(parsedPerCall.error)
+        return
+      }
+      saveMutation.mutate({
+        price_config: {
+          ModelPrice: parsedPerCall.value,
+        },
+      })
+      return
+    }
+    if (!isTokenRatio) {
+      setFormError(
+        t('This model is unpriced and cannot be edited here.')
       )
       return
     }
@@ -296,7 +395,7 @@ function TenantPricingRow(props: {
     config.ModelRatio = cnyPriceToModelRatio(prompt.value, quotaPerUnit)
     if (completionPrice.trim() === '') {
       delete config.CompletionRatio
-      saveMutation.mutate(config)
+      saveMutation.mutate({ price_config: config })
       return
     }
     const parsedCompletion = validatePrice(
@@ -324,12 +423,220 @@ function TenantPricingRow(props: {
     if (prompt.value > 0) {
       config.CompletionRatio = Number((completion / prompt.value).toFixed(12))
     }
-    saveMutation.mutate(config)
+    saveMutation.mutate({ price_config: config })
   }
 
   const handleRestore = () => {
     setFormError('')
-    saveMutation.mutate('')
+    saveMutation.mutate({ price_config: '' })
+  }
+
+  let pricingKindLabel = t('Token ratio')
+  if (pricingKind === 'token_expr') {
+    pricingKindLabel = t('Token expression')
+  } else if (pricingKind === 'per_call') {
+    pricingKindLabel = t('Per-request')
+  }
+
+  let editorBody: React.ReactNode
+  if (isExprEditable) {
+    editorBody = (
+      <div className='space-y-2'>
+        <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
+          {Object.keys(item.expr_items ?? {}).map((key) => (
+            <div key={key} className='space-y-1'>
+              <Label htmlFor={`tenant-expr-${item.model_name}-${key}`}>
+                {t(priceItemLabelKey(key))} ({t('CNY / 1M tokens')})
+              </Label>
+              <Input
+                id={`tenant-expr-${item.model_name}-${key}`}
+                inputMode='decimal'
+                value={exprPrices[key] ?? ''}
+                disabled={props.readOnly || saveMutation.isPending}
+                onChange={(event) =>
+                  setExprPrices((prev) => ({
+                    ...prev,
+                    [key]: event.target.value,
+                  }))
+                }
+              />
+            </div>
+          ))}
+        </div>
+        {!props.readOnly ? (
+          <div className='flex flex-wrap gap-2'>
+            <Button
+              size='sm'
+              onClick={handleSave}
+              disabled={saveMutation.isPending}
+            >
+              {t('Save tenant price')}
+            </Button>
+            {hasOverride ? (
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={handleRestore}
+                disabled={saveMutation.isPending}
+              >
+                {t('Use platform default price')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    )
+  } else if (isTokenRatio) {
+    editorBody = (
+      <div className='space-y-2'>
+        <div className='grid gap-3 sm:grid-cols-2'>
+          <div className='space-y-1'>
+            <Label htmlFor={`tenant-prompt-${item.model_name}`}>
+              {t('Prompt price (CNY / 1M tokens)')}
+            </Label>
+            <Input
+              id={`tenant-prompt-${item.model_name}`}
+              inputMode='decimal'
+              value={promptPrice}
+              disabled={props.readOnly || saveMutation.isPending}
+              onChange={(event) => setPromptPrice(event.target.value)}
+            />
+          </div>
+          <div className='space-y-1'>
+            <Label htmlFor={`tenant-completion-${item.model_name}`}>
+              {t('Completion price (CNY / 1M tokens)')}
+            </Label>
+            <Input
+              id={`tenant-completion-${item.model_name}`}
+              inputMode='decimal'
+              value={completionPrice}
+              disabled={props.readOnly || saveMutation.isPending}
+              onChange={(event) => setCompletionPrice(event.target.value)}
+            />
+          </div>
+        </div>
+        {!props.readOnly ? (
+          <div className='flex flex-wrap gap-2'>
+            <Button
+              size='sm'
+              onClick={handleSave}
+              disabled={saveMutation.isPending}
+            >
+              {t('Save tenant price')}
+            </Button>
+            {hasOverride ? (
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={handleRestore}
+                disabled={saveMutation.isPending}
+              >
+                {t('Use platform default price')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    )
+  } else if (isComplexExpr) {
+    editorBody = (
+      <div className='space-y-2'>
+        <div className='space-y-1'>
+          <Label htmlFor={`tenant-complex-expr-${item.model_name}`}>
+            {t('Billing expression')}
+          </Label>
+          <Textarea
+            id={`tenant-complex-expr-${item.model_name}`}
+            className='min-h-20 font-mono text-xs'
+            value={complexExpr}
+            disabled={props.readOnly || saveMutation.isPending}
+            onChange={(event) => setComplexExpr(event.target.value)}
+          />
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'All branches are preserved and validated against Root token price bounds on save.'
+            )}
+          </p>
+        </div>
+        {!props.readOnly ? (
+          <div className='flex flex-wrap gap-2'>
+            <Button
+              size='sm'
+              onClick={handleSave}
+              disabled={saveMutation.isPending}
+            >
+              {t('Save tenant price')}
+            </Button>
+            {hasOverride ? (
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={handleRestore}
+                disabled={saveMutation.isPending}
+              >
+                {t('Use platform default price')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    )
+  } else if (isPerCall) {
+    editorBody = (
+      <div className='space-y-2'>
+        <div className='max-w-xs space-y-1'>
+          <Label htmlFor={`tenant-per-call-${item.model_name}`}>
+            {t('Per-request price (CNY)')}
+          </Label>
+          <Input
+            id={`tenant-per-call-${item.model_name}`}
+            inputMode='decimal'
+            value={perCallPrice}
+            disabled={props.readOnly || saveMutation.isPending}
+            onChange={(event) => setPerCallPrice(event.target.value)}
+          />
+        </div>
+        {!props.readOnly ? (
+          <div className='flex flex-wrap gap-2'>
+            <Button
+              size='sm'
+              onClick={handleSave}
+              disabled={saveMutation.isPending}
+            >
+              {t('Save tenant price')}
+            </Button>
+            {hasOverride ? (
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={handleRestore}
+                disabled={saveMutation.isPending}
+              >
+                {t('Use platform default price')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    )
+  } else {
+    editorBody = (
+      <div className='space-y-2'>
+        <p className='text-muted-foreground text-xs'>
+          {t('This model is unpriced and cannot be edited here.')}
+        </p>
+        {!props.readOnly && hasOverride ? (
+          <Button
+            size='sm'
+            variant='outline'
+            onClick={handleRestore}
+            disabled={saveMutation.isPending}
+          >
+            {t('Use platform default price')}
+          </Button>
+        ) : null}
+      </div>
+    )
   }
 
   return (
@@ -343,9 +650,7 @@ function TenantPricingRow(props: {
             ) : (
               <Badge variant='outline'>{t('Inherited platform price')}</Badge>
             )}
-            {isTokenBased ? null : (
-              <Badge variant='outline'>{t('Non-token billing')}</Badge>
-            )}
+            <Badge variant='outline'>{pricingKindLabel}</Badge>
           </div>
           {item.billing_model_name &&
           item.billing_model_name !== item.model_name ? (
@@ -428,75 +733,7 @@ function TenantPricingRow(props: {
         </div>
       ) : null}
 
-      {isTokenBased ? (
-        <div className='space-y-2'>
-          <div className='grid gap-3 sm:grid-cols-2'>
-            <div className='space-y-1'>
-              <Label htmlFor={`tenant-prompt-${item.model_name}`}>
-                {t('Prompt price (CNY / 1M tokens)')}
-              </Label>
-              <Input
-                id={`tenant-prompt-${item.model_name}`}
-                inputMode='decimal'
-                value={promptPrice}
-                disabled={props.readOnly || saveMutation.isPending}
-                onChange={(event) => setPromptPrice(event.target.value)}
-              />
-            </div>
-            <div className='space-y-1'>
-              <Label htmlFor={`tenant-completion-${item.model_name}`}>
-                {t('Completion price (CNY / 1M tokens)')}
-              </Label>
-              <Input
-                id={`tenant-completion-${item.model_name}`}
-                inputMode='decimal'
-                value={completionPrice}
-                disabled={props.readOnly || saveMutation.isPending}
-                onChange={(event) => setCompletionPrice(event.target.value)}
-              />
-            </div>
-          </div>
-          {!props.readOnly ? (
-            <div className='flex flex-wrap gap-2'>
-              <Button
-                size='sm'
-                onClick={handleSave}
-                disabled={saveMutation.isPending}
-              >
-                {t('Save tenant price')}
-              </Button>
-              {hasOverride ? (
-                <Button
-                  size='sm'
-                  variant='outline'
-                  onClick={handleRestore}
-                  disabled={saveMutation.isPending}
-                >
-                  {t('Use platform default price')}
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : (
-        <div className='space-y-2'>
-          <p className='text-muted-foreground text-xs'>
-            {t(
-              'This model uses per-request or expression billing; token unit price bounds do not apply.'
-            )}
-          </p>
-          {!props.readOnly && hasOverride ? (
-            <Button
-              size='sm'
-              variant='outline'
-              onClick={handleRestore}
-              disabled={saveMutation.isPending}
-            >
-              {t('Use platform default price')}
-            </Button>
-          ) : null}
-        </div>
-      )}
+      {editorBody}
 
       {formError ? (
         <Alert variant='destructive'>

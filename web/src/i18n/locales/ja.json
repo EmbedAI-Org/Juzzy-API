@@ -8251,5 +8251,14 @@
   "Leave both blank if not configured": "未設定の場合は両方空欄にしてください",
   "Min (CNY / 1M)": "最低 (CNY / 100万)",
   "Max (CNY / 1M)": "最高 (CNY / 100万)",
-  "Save model bounds": "モデル境界を保存"
+  "Save model bounds": "モデル境界を保存",
+  "Token expression": "トークン式",
+  "Per-request": "リクエスト課金",
+  "Token ratio": "トークン倍率",
+  "CNY / 1M tokens": "CNY / 100万トークン",
+  "Billing expression": "課金式",
+  "Billing expression is required": "課金式は必須です",
+  "All branches are preserved and validated against Root token price bounds on save.": "保存時にすべての分岐が保持され、Root のトークン価格境界に対して検証されます。",
+  "Per-request price (CNY)": "リクエスト単価 (CNY)",
+  "This model is unpriced and cannot be edited here.": "このモデルは課金設定がないため、ここでは編集できません。"
 }

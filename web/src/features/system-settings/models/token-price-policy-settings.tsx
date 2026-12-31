@@ -27,6 +27,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   formatCnyUnitPrice,
   priceItemLabelKey,
 } from '@/features/model-pricing/token-price'
@@ -34,9 +41,9 @@ import { markServerErrorHandled } from '@/lib/handle-server-error'
 import { getServerMessage } from '@/lib/server-error-message'
 
 import {
-  deleteModelPricePolicy,
   listModelPricePolicies,
   replaceModelPricePolicies,
+  type ModelPricePolicyStatus,
   type ModelTokenPricePolicy,
   type ReplaceModelPricePoliciesItem,
   type ReplaceModelPricePoliciesPayload,
@@ -63,6 +70,10 @@ const ALL_STANDARD_ITEMS = [
   ...REQUIRED_PRICE_ITEMS,
   ...OPTIONAL_PRICE_ITEMS,
 ] as const
+
+const STANDARD_ITEM_SET = new Set<string>(
+  ALL_STANDARD_ITEMS.map((item) => item.value)
+)
 
 const QUERY_KEY = ['admin', 'model-price-policies'] as const
 
@@ -98,7 +109,10 @@ export function TokenPricePolicySettings() {
   const [filterModel, setFilterModel] = useState('')
   const [appliedFilter, setAppliedFilter] = useState('')
   const [modelName, setModelName] = useState('')
+  const [groupStatus, setGroupStatus] =
+    useState<ModelPricePolicyStatus>('active')
   const [drafts, setDrafts] = useState<Record<string, BoundDraft>>(emptyDrafts)
+  const [extraItems, setExtraItems] = useState<string[]>([])
   const [formError, setFormError] = useState('')
 
   const policiesQuery = useQuery({
@@ -127,24 +141,6 @@ export function TokenPricePolicySettings() {
     },
   })
 
-  const deleteMutation = useMutation({
-    mutationFn: (input: { modelName: string; priceItem: string }) =>
-      deleteModelPricePolicy(input.modelName, input.priceItem),
-    onSuccess: async () => {
-      setFormError('')
-      toast.success(t('Token price bound deleted'))
-      await refresh()
-    },
-    onError: (error) => {
-      const message = extractErrorText(
-        error,
-        t('Failed to delete token price bound')
-      )
-      setFormError(message)
-      markServerErrorHandled(error)
-    },
-  })
-
   const updateDraft = (key: string, field: 'min' | 'max', value: string) => {
     setDrafts((prev) => ({
       ...prev,
@@ -159,7 +155,9 @@ export function TokenPricePolicySettings() {
   const handleResetForm = () => {
     setFormError('')
     setModelName('')
+    setGroupStatus('active')
     setDrafts(emptyDrafts())
+    setExtraItems([])
   }
 
   const handleSave = () => {
@@ -188,7 +186,7 @@ export function TokenPricePolicySettings() {
         price_item: req.value,
         min_price: min,
         max_price: max,
-        status: 'active',
+        status: groupStatus,
       })
     }
 
@@ -209,7 +207,28 @@ export function TokenPricePolicySettings() {
         price_item: opt.value,
         min_price: min,
         max_price: max,
-        status: 'active',
+        status: groupStatus,
+      })
+    }
+
+    for (const customKey of extraItems) {
+      const draft = drafts[customKey] ?? { min: '', max: '' }
+      const min = draft.min.trim()
+      const max = draft.max.trim()
+      if ((min === '') !== (max === '')) {
+        setFormError(
+          t(
+            'Optional item {{item}} must have both minimum and maximum prices, or leave both blank',
+            { item: customKey }
+          )
+        )
+        return
+      }
+      items.push({
+        price_item: customKey,
+        min_price: min,
+        max_price: max,
+        status: groupStatus,
       })
     }
 
@@ -219,33 +238,43 @@ export function TokenPricePolicySettings() {
     })
   }
 
-  const items = policiesQuery.data?.items ?? []
+  const rawItems = policiesQuery.data?.items
   const policyVersion = policiesQuery.data?.token_price_policy_version ?? ''
   const isPolicyListReady = !policiesQuery.isLoading && !policiesQuery.isError
 
   const groupedByModel = useMemo(() => {
     const map = new Map<string, ModelTokenPricePolicy[]>()
-    for (const row of items) {
+    for (const row of rawItems ?? []) {
       const list = map.get(row.model_name) ?? []
       list.push(row)
       map.set(row.model_name, list)
     }
-    return Array.from(map.entries()).map(([name, rows]) => ({
+    return [...map.entries()].map(([name, rows]) => ({
       modelName: name,
       rows,
     }))
-  }, [items])
+  }, [rawItems])
 
   const handleEditModel = (name: string, rows: ModelTokenPricePolicy[]) => {
     setFormError('')
     setModelName(name)
     const next = emptyDrafts()
+    const extras: string[] = []
+    let detectedStatus: ModelPricePolicyStatus = 'active'
     for (const row of rows) {
       next[row.price_item] = {
         min: row.min_price,
         max: row.max_price,
       }
+      if (!STANDARD_ITEM_SET.has(row.price_item)) {
+        extras.push(row.price_item)
+      }
+      if (row.price_item === 'p' || row.price_item === 'c') {
+        detectedStatus = row.status
+      }
     }
+    setGroupStatus(detectedStatus)
+    setExtraItems(extras)
     setDrafts(next)
   }
 
@@ -281,17 +310,45 @@ export function TokenPricePolicySettings() {
           </Button>
         </div>
 
-        <div className='flex flex-col gap-1.5'>
-          <Label htmlFor='policy-model-name' className='text-xs leading-4'>
-            {t('Model name')}
-          </Label>
-          <Input
-            id='policy-model-name'
-            className='h-8 w-64'
-            placeholder='gpt-4o'
-            value={modelName}
-            onChange={(event) => setModelName(event.target.value)}
-          />
+        <div className='flex flex-wrap items-end gap-4'>
+          <div className='flex flex-col gap-1.5'>
+            <Label htmlFor='policy-model-name' className='text-xs leading-4'>
+              {t('Model name')}
+            </Label>
+            <Input
+              id='policy-model-name'
+              className='h-8 w-64'
+              placeholder='gpt-4o'
+              value={modelName}
+              onChange={(event) => setModelName(event.target.value)}
+            />
+          </div>
+
+          <div className='flex flex-col gap-1.5'>
+            <Label htmlFor='policy-group-status' className='text-xs leading-4'>
+              {t('Status')}
+            </Label>
+            <Select
+              value={groupStatus}
+              onValueChange={(value) => {
+                if (value === 'active' || value === 'disabled') {
+                  setGroupStatus(value)
+                }
+              }}
+            >
+              <SelectTrigger
+                id='policy-group-status'
+                aria-label={t('Status')}
+                className='h-8 w-36'
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='active'>{t('Active')}</SelectItem>
+                <SelectItem value='disabled'>{t('Disabled')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
         {/* Required items */}
@@ -428,6 +485,59 @@ export function TokenPricePolicySettings() {
                 </div>
               )
             })}
+            {extraItems.map((customKey) => {
+              const draft = drafts[customKey] ?? { min: '', max: '' }
+              return (
+                <div
+                  key={customKey}
+                  className='space-y-2 rounded-md border border-dashed p-3'
+                >
+                  <div className='font-mono text-xs font-medium'>
+                    {customKey}
+                  </div>
+                  <div className='grid grid-cols-2 gap-2'>
+                    <div className='flex flex-col gap-1'>
+                      <Label
+                        htmlFor={`policy-${customKey}-min`}
+                        className='text-muted-foreground text-xs'
+                      >
+                        {t('Min (CNY / 1M)')}
+                      </Label>
+                      <Input
+                        id={`policy-${customKey}-min`}
+                        aria-label={`${customKey} ${t('Min (CNY / 1M)')}`}
+                        className='h-8'
+                        inputMode='decimal'
+                        placeholder='—'
+                        value={draft.min}
+                        onChange={(event) =>
+                          updateDraft(customKey, 'min', event.target.value)
+                        }
+                      />
+                    </div>
+                    <div className='flex flex-col gap-1'>
+                      <Label
+                        htmlFor={`policy-${customKey}-max`}
+                        className='text-muted-foreground text-xs'
+                      >
+                        {t('Max (CNY / 1M)')}
+                      </Label>
+                      <Input
+                        id={`policy-${customKey}-max`}
+                        aria-label={`${customKey} ${t('Max (CNY / 1M)')}`}
+                        className='h-8'
+                        inputMode='decimal'
+                        placeholder='—'
+                        value={draft.max}
+                        onChange={(event) =>
+                          updateDraft(customKey, 'max', event.target.value)
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
           </div>
         </div>
 
@@ -553,9 +663,6 @@ export function TokenPricePolicySettings() {
                       <th className='px-3 py-1.5 text-left font-medium'>
                         {t('Status')}
                       </th>
-                      <th className='px-3 py-1.5 text-right font-medium'>
-                        {t('Actions')}
-                      </th>
                     </tr>
                   </thead>
                   <tbody className='divide-y'>
@@ -580,23 +687,6 @@ export function TokenPricePolicySettings() {
                               ? t('Active')
                               : t('Disabled')}
                           </Badge>
-                        </td>
-                        <td className='px-3 py-1.5 text-right'>
-                          <Button
-                            type='button'
-                            size='sm'
-                            variant='ghost'
-                            className='text-destructive hover:text-destructive h-7 text-xs'
-                            disabled={deleteMutation.isPending}
-                            onClick={() =>
-                              deleteMutation.mutate({
-                                modelName: row.model_name,
-                                priceItem: row.price_item,
-                              })
-                            }
-                          >
-                            {t('Delete')}
-                          </Button>
                         </td>
                       </tr>
                     ))}

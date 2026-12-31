@@ -16,8 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { renderHook, act } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { useStreamRequest } from '../use-stream-request'
 
 const sseCalls: Array<{ url: string; options: unknown }> = []
 
@@ -38,8 +40,6 @@ vi.mock('@/lib/api', () => ({
     Authorization: 'Bearer test-token',
   }),
 }))
-
-import { useStreamRequest } from '../use-stream-request'
 
 afterEach(() => {
   sseCalls.length = 0

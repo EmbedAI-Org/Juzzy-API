@@ -42,7 +42,7 @@ afterEach(() => {
 })
 
 describe('TokenPricePolicySettings', () => {
-  it('loads policies, saves unified model bounds via batch endpoint, filters, and deletes', async () => {
+  it('loads policies without per-row delete, preserves task_token rows, clears optional cr, and filters', async () => {
     const user = userEvent.setup()
     const getSpy = vi.spyOn(api, 'get').mockResolvedValue({
       data: {
@@ -76,6 +76,15 @@ describe('TokenPricePolicySettings', () => {
               status: 'active',
               row_version: 1,
             },
+            {
+              id: 4,
+              model_name: 'gpt-4o',
+              price_item: 'task_token:video',
+              min_price: '5.000000',
+              max_price: '20.000000',
+              status: 'active',
+              row_version: 1,
+            },
           ],
           token_price_policy_version: 'abcdef1234567890',
         },
@@ -85,34 +94,9 @@ describe('TokenPricePolicySettings', () => {
       data: {
         success: true,
         data: {
-          items: [
-            {
-              id: 1,
-              model_name: 'gpt-4o',
-              price_item: 'p',
-              min_price: '1.000000',
-              max_price: '50.000000',
-              status: 'active',
-              row_version: 3,
-            },
-            {
-              id: 2,
-              model_name: 'gpt-4o',
-              price_item: 'c',
-              min_price: '2.000000',
-              max_price: '80.000000',
-              status: 'active',
-              row_version: 2,
-            },
-          ],
+          items: [],
           token_price_policy_version: 'fedcba9876543210',
         },
-      },
-    })
-    const deleteSpy = vi.spyOn(api, 'delete').mockResolvedValue({
-      data: {
-        success: true,
-        data: { token_price_policy_version: '' },
       },
     })
 
@@ -122,8 +106,10 @@ describe('TokenPricePolicySettings', () => {
     expect(screen.getByText('¥1')).toBeVisible()
     expect(screen.getByText('¥50')).toBeVisible()
     expect(screen.getByText(/abcdef123456/)).toBeVisible()
+    // No per-row Delete button should exist
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
 
-    // Click Edit on model group, clear optional cr bound, and save unified snapshot
+    // Click Edit on model group, clear optional cr bound, preserve task_token:video, and save
     await user.click(screen.getByRole('button', { name: 'Edit' }))
     await user.clear(screen.getByLabelText('Cache read (cr) Min (CNY / 1M)'))
     await user.clear(screen.getByLabelText('Cache read (cr) Max (CNY / 1M)'))
@@ -153,6 +139,12 @@ describe('TokenPricePolicySettings', () => {
               max_price: '',
               status: 'active',
             },
+            {
+              price_item: 'task_token:video',
+              min_price: '5.000000',
+              max_price: '20.000000',
+              status: 'active',
+            },
           ]),
         })
       )
@@ -166,21 +158,9 @@ describe('TokenPricePolicySettings', () => {
         params: { model_name: 'gpt-4o' },
       })
     )
-
-    // Delete first existing policy row
-    const deleteButtons = screen.getAllByRole('button', { name: 'Delete' })
-    await user.click(deleteButtons[0])
-    await waitFor(() =>
-      expect(deleteSpy).toHaveBeenCalledWith(
-        '/api/option/model_price_policies',
-        {
-          params: { model_name: 'gpt-4o', price_item: 'p' },
-        }
-      )
-    )
   })
 
-  it('requires both p and c before submitting and surfaces backend validation errors', async () => {
+  it('requires both p and c, blocks half-filled optional item, and surfaces backend errors', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockResolvedValue({
       data: {
@@ -219,7 +199,7 @@ describe('TokenPricePolicySettings', () => {
       screen.getByText(/Both minimum and maximum CNY prices are required/)
     ).toBeVisible()
 
-    // Fill c and submit to hit backend error
+    // Fill c, but half-fill cr -> blocked locally
     await user.type(
       screen.getByLabelText('Completion token (c) Min (CNY / 1M)'),
       '2'
@@ -228,6 +208,18 @@ describe('TokenPricePolicySettings', () => {
       screen.getByLabelText('Completion token (c) Max (CNY / 1M)'),
       '20'
     )
+    await user.type(
+      screen.getByLabelText('Cache read (cr) Min (CNY / 1M)'),
+      '0.5'
+    )
+    await user.click(screen.getByRole('button', { name: 'Save model bounds' }))
+    expect(putSpy).not.toHaveBeenCalled()
+    expect(
+      screen.getByText(/must have both minimum and maximum prices/)
+    ).toBeVisible()
+
+    // Clear cr and submit to hit backend error
+    await user.clear(screen.getByLabelText('Cache read (cr) Min (CNY / 1M)'))
     await user.click(screen.getByRole('button', { name: 'Save model bounds' }))
 
     expect(

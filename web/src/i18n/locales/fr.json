@@ -8251,5 +8251,14 @@
   "Leave both blank if not configured": "Laissez les deux vides si non configuré",
   "Min (CNY / 1M)": "Min (CNY / 1M)",
   "Max (CNY / 1M)": "Max (CNY / 1M)",
-  "Save model bounds": "Enregistrer les bornes du modèle"
+  "Save model bounds": "Enregistrer les bornes du modèle",
+  "Token expression": "Expression de jetons",
+  "Per-request": "Par requête",
+  "Token ratio": "Ratio de jetons",
+  "CNY / 1M tokens": "CNY / 1M jetons",
+  "Billing expression": "Expression de facturation",
+  "Billing expression is required": "L’expression de facturation est requise",
+  "All branches are preserved and validated against Root token price bounds on save.": "Toutes les branches sont conservées et validées selon les bornes Root lors de l’enregistrement.",
+  "Per-request price (CNY)": "Prix par requête (CNY)",
+  "This model is unpriced and cannot be edited here.": "Ce modèle n’a pas de tarification et ne peut pas être modifié ici."
 }

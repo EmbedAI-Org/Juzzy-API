@@ -8251,5 +8251,14 @@
   "Leave both blank if not configured": "Để trống cả hai nếu không cấu hình",
   "Min (CNY / 1M)": "Tối thiểu (CNY / 1M)",
   "Max (CNY / 1M)": "Tối đa (CNY / 1M)",
-  "Save model bounds": "Lưu giới hạn mô hình"
+  "Save model bounds": "Lưu giới hạn mô hình",
+  "Token expression": "Biểu thức token",
+  "Per-request": "Theo lượt gọi",
+  "Token ratio": "Tỷ lệ token",
+  "CNY / 1M tokens": "CNY / 1 triệu token",
+  "Billing expression": "Biểu thức tính phí",
+  "Billing expression is required": "Vui lòng nhập biểu thức tính phí",
+  "All branches are preserved and validated against Root token price bounds on save.": "Mọi nhánh đều được giữ nguyên và kiểm tra theo giới hạn giá token Root khi lưu.",
+  "Per-request price (CNY)": "Giá mỗi lượt gọi (CNY)",
+  "This model is unpriced and cannot be edited here.": "Mô hình này chưa có cấu hình giá và không thể chỉnh sửa tại đây."
 }

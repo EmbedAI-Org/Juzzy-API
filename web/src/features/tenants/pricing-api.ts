@@ -33,12 +33,21 @@ export interface ModelTokenPricePolicy {
   updated_at?: number
 }
 
+export type TenantPricingKind =
+  | 'token_ratio'
+  | 'token_expr'
+  | 'per_call'
+  | 'unpriced'
+
 export interface TenantPricingItem {
   model_name: string
   billing_model_name: string
   effective: Record<string, unknown>
   billing_mode: string
   billing_expr: string
+  pricing_kind?: TenantPricingKind
+  expr_editable?: boolean
+  expr_items?: Record<string, string>
   pricing_version: string
   token_price_policy_version: string
   quota_per_unit: number
@@ -58,7 +67,8 @@ export interface TenantPricingResponse {
 export interface TenantPricingUpdateEntry {
   tenant_id?: number
   model_name: string
-  price_config: string | Record<string, unknown>
+  price_config?: string | Record<string, unknown>
+  token_prices?: Record<string, string>
   constraint_version?: string
 }
 

@@ -8251,5 +8251,14 @@
   "Leave both blank if not configured": "未配置请保持两项留空",
   "Min (CNY / 1M)": "最低价 (元/百万)",
   "Max (CNY / 1M)": "最高价 (元/百万)",
-  "Save model bounds": "保存模型边界"
+  "Save model bounds": "保存模型边界",
+  "Token expression": "Token 表达式",
+  "Per-request": "按次计费",
+  "Token ratio": "Token 倍率",
+  "CNY / 1M tokens": "元 / 百万 Token",
+  "Billing expression": "计费表达式",
+  "Billing expression is required": "请填写计费表达式",
+  "All branches are preserved and validated against Root token price bounds on save.": "保存时将保留全部分支，并按 Root Token 售价边界全量校验。",
+  "Per-request price (CNY)": "按次单价（元）",
+  "This model is unpriced and cannot be edited here.": "该模型尚未配置计费方式，暂不可在此编辑。"
 }

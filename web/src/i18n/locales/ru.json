@@ -8251,5 +8251,14 @@
   "Leave both blank if not configured": "Оставьте оба поля пустыми, если не настроено",
   "Min (CNY / 1M)": "Мин (CNY / 1M)",
   "Max (CNY / 1M)": "Макс (CNY / 1M)",
-  "Save model bounds": "Сохранить границы модели"
+  "Save model bounds": "Сохранить границы модели",
+  "Token expression": "Выражение токенов",
+  "Per-request": "За запрос",
+  "Token ratio": "Коэффициент токенов",
+  "CNY / 1M tokens": "CNY / 1 млн токенов",
+  "Billing expression": "Выражение биллинга",
+  "Billing expression is required": "Укажите выражение биллинга",
+  "All branches are preserved and validated against Root token price bounds on save.": "При сохранении все ветви сохраняются и проверяются по границам цен Root.",
+  "Per-request price (CNY)": "Цена за запрос (CNY)",
+  "This model is unpriced and cannot be edited here.": "Для этой модели не настроена тарификация, редактирование здесь недоступно."
 }

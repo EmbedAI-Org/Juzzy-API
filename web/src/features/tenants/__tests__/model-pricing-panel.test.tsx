@@ -273,4 +273,135 @@ describe('TenantModelPricingPanel', () => {
     )
     expect(getTenantPricing).not.toHaveBeenCalled()
   })
+
+  it('edits structured token_expr via token_prices without sending billing_expr', async () => {
+    const user = userEvent.setup()
+    getTenantPricing.mockResolvedValue({
+      items: [
+        pricingItem({
+          model_name: 'Coria3.6',
+          billing_mode: 'tiered_expr',
+          billing_expr: 'p * 2 + c * 8 + cr * 1',
+          pricing_kind: 'token_expr',
+          expr_editable: true,
+          expr_items: { p: '2', c: '8', cr: '1' },
+          bounds: [
+            {
+              id: 1,
+              model_name: 'Coria3.6',
+              price_item: 'p',
+              min_price: '1',
+              max_price: '10',
+              status: 'active',
+              row_version: 1,
+            },
+            {
+              id: 2,
+              model_name: 'Coria3.6',
+              price_item: 'c',
+              min_price: '2',
+              max_price: '20',
+              status: 'active',
+              row_version: 1,
+            },
+            {
+              id: 3,
+              model_name: 'Coria3.6',
+              price_item: 'cr',
+              min_price: '0.5',
+              max_price: '5',
+              status: 'active',
+              row_version: 1,
+            },
+          ],
+        }),
+      ],
+      quota_per_unit: 500000,
+    })
+    updateTenantPricing.mockResolvedValue({ items: [] })
+
+    renderPanel()
+    expect(await screen.findByText('Token expression')).toBeVisible()
+    const promptInput = screen.getByLabelText('Prompt token (p) (CNY / 1M tokens)')
+    await user.clear(promptInput)
+    await user.type(promptInput, '3')
+    await user.click(screen.getByRole('button', { name: 'Save tenant price' }))
+
+    await waitFor(() =>
+      expect(updateTenantPricing).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model_name: 'Coria3.6',
+          token_prices: { p: '3', c: '8', cr: '1' },
+        })
+      )
+    )
+    expect(updateTenantPricing.mock.calls[0][0]).not.toHaveProperty('price_config')
+  })
+
+  it('edits complex token_expr preserving full expression and per_call via ModelPrice', async () => {
+    const user = userEvent.setup()
+    getTenantPricing.mockResolvedValue({
+      items: [
+        pricingItem({
+          model_name: 'tiered-pro',
+          billing_mode: 'tiered_expr',
+          billing_expr: 'if(p > 128000, p * 4 + c * 16, p * 2 + c * 8)',
+          pricing_kind: 'token_expr',
+          expr_editable: false,
+          expr_items: undefined,
+        }),
+        pricingItem({
+          model_name: 'img-gen',
+          billing_mode: '',
+          billing_expr: '',
+          pricing_kind: 'per_call',
+          effective: { ModelPrice: 0.5 },
+          bounds: [],
+          policies: [],
+        }),
+      ],
+      quota_per_unit: 500000,
+    })
+    updateTenantPricing.mockResolvedValue({ items: [] })
+
+    renderPanel()
+    expect(await screen.findByText('tiered-pro')).toBeVisible()
+    expect(screen.getByText('Per-request')).toBeVisible()
+
+    const exprTextarea = screen.getByLabelText('Billing expression')
+    expect(exprTextarea).toHaveValue(
+      'if(p > 128000, p * 4 + c * 16, p * 2 + c * 8)'
+    )
+    const saveButtons = screen.getAllByRole('button', {
+      name: 'Save tenant price',
+    })
+    await user.click(saveButtons[0])
+
+    await waitFor(() =>
+      expect(updateTenantPricing).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model_name: 'tiered-pro',
+          price_config: {
+            'billing_setting.billing_mode': 'tiered_expr',
+            'billing_setting.billing_expr':
+              'if(p > 128000, p * 4 + c * 16, p * 2 + c * 8)',
+          },
+        })
+      )
+    )
+
+    const perCallInput = screen.getByLabelText('Per-request price (CNY)')
+    await user.clear(perCallInput)
+    await user.type(perCallInput, '1.25')
+    await user.click(saveButtons[1])
+
+    await waitFor(() =>
+      expect(updateTenantPricing).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model_name: 'img-gen',
+          price_config: { ModelPrice: 1.25 },
+        })
+      )
+    )
+  })
 })
