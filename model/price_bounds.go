@@ -93,7 +93,11 @@ func TokenPriceRangesForPricingValues(modelName string, values PricingValues, us
 		return scaleTokenPriceRanges(ranges, minGroup, maxGroup), true
 	}
 	if hasPrice {
-		// Per-call pricing is not a Token unit price.
+		// Per-call pricing is not a Token unit price, but must be a finite non-negative CNY amount.
+		price := pricingValuesFloat(values, "ModelPrice", -1)
+		if price < 0 || math.IsNaN(price) || math.IsInf(price, 0) {
+			return nil, false
+		}
 		return map[string]billingexpr.TokenPriceRange{}, true
 	}
 	if _, hasRatio := values["ModelRatio"]; !hasRatio {
