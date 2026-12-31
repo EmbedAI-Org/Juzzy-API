@@ -477,21 +477,19 @@ func inMemoryPricingValues(modelName string) model.PricingValues {
 	values["CompletionRatio"] = ratio_setting.GetCompletionRatio(modelName)
 	if ratio, ok := ratio_setting.GetCacheRatio(modelName); ok {
 		values["CacheRatio"] = ratio
-	} else {
-		values["CacheRatio"] = ratio_setting.DefaultCacheRatio
 	}
 	if ratio, ok := ratio_setting.GetCreateCacheRatio(modelName); ok {
 		values["CreateCacheRatio"] = ratio
-	} else {
-		values["CreateCacheRatio"] = ratio_setting.DefaultCreateCacheRatio
 	}
 	if ratio, ok := ratio_setting.GetImageRatio(modelName); ok {
 		values["ImageRatio"] = ratio
-	} else {
-		values["ImageRatio"] = ratio_setting.DefaultImageRatio
 	}
-	values["AudioRatio"] = ratio_setting.GetAudioRatio(modelName)
-	values["AudioCompletionRatio"] = ratio_setting.GetAudioCompletionRatio(modelName)
+	if _, configured := ratio_setting.GetAudioRatioCopy()[modelName]; configured {
+		values["AudioRatio"] = ratio_setting.GetAudioRatio(modelName)
+	}
+	if _, configured := ratio_setting.GetAudioCompletionRatioCopy()[modelName]; configured {
+		values["AudioCompletionRatio"] = ratio_setting.GetAudioCompletionRatio(modelName)
+	}
 	mode := billing_setting.GetBillingMode(modelName)
 	if mode == billing_setting.BillingModeTieredExpr {
 		values["billing_setting.billing_mode"] = mode

@@ -485,12 +485,16 @@ func tenantPricingItems(c *gin.Context, tenant *model.Tenant, tenantID int64) ([
 		if policyErr != nil {
 			return nil, policyErr
 		}
+		pricingKind, exprEditable, exprItems := model.ClassifyPricingKind(resolved.Values, resolved.BillingMode, resolved.BillingExpr)
 		item := gin.H{
 			"model_name":                 name,
 			"billing_model_name":         resolved.BillingModelName,
 			"effective":                  resolved.Values,
 			"billing_mode":               resolved.BillingMode,
 			"billing_expr":               resolved.BillingExpr,
+			"pricing_kind":               pricingKind,
+			"expr_editable":              exprEditable,
+			"expr_items":                 exprItems,
 			"pricing_version":            resolved.PricingVersion,
 			"token_price_policy_version": resolved.TokenPricePolicyVersion,
 			"quota_per_unit":             resolved.QuotaPerUnit,
@@ -524,10 +528,11 @@ func GetTenantPricing(c *gin.Context) {
 }
 
 type tenantPricingEntryPayload struct {
-	TenantID          int64           `json:"tenant_id,omitempty"`
-	ModelName         string          `json:"model_name,omitempty"`
-	PriceConfig       json.RawMessage `json:"price_config,omitempty"`
-	ConstraintVersion string          `json:"constraint_version,omitempty"`
+	TenantID          int64             `json:"tenant_id,omitempty"`
+	ModelName         string            `json:"model_name,omitempty"`
+	PriceConfig       json.RawMessage   `json:"price_config,omitempty"`
+	TokenPrices       map[string]string `json:"token_prices,omitempty"`
+	ConstraintVersion string            `json:"constraint_version,omitempty"`
 }
 
 func tenantPricingRawConfig(raw json.RawMessage) (string, error) {
@@ -553,7 +558,7 @@ func tenantPricingRawConfig(raw json.RawMessage) (string, error) {
 	return string(encoded), nil
 }
 
-func upsertTenantPricingEntry(targetTenant *model.Tenant, targetTenantID int64, entry tenantPricingEntryPayload, enforceCatalog bool) (gin.H, error) {
+func upsertTenantPricingEntry(c *gin.Context, targetTenant *model.Tenant, targetTenantID int64, entry tenantPricingEntryPayload, enforceCatalog bool) (gin.H, error) {
 	modelName := strings.TrimSpace(entry.ModelName)
 	if modelName == "" {
 		return nil, model.ErrTenantModelInvalid
@@ -563,9 +568,36 @@ func upsertTenantPricingEntry(targetTenant *model.Tenant, targetTenantID int64, 
 			return nil, model.ErrTenantModelNotFound
 		}
 	}
-	configStr, configErr := tenantPricingRawConfig(entry.PriceConfig)
-	if configErr != nil {
-		return nil, model.ErrModelPricePolicyInvalid
+	var configStr string
+	var configErr error
+	if len(entry.TokenPrices) > 0 {
+		resolved, resolveErr := service.ResolveTenantPrice(c.Request.Context(), service.TenantPriceRequest{
+			TenantID: targetTenantID, ModelName: modelName, ResolveModelName: true,
+		})
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		parsed, ok := model.ParseStructuredTokenExpr(resolved.BillingExpr)
+		if !ok {
+			return nil, model.ErrModelPricePolicyInvalid
+		}
+		newExpr, buildErr := model.BuildStructuredTokenExpr(parsed, entry.TokenPrices)
+		if buildErr != nil {
+			return nil, buildErr
+		}
+		encoded, marshalErr := common.Marshal(map[string]any{
+			"billing_setting.billing_mode": "tiered_expr",
+			"billing_setting.billing_expr": newExpr,
+		})
+		if marshalErr != nil {
+			return nil, model.ErrModelPricePolicyInvalid
+		}
+		configStr = string(encoded)
+	} else {
+		configStr, configErr = tenantPricingRawConfig(entry.PriceConfig)
+		if configErr != nil {
+			return nil, model.ErrModelPricePolicyInvalid
+		}
 	}
 	if _, configErr = model.ParseTenantPriceConfig(configStr); configErr != nil {
 		return nil, model.ErrModelPricePolicyInvalid
@@ -623,7 +655,7 @@ func UpdateTenantPricing(c *gin.Context) {
 			writeTenantOwnerError(c, tenantErr)
 			return
 		}
-		item, entryErr := upsertTenantPricingEntry(targetTenant, targetTenantID, entry, !actorIsRoot)
+		item, entryErr := upsertTenantPricingEntry(c, targetTenant, targetTenantID, entry, !actorIsRoot)
 		if entryErr != nil {
 			writeTenantOwnerError(c, entryErr)
 			return
@@ -676,7 +708,7 @@ func AdminUpdateTenantPricing(c *gin.Context) {
 	}
 	updated := make([]gin.H, 0, len(entries))
 	for _, entry := range entries {
-		item, entryErr := upsertTenantPricingEntry(tenant, tenantID, entry, false)
+		item, entryErr := upsertTenantPricingEntry(c, tenant, tenantID, entry, false)
 		if entryErr != nil {
 			writeTenantOwnerError(c, entryErr)
 			return

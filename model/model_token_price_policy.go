@@ -172,6 +172,9 @@ func UpsertModelTokenPricePolicy(modelName, priceItem, minPrice, maxPrice, statu
 			if err := tx.Create(&result).Error; err != nil {
 				return err
 			}
+			if err := validateModelPolicySetIntegrityTx(tx, modelName); err != nil {
+				return err
+			}
 			if err := ValidateModelTokenPricePoliciesAgainstSavedPrices(tx, modelName); err != nil {
 				return err
 			}
@@ -193,6 +196,9 @@ func UpsertModelTokenPricePolicy(modelName, priceItem, minPrice, maxPrice, statu
 		}).Error; err != nil {
 			return err
 		}
+		if err := validateModelPolicySetIntegrityTx(tx, modelName); err != nil {
+			return err
+		}
 		requireComplete := existing.Status != ModelTokenPricePolicyDisabled && normalizedStatus == ModelTokenPricePolicyDisabled
 		if err := validateModelTokenPricePoliciesAgainstSavedPrices(tx, modelName, requireComplete); err != nil {
 			return err
@@ -205,9 +211,49 @@ func UpsertModelTokenPricePolicy(modelName, priceItem, minPrice, maxPrice, statu
 	return &result, nil
 }
 
+func validateModelPolicySetIntegrityTx(tx *gorm.DB, modelName string) error {
+	var rows []ModelTokenPricePolicy
+	if err := tx.Where("model_name = ?", modelName).Find(&rows).Error; err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	var pStatus, cStatus string
+	for _, row := range rows {
+		st := row.Status
+		if st == "" {
+			st = ModelTokenPricePolicyActive
+		}
+		switch row.PriceItem {
+		case PriceItemPrompt:
+			pStatus = st
+		case PriceItemCompletion:
+			cStatus = st
+		}
+	}
+	if pStatus == "" || cStatus == "" {
+		return fmt.Errorf("%w: model %s must configure both required price items p and c", ErrModelPricePolicyInvalid, modelName)
+	}
+	if pStatus != cStatus {
+		return fmt.Errorf("%w: required price items p and c must share the same status", ErrModelPricePolicyInvalid)
+	}
+	if pStatus == ModelTokenPricePolicyDisabled {
+		for _, row := range rows {
+			if row.Status != ModelTokenPricePolicyDisabled {
+				return fmt.Errorf("%w: cannot keep active optional item %s when model policy group is disabled", ErrModelPricePolicyInvalid, row.PriceItem)
+			}
+		}
+	}
+	return nil
+}
+
 func DeleteModelTokenPricePolicy(modelName, priceItem string) error {
 	modelName = strings.TrimSpace(modelName)
 	priceItem = strings.TrimSpace(priceItem)
+	if isRequiredTokenPriceItem(priceItem) {
+		return fmt.Errorf("%w: required price item %s cannot be deleted individually", ErrModelPricePolicyInvalid, priceItem)
+	}
 	return DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockModelPricingMutationRowsTx(tx, modelName); err != nil {
 			return err
@@ -218,6 +264,9 @@ func DeleteModelTokenPricePolicy(modelName, priceItem string) error {
 		}
 		if result.RowsAffected == 0 {
 			return ErrModelPricePolicyNotFound
+		}
+		if err := validateModelPolicySetIntegrityTx(tx, modelName); err != nil {
+			return err
 		}
 		if err := validateModelTokenPricePoliciesAgainstSavedPrices(tx, modelName, true); err != nil {
 			return err
@@ -285,9 +334,6 @@ func ReplaceModelTokenPricePolicies(modelName string, items []ModelTokenPricePol
 		if err != nil {
 			return nil, err
 		}
-		if isRequiredTokenPriceItem(priceItem) && normStatus != ModelTokenPricePolicyActive {
-			return nil, fmt.Errorf("%w: required price item %s must remain active", ErrModelPricePolicyInvalid, priceItem)
-		}
 		toSave[priceItem] = normalizedItem{
 			priceItem: priceItem,
 			minPrice:  normMin,
@@ -296,9 +342,19 @@ func ReplaceModelTokenPricePolicies(modelName string, items []ModelTokenPricePol
 		}
 	}
 
-	for _, reqItem := range []string{PriceItemPrompt, PriceItemCompletion} {
-		if _, ok := toSave[reqItem]; !ok {
-			return nil, fmt.Errorf("%w: required price items p and c must be configured", ErrModelPricePolicyInvalid)
+	pItem, hasP := toSave[PriceItemPrompt]
+	cItem, hasC := toSave[PriceItemCompletion]
+	if !hasP || !hasC {
+		return nil, fmt.Errorf("%w: required price items p and c must be configured", ErrModelPricePolicyInvalid)
+	}
+	if pItem.status != cItem.status {
+		return nil, fmt.Errorf("%w: required price items p and c must share the same status", ErrModelPricePolicyInvalid)
+	}
+	if pItem.status == ModelTokenPricePolicyDisabled {
+		for _, item := range toSave {
+			if item.status != ModelTokenPricePolicyDisabled {
+				return nil, fmt.Errorf("%w: cannot keep active optional item %s when model policy group is disabled", ErrModelPricePolicyInvalid, item.priceItem)
+			}
 		}
 	}
 

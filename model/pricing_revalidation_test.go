@@ -31,14 +31,22 @@ func seedRevalidationPricingOptions(t *testing.T, modelName string, ratio float6
 
 func seedRevalidationPolicies(t *testing.T, modelName, maxPrice string) {
 	t.Helper()
-	for _, item := range []string{
+	items := []string{
 		PriceItemPrompt, PriceItemCompletion, PriceItemCacheRead, PriceItemCacheCreate,
 		PriceItemCacheCreate1h, PriceItemCacheCreate12h, PriceItemImage,
 		PriceItemAudioInput, PriceItemAudioOutput,
-	} {
-		_, err := UpsertModelTokenPricePolicy(modelName, item, "0", maxPrice, ModelTokenPricePolicyActive)
-		require.NoError(t, err, item)
 	}
+	inputs := make([]ModelTokenPricePolicyInput, 0, len(items))
+	for _, item := range items {
+		inputs = append(inputs, ModelTokenPricePolicyInput{
+			PriceItem: item,
+			MinPrice:  "0",
+			MaxPrice:  maxPrice,
+			Status:    ModelTokenPricePolicyActive,
+		})
+	}
+	_, err := ReplaceModelTokenPricePolicies(modelName, inputs)
+	require.NoError(t, err)
 }
 
 func initRevalidationOptionMap(t *testing.T) {

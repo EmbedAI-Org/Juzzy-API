@@ -125,4 +125,45 @@ func TestReplaceModelTokenPricePoliciesRequiredOptionalAndAtomicRollback(t *test
 	for _, row := range clearedCR {
 		assert.NotEqual(t, PriceItemCacheRead, row.PriceItem)
 	}
+
+	// 7. Real Option persistence path: Coria3.6 with only ModelRatio + CompletionRatio in Option
+	// must NOT inject default CacheRatio/CreateCacheRatio/ImageRatio into bounds validation.
+	db := DB
+	require.NoError(t, db.Create(&Option{Key: "ModelRatio", Value: `{"Coria3.6":1}`}).Error)
+	require.NoError(t, db.Create(&Option{Key: "CompletionRatio", Value: `{"Coria3.6":2}`}).Error)
+	platformValues, _, err := ReadPlatformModelPricing(modelName)
+	require.NoError(t, err)
+	assert.Contains(t, platformValues, "ModelRatio")
+	assert.Contains(t, platformValues, "CompletionRatio")
+	assert.NotContains(t, platformValues, "CacheRatio")
+	assert.NotContains(t, platformValues, "CreateCacheRatio")
+	assert.NotContains(t, platformValues, "ImageRatio")
+
+	// Re-saving [p, c] against real Option row succeeds!
+	_, err = ReplaceModelTokenPricePolicies(modelName, []ModelTokenPricePolicyInput{
+		{PriceItem: PriceItemPrompt, MinPrice: "1", MaxPrice: "10", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemCompletion, MinPrice: "2", MaxPrice: "20", Status: ModelTokenPricePolicyActive},
+	})
+	require.NoError(t, err)
+
+	// 8. Legacy single-row Upsert/Delete cannot bypass model-level p/c integrity.
+	_, err = UpsertModelTokenPricePolicy("HalfOnlyP", PriceItemPrompt, "1", "10", ModelTokenPricePolicyActive)
+	require.ErrorIs(t, err, ErrModelPricePolicyInvalid)
+	err = DeleteModelTokenPricePolicy(modelName, PriceItemPrompt)
+	require.ErrorIs(t, err, ErrModelPricePolicyInvalid)
+
+	// 9. Whole-group disable: allowed when no saved price references the model,
+	//    rejected when p/c statuses disagree or when saved price exists.
+	_, err = ReplaceModelTokenPricePolicies("DisableGroup", []ModelTokenPricePolicyInput{
+		{PriceItem: PriceItemPrompt, MinPrice: "1", MaxPrice: "10", Status: ModelTokenPricePolicyDisabled},
+		{PriceItem: PriceItemCompletion, MinPrice: "2", MaxPrice: "20", Status: ModelTokenPricePolicyDisabled},
+	})
+	require.NoError(t, err)
+
+	// Disabling Coria3.6 while real Option price exists must fail and roll back.
+	_, err = ReplaceModelTokenPricePolicies(modelName, []ModelTokenPricePolicyInput{
+		{PriceItem: PriceItemPrompt, MinPrice: "1", MaxPrice: "10", Status: ModelTokenPricePolicyDisabled},
+		{PriceItem: PriceItemCompletion, MinPrice: "2", MaxPrice: "20", Status: ModelTokenPricePolicyDisabled},
+	})
+	require.Error(t, err)
 }
