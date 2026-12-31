@@ -194,7 +194,9 @@ function TenantPricingRow(props: {
   } else if (hasModelPrice) {
     inferredPricingKind = 'per_call'
   }
-  const pricingKind = item.pricing_kind ?? inferredPricingKind
+  const pricingKind = hasExpression
+    ? 'token_expr'
+    : (item.pricing_kind ?? inferredPricingKind)
   const isTokenRatio = pricingKind === 'token_ratio'
   const isTokenExpr = pricingKind === 'token_expr'
   const isPerCall = pricingKind === 'per_call'

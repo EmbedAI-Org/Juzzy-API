@@ -404,4 +404,44 @@ describe('TenantModelPricingPanel', () => {
       )
     )
   })
+
+  it('keeps tiered_expr fixed(...) branches in full expression editor and never overwrites with ModelPrice', async () => {
+    const user = userEvent.setup()
+    const fixedExpr =
+      'param("quality") == "hd" ? tier("hd", fixed(0.8)) : tier("std", fixed(0.4))'
+    getTenantPricing.mockResolvedValue({
+      items: [
+        pricingItem({
+          model_name: 'image-hd',
+          billing_mode: 'tiered_expr',
+          billing_expr: fixedExpr,
+          pricing_kind: 'token_expr',
+          expr_editable: false,
+          expr_items: undefined,
+          effective: {},
+        }),
+      ],
+      quota_per_unit: 500000,
+    })
+    updateTenantPricing.mockResolvedValue({ items: [] })
+
+    renderPanel()
+    expect(await screen.findByText('Token expression')).toBeVisible()
+    expect(screen.queryByLabelText('Per-request price (CNY)')).toBeNull()
+    const exprTextarea = screen.getByLabelText('Billing expression')
+    expect(exprTextarea).toHaveValue(fixedExpr)
+
+    await user.click(screen.getByRole('button', { name: 'Save tenant price' }))
+    await waitFor(() =>
+      expect(updateTenantPricing).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model_name: 'image-hd',
+          price_config: {
+            'billing_setting.billing_mode': 'tiered_expr',
+            'billing_setting.billing_expr': fixedExpr,
+          },
+        })
+      )
+    )
+  })
 })
