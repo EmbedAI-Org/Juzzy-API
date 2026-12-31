@@ -106,21 +106,30 @@ func TokenPriceRangesForPricingValues(modelName string, values PricingValues, us
 	}
 	base := ratio * 1_000_000 / float64(common.QuotaPerUnit)
 	completion := pricingValuesFloat(values, "CompletionRatio", 1)
-	cache := pricingValuesFloat(values, "CacheRatio", 1)
-	createCache := pricingValuesFloat(values, "CreateCacheRatio", 1)
-	image := pricingValuesFloat(values, "ImageRatio", 1)
-	audio := pricingValuesFloat(values, "AudioRatio", 1)
-	audioCompletion := pricingValuesFloat(values, "AudioCompletionRatio", 1)
 	raw := map[string]float64{
-		"p":     base,
-		"c":     base * completion,
-		"cr":    base * cache,
-		"cc":    base * createCache,
-		"cc1h":  base * createCache * hosttypes.ClaudeCacheCreation1hMultiplier,
-		"cc12h": base * createCache * hosttypes.OpenAICacheCreation12hMultiplier,
-		"img":   base * image,
-		"ai":    base * audio,
-		"ao":    base * audio * audioCompletion,
+		"p": base,
+		"c": base * completion,
+	}
+	if _, ok := values["CacheRatio"]; ok {
+		raw["cr"] = base * pricingValuesFloat(values, "CacheRatio", 1)
+	}
+	if _, ok := values["CreateCacheRatio"]; ok {
+		createCache := pricingValuesFloat(values, "CreateCacheRatio", 1)
+		raw["cc"] = base * createCache
+		raw["cc1h"] = base * createCache * hosttypes.ClaudeCacheCreation1hMultiplier
+		raw["cc12h"] = base * createCache * hosttypes.OpenAICacheCreation12hMultiplier
+	}
+	if _, ok := values["ImageRatio"]; ok {
+		raw["img"] = base * pricingValuesFloat(values, "ImageRatio", 1)
+	}
+	if _, ok := values["AudioRatio"]; ok {
+		audio := pricingValuesFloat(values, "AudioRatio", 1)
+		raw["ai"] = base * audio
+		if _, hasAudioComp := values["AudioCompletionRatio"]; hasAudioComp {
+			raw["ao"] = base * audio * pricingValuesFloat(values, "AudioCompletionRatio", 1)
+		}
+	} else if _, ok := values["AudioCompletionRatio"]; ok {
+		raw["ao"] = base * pricingValuesFloat(values, "AudioCompletionRatio", 1)
 	}
 	minGroup, maxGroup := ConfiguredGroupRatioRange()
 	ranges := make(map[string]billingexpr.TokenPriceRange, len(raw))

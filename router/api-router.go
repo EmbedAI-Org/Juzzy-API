@@ -184,6 +184,7 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.PATCH("/model_pricing", controller.UpdateModelPricingConfig)
 			optionRoute.GET("/model_price_policies", controller.GetModelPricePolicies)
 			optionRoute.PUT("/model_price_policies", controller.UpsertModelPricePolicy)
+			optionRoute.PUT("/model_price_policies/batch", controller.ReplaceModelPricePolicies)
 			optionRoute.DELETE("/model_price_policies", controller.DeleteModelPricePolicy)
 			optionRoute.POST("/model_pricing/convert", controller.PreviewModelPricingConversion)
 			optionRoute.POST("/model_pricing/preview", controller.PreviewModelPricing)

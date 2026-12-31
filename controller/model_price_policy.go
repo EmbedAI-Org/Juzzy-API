@@ -64,6 +64,24 @@ func UpsertModelPricePolicy(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"item": row, "token_price_policy_version": version})
 }
 
+func ReplaceModelPricePolicies(c *gin.Context) {
+	var payload struct {
+		ModelName string                             `json:"model_name"`
+		Items     []model.ModelTokenPricePolicyInput `json:"items"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &payload); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrModelPricePolicyInvalid.Error()))
+		return
+	}
+	rows, err := model.ReplaceModelTokenPricePolicies(payload.ModelName, payload.Items)
+	if err != nil {
+		writeModelPricePolicyError(c, err)
+		return
+	}
+	version := model.ModelTokenPricePolicyVersionFromRows(strings.TrimSpace(payload.ModelName), rows)
+	common.ApiSuccess(c, gin.H{"items": rows, "token_price_policy_version": version})
+}
+
 func DeleteModelPricePolicy(c *gin.Context) {
 	modelName := strings.TrimSpace(c.Query("model_name"))
 	priceItem := strings.TrimSpace(c.Query("price_item"))

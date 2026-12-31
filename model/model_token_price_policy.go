@@ -226,6 +226,155 @@ func DeleteModelTokenPricePolicy(modelName, priceItem string) error {
 	})
 }
 
+type ModelTokenPricePolicyInput struct {
+	PriceItem string `json:"price_item"`
+	MinPrice  string `json:"min_price"`
+	MaxPrice  string `json:"max_price"`
+	Status    string `json:"status"`
+}
+
+func isRequiredTokenPriceItem(priceItem string) bool {
+	return priceItem == PriceItemPrompt || priceItem == PriceItemCompletion
+}
+
+// ReplaceModelTokenPricePolicies atomically saves all token price bounds for a
+// single model in one transaction. Prompt ("p") and completion ("c") are
+// required active bounds; optional items left empty are removed (never
+// fabricated with default bounds). Any validation or revalidation failure rolls
+// back the entire transaction so partial updates never persist.
+func ReplaceModelTokenPricePolicies(modelName string, items []ModelTokenPricePolicyInput) ([]ModelTokenPricePolicy, error) {
+	modelName = strings.TrimSpace(modelName)
+	if modelName == "" || len(modelName) > 128 {
+		return nil, fmt.Errorf("%w: model name is invalid", ErrModelPricePolicyInvalid)
+	}
+
+	type normalizedItem struct {
+		priceItem string
+		minPrice  string
+		maxPrice  string
+		status    string
+	}
+	seen := make(map[string]struct{}, len(items))
+	toSave := make(map[string]normalizedItem, len(items))
+	for _, raw := range items {
+		priceItem := strings.TrimSpace(raw.PriceItem)
+		if priceItem == "" || len(priceItem) > 160 {
+			return nil, fmt.Errorf("%w: price item is invalid", ErrModelPricePolicyInvalid)
+		}
+		if _, dup := seen[priceItem]; dup {
+			return nil, fmt.Errorf("%w: duplicate price item %s", ErrModelPricePolicyInvalid, priceItem)
+		}
+		seen[priceItem] = struct{}{}
+
+		minText := strings.TrimSpace(raw.MinPrice)
+		maxText := strings.TrimSpace(raw.MaxPrice)
+		if minText == "" && maxText == "" {
+			if isRequiredTokenPriceItem(priceItem) {
+				return nil, fmt.Errorf("%w: required price item %s must be configured", ErrModelPricePolicyInvalid, priceItem)
+			}
+			continue
+		}
+		if minText == "" || maxText == "" {
+			return nil, fmt.Errorf("%w: price item %s requires both min_price and max_price", ErrModelPricePolicyInvalid, priceItem)
+		}
+		normMin, normMax, err := ValidatePriceBound(modelName, priceItem, minText, maxText)
+		if err != nil {
+			return nil, err
+		}
+		normStatus, err := normalizePolicyStatus(raw.Status)
+		if err != nil {
+			return nil, err
+		}
+		if isRequiredTokenPriceItem(priceItem) && normStatus != ModelTokenPricePolicyActive {
+			return nil, fmt.Errorf("%w: required price item %s must remain active", ErrModelPricePolicyInvalid, priceItem)
+		}
+		toSave[priceItem] = normalizedItem{
+			priceItem: priceItem,
+			minPrice:  normMin,
+			maxPrice:  normMax,
+			status:    normStatus,
+		}
+	}
+
+	for _, reqItem := range []string{PriceItemPrompt, PriceItemCompletion} {
+		if _, ok := toSave[reqItem]; !ok {
+			return nil, fmt.Errorf("%w: required price items p and c must be configured", ErrModelPricePolicyInvalid)
+		}
+	}
+
+	var updatedRows []ModelTokenPricePolicy
+	WarmTaskAliasView()
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockModelPricingMutationRowsTx(tx, modelName); err != nil {
+			return err
+		}
+		var existingRows []ModelTokenPricePolicy
+		if err := lockForUpdate(tx).Where("model_name = ?", modelName).Find(&existingRows).Error; err != nil {
+			return err
+		}
+		existingByItem := make(map[string]ModelTokenPricePolicy, len(existingRows))
+		for _, row := range existingRows {
+			existingByItem[row.PriceItem] = row
+		}
+
+		// Delete optional rows omitted or cleared.
+		for _, row := range existingRows {
+			if _, keep := toSave[row.PriceItem]; !keep {
+				if err := tx.Delete(&ModelTokenPricePolicy{}, row.Id).Error; err != nil {
+					return err
+				}
+			}
+		}
+
+		// Upsert every configured item in deterministic order.
+		keys := make([]string, 0, len(toSave))
+		for k := range toSave {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			item := toSave[k]
+			if existing, ok := existingByItem[k]; ok {
+				if existing.MinPrice == item.minPrice && existing.MaxPrice == item.maxPrice && existing.Status == item.status {
+					continue
+				}
+				if err := tx.Model(&ModelTokenPricePolicy{}).Where("id = ?", existing.Id).Updates(map[string]any{
+					"min_price":   item.minPrice,
+					"max_price":   item.maxPrice,
+					"status":      item.status,
+					"row_version": existing.RowVersion + 1,
+				}).Error; err != nil {
+					return err
+				}
+			} else {
+				row := ModelTokenPricePolicy{
+					ModelName:  modelName,
+					PriceItem:  item.priceItem,
+					MinPrice:   item.minPrice,
+					MaxPrice:   item.maxPrice,
+					Status:     item.status,
+					RowVersion: 1,
+				}
+				if err := tx.Create(&row).Error; err != nil {
+					return err
+				}
+			}
+		}
+
+		if err := validateModelTokenPricePoliciesAgainstSavedPrices(tx, modelName, true); err != nil {
+			return err
+		}
+		if err := bumpSyncTopic(tx, SyncTopicTenantPricing); err != nil {
+			return err
+		}
+		return tx.Where("model_name = ?", modelName).Order("price_item ASC").Find(&updatedRows).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updatedRows, nil
+}
+
 func ListModelTokenPricePolicies(modelName string) ([]ModelTokenPricePolicy, error) {
 	var rows []ModelTokenPricePolicy
 	query := DB.Model(&ModelTokenPricePolicy{})

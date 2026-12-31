@@ -131,6 +131,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/option/model_pricing/preview":    accessTokenScopeRule("option:read"),
 	"GET /api/option/model_price_policies":      accessTokenScopeRule("option:read"),
 	"PUT /api/option/model_price_policies":      accessTokenScopeRule("option:write"),
+	"PUT /api/option/model_price_policies/batch": accessTokenScopeRule("option:write"),
 	"DELETE /api/option/model_price_policies":   accessTokenScopeRule("option:write"),
 	"POST /api/option/payment_compliance":       accessTokenSessionRule,
 	"GET /api/option/channel_affinity_cache":    accessTokenScopeRule("option:read"),
