@@ -5,11 +5,15 @@ import type {
   BindDomainPayload,
   CreateTenantPayload,
   DomainVerificationChallenge,
+  ExclusiveSettlementRuleView,
   PagedResult,
   RevenueReportQuery,
   RevenueReportResult,
+  PublishExclusiveSettlementRulePayload,
+  SettlementRuleOptions,
   SettlementRulePayload,
   SettlementRuleView,
+  TenantSettlementRulesResponse,
   Tenant,
   TenantChannelRow,
   TenantDetail,
@@ -182,6 +186,71 @@ export async function upsertSettlementRule(
     payload
   )
   return unwrap(res.data, 'Failed to save settlement rule')
+}
+
+export async function getTenantSettlementRules(
+  tenantId: number
+): Promise<TenantSettlementRulesResponse> {
+  const res = await api.get<ApiEnvelope<TenantSettlementRulesResponse>>(
+    `/api/admin/tenants/${tenantId}/settlement-rules`
+  )
+  const data = unwrap(res.data, 'Failed to load settlement rules')
+  return {
+    tenant_id: data.tenant_id,
+    default_rule: data.default_rule ?? null,
+    exclusive_rules: data.exclusive_rules ?? [],
+    options: {
+      providers: data.options?.providers ?? [],
+      models: data.options?.models ?? [],
+      beneficiaries: data.options?.beneficiaries ?? [],
+    },
+  }
+}
+
+export async function getSettlementRuleOptions(
+  tenantId: number
+): Promise<SettlementRuleOptions> {
+  const res = await api.get<ApiEnvelope<SettlementRuleOptions>>(
+    `/api/admin/tenants/${tenantId}/settlement-rules/options`
+  )
+  const data = unwrap(res.data, 'Failed to load settlement rule options')
+  return {
+    providers: data.providers ?? [],
+    models: data.models ?? [],
+    beneficiaries: data.beneficiaries ?? [],
+  }
+}
+
+export async function saveDefaultSettlementRule(
+  tenantId: number,
+  payload: { items: Array<{ beneficiary_id: number; ratio_bps: number }> }
+): Promise<SettlementRuleView> {
+  const res = await api.put<ApiEnvelope<SettlementRuleView>>(
+    `/api/admin/tenants/${tenantId}/settlement-rules/default`,
+    payload
+  )
+  return unwrap(res.data, 'Failed to save default settlement rule')
+}
+
+export async function publishExclusiveSettlementRule(
+  tenantId: number,
+  payload: PublishExclusiveSettlementRulePayload
+): Promise<ExclusiveSettlementRuleView> {
+  const res = await api.post<ApiEnvelope<ExclusiveSettlementRuleView>>(
+    `/api/admin/tenants/${tenantId}/settlement-rules/exclusive`,
+    payload
+  )
+  return unwrap(res.data, 'Failed to save exclusive settlement rule')
+}
+
+export async function disableExclusiveSettlementRule(
+  tenantId: number,
+  scopeId: number
+): Promise<ExclusiveSettlementRuleView> {
+  const res = await api.post<ApiEnvelope<ExclusiveSettlementRuleView>>(
+    `/api/admin/tenants/${tenantId}/settlement-rules/exclusive/${scopeId}/disable`
+  )
+  return unwrap(res.data, 'Failed to disable exclusive settlement rule')
 }
 
 export async function removeTenantOwner(
