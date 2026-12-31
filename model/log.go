@@ -353,7 +353,7 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 		Other:             otherStr,
 	}
 	if log.CustomerTenantId == 0 && c != nil {
-		log.CustomerTenantId = int64(common.GetContextKeyInt(c, constant.ContextKeyTenantId))
+		log.CustomerTenantId = common.RequestTenantID(c)
 	}
 	if log.RequestedProviderTenantId == 0 && c != nil {
 		log.RequestedProviderTenantId = c.GetInt64("requested_provider_tenant_id")
@@ -456,7 +456,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		ClientSource:              clientSource,
 	}
 	if log.CustomerTenantId == 0 {
-		log.CustomerTenantId = int64(common.GetContextKeyInt(c, constant.ContextKeyTenantId))
+		log.CustomerTenantId = common.RequestTenantID(c)
 	}
 	if log.RequestedProviderTenantId == 0 {
 		log.RequestedProviderTenantId = c.GetInt64("requested_provider_tenant_id")

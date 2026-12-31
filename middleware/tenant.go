@@ -8,11 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
-
-const tenantContextKey = "tenant_context"
 
 var (
 	ErrUnknownHost       = errors.New("unknown tenant host")
@@ -23,51 +22,20 @@ var (
 // TenantContext records how a request entered the system. It is the single
 // source of truth for the entry tenant; client-supplied tenant headers are
 // ignored.
-type TenantContext struct {
-	TenantID      int64
-	TenantType    string
-	PlatformName  string
-	PublicOrigin  string
-	ApiOrigin     string
-	Purpose       string
-	GraceUntil    *int64
-	LocalPlatform bool
-	Host          string
-	DomainID      int64
-	DomainStatus  string
-	// PathMode is set when the entry tenant was resolved from the first URL
-	// path segment (phase 3 default). PathPrefix is "/<tenant code>" after
-	// stripping, TenantCode is the tenant code.
-	PathMode   bool
-	TenantCode string
-	PathPrefix string
-}
+type TenantContext = common.TenantContext
 
 func GetTenantContext(c *gin.Context) (TenantContext, bool) {
-	if c == nil {
-		return TenantContext{}, false
-	}
-	value, ok := c.Get(tenantContextKey)
-	if !ok {
-		return TenantContext{}, false
-	}
-	ctx, ok := value.(TenantContext)
-	return ctx, ok
+	return common.GetTenantContext(c)
 }
 
 func SetTenantContext(c *gin.Context, ctx TenantContext) {
-	if c != nil {
-		c.Set(tenantContextKey, ctx)
-	}
+	common.SetTenantContext(c, ctx)
 }
 
 // EntryTenantID returns the resolved request tenant, or 0 when the request has
 // no tenant context (for example unit tests that do not mount the resolver).
 func EntryTenantID(c *gin.Context) int64 {
-	if ctx, ok := GetTenantContext(c); ok {
-		return ctx.TenantID
-	}
-	return 0
+	return common.EntryTenantID(c)
 }
 
 // IsRelayPath reports whether path belongs to the stateless model API surface

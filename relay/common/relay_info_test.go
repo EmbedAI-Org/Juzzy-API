@@ -398,3 +398,40 @@ func TestInitChannelMetaResetsPerAttemptStreamStateAndPreservesRequestState(t *t
 func ptr[T any](value T) *T {
 	return &value
 }
+
+func TestGenRelayInfoCustomerTenantIDAcrossContexts(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tests := []struct {
+		name        string
+		entryTenant int64
+		userTenant  int64
+		tenantType  string
+		want        int64
+	}{
+		{name: "root platform", entryTenant: 1, userTenant: 1, tenantType: "platform", want: 1},
+		{name: "distributor", entryTenant: 2, userTenant: 2, tenantType: "distributor", want: 2},
+		{name: "compute center", entryTenant: 3, userTenant: 3, tenantType: "compute_center", want: 3},
+		{name: "authenticated user context without tenant resolver", entryTenant: 0, userTenant: 2, want: 2},
+		{name: "missing tenant context", entryTenant: 0, userTenant: 0, want: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+			common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+			if tt.userTenant > 0 {
+				common.SetContextKey(c, constant.ContextKeyTenantId, tt.userTenant)
+			}
+			if tt.entryTenant > 0 {
+				common.SetTenantContext(c, common.TenantContext{TenantID: tt.entryTenant, TenantType: tt.tenantType})
+			}
+
+			info, err := GenRelayInfo(c, types.RelayFormatOpenAI, &dto.GeneralOpenAIRequest{Model: "gpt-test"}, nil)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, info.CustomerTenantId)
+			assert.Equal(t, "default", info.UsingGroup)
+		})
+	}
+}

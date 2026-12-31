@@ -11,6 +11,8 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -75,16 +77,41 @@ func tenantRouter(entry int64) *gin.Engine {
 	router.GET("/optional", TryUserAuth(), func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"id": c.GetInt("id")})
 	})
-	router.GET("/v1/chat/completions", TokenAuth(), func(c *gin.Context) { c.Status(http.StatusOK) })
+	router.GET("/v1/chat/completions", TokenAuth(), writeRelayTenantContext)
+	router.POST("/pg/chat/completions", UserAuth(), writeRelayTenantContext)
 	router.GET("/token-or-user", TokenOrUserAuth(), func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"id": c.GetInt("id")})
 	})
 	return router
 }
 
+func writeRelayTenantContext(c *gin.Context) {
+	info, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAI, nil, nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"id":                 c.GetInt("id"),
+		"entry_tenant_id":    EntryTenantID(c),
+		"customer_tenant_id": info.CustomerTenantId,
+		"using_group":        info.UsingGroup,
+	})
+}
+
 func bearerCall(router *gin.Engine, path, token string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(http.MethodGet, path, nil)
 	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Accept-Language", "en")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	return response
+}
+
+func bearerPostCall(router *gin.Engine, path, token, body string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept-Language", "en")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -193,4 +220,35 @@ func TestTryUserAuthTenant(t *testing.T) {
 	// PATs are dashboard management credentials, never relay API keys.
 	response = bearerCall(routerA, "/v1/chat/completions", f.patA)
 	assert.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
+}
+
+func TestRelayAuthCarriesEntryTenantAndGroup(t *testing.T) {
+	f := setupTenantAuthFixture(t)
+	routerA := tenantRouter(f.tenantA.Id)
+
+	// /pg uses dashboard session authentication and builds RelayInfo after the
+	// user context is written.
+	pg := bearerPostCall(routerA, "/pg/chat/completions", f.jwtA, `{"model":"gpt-test"}`)
+	require.Equal(t, http.StatusOK, pg.Code, pg.Body.String())
+	var pgBody map[string]any
+	require.NoError(t, common.Unmarshal(pg.Body.Bytes(), &pgBody))
+	assert.EqualValues(t, f.userA.Id, pgBody["id"])
+	assert.EqualValues(t, f.tenantA.Id, pgBody["entry_tenant_id"])
+	assert.EqualValues(t, f.tenantA.Id, pgBody["customer_tenant_id"])
+	assert.Equal(t, "default", pgBody["using_group"])
+
+	// /pg rejects a session from another tenant before any relay work starts.
+	crossPG := bearerPostCall(routerA, "/pg/chat/completions", f.jwtB, `{"model":"gpt-test"}`)
+	require.Equal(t, http.StatusForbidden, crossPG.Code, crossPG.Body.String())
+	assert.Contains(t, crossPG.Body.String(), "AUTH_TENANT_MISMATCH")
+
+	// /v1 uses token authentication and carries the same tenant and group.
+	v1 := bearerCall(routerA, "/v1/chat/completions", "sk-"+f.keyA)
+	require.Equal(t, http.StatusOK, v1.Code, v1.Body.String())
+	var v1Body map[string]any
+	require.NoError(t, common.Unmarshal(v1.Body.Bytes(), &v1Body))
+	assert.EqualValues(t, f.userA.Id, v1Body["id"])
+	assert.EqualValues(t, f.tenantA.Id, v1Body["entry_tenant_id"])
+	assert.EqualValues(t, f.tenantA.Id, v1Body["customer_tenant_id"])
+	assert.Equal(t, "default", v1Body["using_group"])
 }

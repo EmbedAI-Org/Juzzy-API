@@ -772,7 +772,7 @@ func GenRelayInfo(c *gin.Context, relayFormat types.RelayFormat, request dto.Req
 		return nil, errors.New("failed to build relay info")
 	}
 	if c != nil {
-		info.CustomerTenantId = int64(common.GetContextKeyInt(c, constant.ContextKeyTenantId))
+		info.CustomerTenantId = common.RequestTenantID(c)
 		if v, ok := c.Get("requested_provider_tenant_id"); ok {
 			if id, ok := v.(int64); ok {
 				info.RequestedProviderTenantId = id
