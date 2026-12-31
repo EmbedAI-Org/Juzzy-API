@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import i18next from 'i18next'
 
 import {
-  formatCurrencyFromUSD,
+  formatQuotaAmount,
   getCurrencyFractionDigits,
   type CurrencyFormatOptions,
 } from '@/lib/currency'
@@ -40,7 +40,7 @@ export function formatChannelBalanceAmount(
 ): string {
   const code = currency?.trim() || 'USD'
   if (code.toUpperCase() === 'USD') {
-    return formatCurrencyFromUSD(amount, options)
+    return formatQuotaAmount(amount, options)
   }
   try {
     return new Intl.NumberFormat(options.locale, {
@@ -87,5 +87,5 @@ export function formatChannelBalanceSummary(
   if (result && percent !== null) {
     return i18next.t('{{percent}}% used', { percent })
   }
-  return formatCurrencyFromUSD(usdBalance, options)
+  return formatQuotaAmount(usdBalance, options)
 }

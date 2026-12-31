@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -16,10 +17,45 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
+
+// taskOperationID resolves the single billing operation created when the task
+// was admitted. Polling settlements and failure refunds reuse it instead of
+// creating a second operation.
+func taskOperationID(task *model.Task) string {
+	if task == nil {
+		return ""
+	}
+	if snap := task.PrivateData.SettlementSnapshot; snap != nil && snap.OperationId != "" {
+		return snap.OperationId
+	}
+	return "task:" + task.TaskID
+}
+
+// adjustTaskBillingOperation routes a late task quota change through the
+// persisted billing operation. It reports whether the operation handled the
+// change so callers fall back to the legacy path only when no operation exists.
+func adjustTaskBillingOperation(task *model.Task, actualQuota int64, reason string) (bool, error) {
+	if task == nil || !model.BillingOperationsAvailable() {
+		return false, nil
+	}
+	operationID := taskOperationID(task)
+	if operationID == "" {
+		return false, nil
+	}
+	if _, err := model.FindBillingOperation(operationID); err != nil {
+		if errors.Is(err, model.ErrBillingOperationNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if _, err := AdjustFinalizedBillingOperation(operationID, actualQuota, reason); err != nil {
+		return true, err
+	}
+	return true, nil
+}
 
 // LogTaskConsumption 记录任务消费日志和统计信息（仅记录，不涉及实际扣费）。
 // 实际扣费已由 BillingSession（PreConsumeBilling + SettleBilling）完成。
@@ -92,8 +128,8 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		Group:     info.UsingGroup,
 		Other:     other,
 	})
-	model.UpdateUserUsedQuotaAndRequestCount(info.UserId, info.PriceData.Quota)
-	model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.Quota)
+	RecordBillingStats(info.OperationId, info.UserId, info.ChannelId, info.PriceData.Quota, true)
+	ConfirmBillingConsumeLog(info.OperationId)
 }
 
 // ---------------------------------------------------------------------------
@@ -296,18 +332,23 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		return true
 	}
 
-	// 1. 退还资金来源（钱包或订阅）
-	if err := taskAdjustFunding(task, -quota); err != nil {
-		logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, err.Error()))
+	// 1. 通过计费操作退还资金；无操作时退回旧钱包调整路径
+	handled, adjustErr := adjustTaskBillingOperation(task, 0, reason)
+	if adjustErr != nil {
+		logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, adjustErr.Error()))
 		return false
 	}
-
-	// 2. 退还令牌额度
-	taskAdjustTokenQuota(ctx, task, -quota)
+	if !handled {
+		if err := taskAdjustFunding(task, -quota); err != nil {
+			logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, err.Error()))
+			return false
+		}
+		// 2. 退还令牌额度
+		taskAdjustTokenQuota(ctx, task, -quota)
+	}
 
 	// 3. 回减预扣时累计的用户和渠道用量，请求次数保持不变
-	model.UpdateUserUsedQuota(task.UserId, -quota)
-	model.UpdateChannelUsedQuota(task.ChannelId, -quota)
+	RecordBillingStats(taskOperationID(task), task.UserId, task.ChannelId, -quota, false)
 
 	// 4. 记录日志
 	other := taskBillingOther(task)
@@ -358,14 +399,20 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		reason.Error(),
 	))
 
-	// 调整资金来源
-	if err := taskAdjustFunding(task, quotaDelta); err != nil {
-		logger.LogError(ctx, common.LogText("failed to adjust funding for the difference, task %s: %s", task.TaskID, err.Error()))
+	// 调整资金来源：任务受理时创建的计费操作承载迟到调整
+	handled, adjustErr := adjustTaskBillingOperation(task, actualQuota, reason.Error())
+	if adjustErr != nil {
+		logger.LogError(ctx, common.LogText("failed to adjust funding for the difference, task %s: %s", task.TaskID, adjustErr.Error()))
 		return
 	}
-
-	// 调整令牌额度
-	taskAdjustTokenQuota(ctx, task, quotaDelta)
+	if !handled {
+		if err := taskAdjustFunding(task, quotaDelta); err != nil {
+			logger.LogError(ctx, common.LogText("failed to adjust funding for the difference, task %s: %s", task.TaskID, err.Error()))
+			return
+		}
+		// 调整令牌额度
+		taskAdjustTokenQuota(ctx, task, quotaDelta)
+	}
 
 	task.Quota = actualQuota
 	if err := task.UpdateQuota(); err != nil {
@@ -373,8 +420,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	}
 
 	// 提交阶段已经累计过一次请求；结算阶段只调整最终用量。
-	model.UpdateUserUsedQuota(task.UserId, quotaDelta)
-	model.UpdateChannelUsedQuota(task.ChannelId, quotaDelta)
+	RecordBillingStats(taskOperationID(task), task.UserId, task.ChannelId, quotaDelta, false)
 
 	var logType int
 	var logQuota int64
@@ -407,61 +453,77 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 }
 
 // RecalculateTaskQuotaByTokens 根据实际 token 消耗重新计费（异步差额结算）。
-// 当任务成功且返回了 totalTokens 时，根据模型倍率和分组倍率重新计算实际扣费额度，
-// 与预扣费的差额进行补扣或退还。支持钱包和订阅计费来源。
+// 当任务提交时已冻结计费上下文，必须只使用冻结的模型/分组倍率与附加倍率；
+// 只有缺少冻结上下文的历史任务才回退到统一价格解析器，绝不直接读取全局单例。
 func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTokens int) bool {
 	if totalTokens <= 0 {
 		return false
 	}
 
 	modelName := taskModelName(task)
-
-	// 获取模型价格和倍率
-	modelRatio, hasRatioSetting, _ := ratio_setting.GetModelRatio(modelName)
-	// 只有配置了倍率(非固定价格)时才按 token 重新计费
-	if !hasRatioSetting || modelRatio <= 0 {
-		return false
-	}
-
-	// 获取用户和组的倍率信息
-	group := task.Group
-	if group == "" {
-		user, err := model.GetUserById(task.UserId, false)
-		if err == nil {
-			group = user.Group
+	bc := task.PrivateData.BillingContext
+	var modelRatio, groupRatio, otherMultiplier float64
+	if bc != nil {
+		// Task usage expressions settle from the frozen tiered snapshot, and
+		// per-call tasks keep their submit-time charge. A frozen zero ratio is
+		// a free model and must not be re-priced from current configuration.
+		if bc.TieredSnapshot != nil || bc.PerCallBilling || bc.ModelRatio <= 0 {
+			return false
 		}
-	}
-	if group == "" {
-		return false
-	}
-
-	groupRatio := ratio_setting.GetGroupRatio(group)
-	userGroupRatio, hasUserGroupRatio := ratio_setting.GetGroupGroupRatio(group, group)
-
-	var finalGroupRatio float64
-	if hasUserGroupRatio {
-		finalGroupRatio = userGroupRatio
+		modelRatio = bc.ModelRatio
+		groupRatio = bc.GroupRatio
+		if !validFrozenRatio(groupRatio) {
+			groupRatio = 1
+		}
+		otherMultiplier = 1
+		for _, ratio := range bc.OtherRatios {
+			if ratio > 0 && !math.IsNaN(ratio) && !math.IsInf(ratio, 0) && ratio != 1 {
+				otherMultiplier *= ratio
+			}
+		}
 	} else {
-		finalGroupRatio = groupRatio
-	}
-
-	// 计算 OtherRatios 乘积（视频折扣、时长等）
-	otherMultiplier := 1.0
-	if priceData := taskBillingContextPriceData(task.PrivateData.BillingContext); priceData != nil {
-		otherMultiplier = priceData.OtherRatioMultiplier()
+		group := task.Group
+		if group == "" {
+			if user, err := model.GetUserById(task.UserId, false); err == nil {
+				group = user.Group
+			}
+		}
+		if group == "" {
+			return false
+		}
+		tenantID := task.CustomerTenantId
+		if tenantID <= 0 {
+			tenantID = model.ResolvePlatformTenantId()
+		}
+		resolved, err := ResolveTenantPrice(ctx, TenantPriceRequest{
+			TenantID: tenantID, ModelName: modelName, UserGroup: group, UsingGroup: group,
+		})
+		if err != nil || resolved.UsePrice || resolved.ModelRatio <= 0 {
+			return false
+		}
+		modelRatio = resolved.ModelRatio
+		groupRatio = resolved.GroupRatioInfo.GroupRatio
+		if !validFrozenRatio(groupRatio) {
+			groupRatio = 1
+		}
+		otherMultiplier = 1
 	}
 
 	// 计算实际应扣费额度: totalTokens * modelRatio * groupRatio * otherMultiplier（饱和转换，防止溢出成负数）
-	actualQuota, clamp := common.QuotaFromFloatChecked(float64(totalTokens) * modelRatio * finalGroupRatio * otherMultiplier)
+	actualQuota, clamp := common.QuotaFromFloatChecked(float64(totalTokens) * modelRatio * groupRatio * otherMultiplier)
 
 	reason := common.NewMessage("Recalculated from tokens: tokens {{tokens}}, model ratio {{model_ratio}}, group ratio {{group_ratio}}, other multiplier {{other_multiplier}}", map[string]any{
 		"tokens":           totalTokens,
 		"model_ratio":      fmt.Sprintf("%.2f", modelRatio),
-		"group_ratio":      fmt.Sprintf("%.2f", finalGroupRatio),
+		"group_ratio":      fmt.Sprintf("%.2f", groupRatio),
 		"other_multiplier": fmt.Sprintf("%.4f", otherMultiplier),
 	})
 	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
 	return true
+}
+
+func validFrozenRatio(ratio float64) bool {
+	return ratio > 0 && !math.IsNaN(ratio) && !math.IsInf(ratio, 0)
 }
 
 // EvaluateTaskCompletionUsage evaluates actual facts against the frozen task
@@ -474,7 +536,11 @@ func EvaluateTaskCompletionUsage(snap *billingexpr.BillingSnapshot, facts map[st
 	usage := make(map[string]any, len(snap.UsageFacts)+len(facts))
 	maps.Copy(usage, snap.UsageFacts)
 	maps.Copy(usage, facts)
-	result, err := billingexpr.ComputeTieredQuotaWithRequest(snap, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: usage})
+	request := billingexpr.RequestInput{Usage: usage}
+	if snap.RequestContext != nil {
+		request = billingexpr.RestoreRequestInput(*snap.RequestContext, usage)
+	}
+	result, err := billingexpr.ComputeTieredQuotaWithRequest(snap, billingexpr.TokenParams{}, request)
 	if err == nil && (result.ActualQuotaBeforeGroup < 0 || math.IsNaN(result.ActualQuotaBeforeGroup)) {
 		err = fmt.Errorf("task completion expression produced an invalid cost")
 	}

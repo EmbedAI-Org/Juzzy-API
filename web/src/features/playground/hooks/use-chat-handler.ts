@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { sendChatCompletion } from '../api'
-import { ERROR_MESSAGES, PLAYGROUND_LOCAL_SESSION_ONLY } from '../constants'
+import { ERROR_MESSAGES } from '../constants'
 import {
   applyStreamingChunk,
   buildChatCompletionPayload,
@@ -241,6 +241,21 @@ export function useChatHandler({
     [flushStreamUpdates, getDisplayError, onMessageUpdate, t]
   )
 
+  const attachOperationId = useCallback(
+    (generation: number, operationId: string) => {
+      if (requestGenerationRef.current !== generation) return
+      onMessageUpdate((prev) => {
+        if (requestGenerationRef.current !== generation) return prev
+        return updateLastAssistantMessage(prev, (message) =>
+          message.operationId === operationId
+            ? message
+            : { ...message, operationId }
+        )
+      })
+    },
+    [onMessageUpdate]
+  )
+
   // Send streaming chat request
   const sendStreamingChat = useCallback(
     (messages: Message[]) => {
@@ -259,7 +274,12 @@ export function useChatHandler({
         payload,
         (type, chunk) => handleStreamUpdate(generation, type, chunk),
         () => handleStreamComplete(generation),
-        (error, errorCode) => handleStreamError(generation, error, errorCode)
+        (error, errorCode) => handleStreamError(generation, error, errorCode),
+        {
+          center: config.center,
+          onOperationId: (operationId) =>
+            attachOperationId(generation, operationId),
+        }
       )
     },
     [
@@ -270,6 +290,7 @@ export function useChatHandler({
       handleStreamUpdate,
       handleStreamComplete,
       handleStreamError,
+      attachOperationId,
     ]
   )
 
@@ -294,7 +315,12 @@ export function useChatHandler({
         setIsRequesting(true)
         const response = await sendChatCompletion(
           payload,
-          abortController.signal
+          abortController.signal,
+          {
+            center: config.center,
+            onOperationId: (operationId) =>
+              attachOperationId(generation, operationId),
+          }
         )
         if (
           abortController.signal.aborted ||
@@ -343,46 +369,20 @@ export function useChatHandler({
       discardPendingStreamUpdates,
       onMessageUpdate,
       handleStreamError,
+      attachOperationId,
     ]
-  )
-
-  // Local-only session for phase 05: complete the pending assistant message
-  // without issuing any network request.
-  const sendLocalChat = useCallback(
-    (_messages: Message[]) => {
-      const placeholder = t(
-        'Local playground session: real sending is enabled in a later phase'
-      )
-      onMessageUpdate((prev) =>
-        updateLastAssistantMessage(prev, (message) =>
-          completeAssistantMessage(
-            applyStreamingChunk(message, 'content', placeholder)
-          )
-        )
-      )
-    },
-    [onMessageUpdate, t]
   )
 
   // Send chat request (stream or non-stream based on config)
   const sendChat = useCallback(
     (messages: Message[]) => {
-      if (PLAYGROUND_LOCAL_SESSION_ONLY) {
-        sendLocalChat(messages)
-        return
-      }
       if (config.stream) {
         sendStreamingChat(messages)
       } else {
         sendNonStreamingChat(messages)
       }
     },
-    [
-      config.stream,
-      sendLocalChat,
-      sendStreamingChat,
-      sendNonStreamingChat,
-    ]
+    [config.stream, sendStreamingChat, sendNonStreamingChat]
   )
 
   // Stop generation

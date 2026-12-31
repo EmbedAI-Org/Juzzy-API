@@ -153,7 +153,7 @@ func TestImageModelBuiltinPricesAndOverrides(t *testing.T) {
 	}
 }
 
-// DeepSeek prices are peak/off-peak expressions in USD per 1M tokens; peak is
+// DeepSeek prices are peak/off-peak expressions in CNY per 1M tokens; peak is
 // twice off-peak. The same usage settles to the same quota from a Chat,
 // Responses or Anthropic response, and the Search/Fetch routing names cost
 // $0.75 per 1,000 requests with no token price. Which tier runs depends on the clock; both are pinned here.

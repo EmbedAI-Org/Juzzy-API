@@ -37,15 +37,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import type { PricingCurrency } from '@/features/model-pricing/currency'
 import { useDebounce } from '@/hooks/use-debounce'
 import { useMediaQuery } from '@/hooks/use-media-query'
 
 import type { DifferencesMap, PricingSyncModels } from '../types'
-import type {
-  PriceAdjustment,
-  AdjustedSyncPrice,
-} from './upstream-price-adjustment'
 import { SyncSourceHeader } from './upstream-price-cells'
 import { useUpstreamRatioSyncColumns } from './upstream-ratio-sync-columns'
 import {
@@ -63,10 +58,6 @@ export type PricingSyncRow = {
 }
 type UpstreamRatioSyncTableProps = {
   prices: PricingSyncModels
-  adjustments?: Record<string, PriceAdjustment>
-  adjustedPrices?: Record<string, AdjustedSyncPrice>
-  currency?: PricingCurrency | null
-  onAdjustPrices?: (models: string[], mode: PriceAdjustment) => void
   toolbar?: ReactNode
   differences: DifferencesMap
   selectedSources: PricingSourceSelections
@@ -225,10 +216,6 @@ export function UpstreamRatioSyncTable(props: UpstreamRatioSyncTableProps) {
       value={{
         bulkStates,
         selectedSources: props.selectedSources,
-        adjustments: props.adjustments ?? {},
-        adjustedPrices: props.adjustedPrices ?? {},
-        currency: props.currency ?? null,
-        onAdjustPrices: props.onAdjustPrices,
         showUnchanged,
         isDisabled: props.isDisabled,
         onSelectPrices: props.onSelectPrices,
@@ -289,7 +276,7 @@ export function UpstreamRatioSyncTable(props: UpstreamRatioSyncTableProps) {
             {t('Show models with matching prices')}
           </label>
           <span className='text-muted-foreground text-xs sm:ml-auto'>
-            USD / {t('1M token')}
+            {t('CNY')} / {t('1M token')}
           </span>
         </div>
         {content}

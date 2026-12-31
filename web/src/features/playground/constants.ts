@@ -75,10 +75,6 @@ export const STORAGE_KEYS = {
   SESSION: 'playground_session',
 } as const
 
-// Phase 05 only exercises the local playground conversation. Real model calls
-// are enabled in phase 07.
-export const PLAYGROUND_LOCAL_SESSION_ONLY = true
-
 // Error messages
 export const ERROR_MESSAGES = {
   API_REQUEST_ERROR: 'Request error occurred',

@@ -35,8 +35,8 @@ import {
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import {
   formatQuota,
-  parseQuotaFromDollars,
-  quotaUnitsToDollars,
+  parseQuotaFromDisplayAmount,
+  quotaUnitsToDisplayAmount,
 } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { ROLE } from '@/lib/roles'
@@ -97,7 +97,7 @@ export function NotificationTab({
       // 0 means the site default and shows as an empty input.
       setThresholdInput(
         next.quota_warning_threshold
-          ? String(quotaUnitsToDollars(next.quota_warning_threshold))
+          ? String(quotaUnitsToDisplayAmount(next.quota_warning_threshold))
           : ''
       )
     }
@@ -359,11 +359,11 @@ export function NotificationTab({
                             'quota_warning_threshold',
                             value.trim() === ''
                               ? 0
-                              : parseQuotaFromDollars(Number(value))
+                              : parseQuotaFromDisplayAmount(Number(value))
                           )
                         }}
                         placeholder={String(
-                          quotaUnitsToDollars(quotaRemindThreshold)
+                          quotaUnitsToDisplayAmount(quotaRemindThreshold)
                         )}
                       />
                       <p className='text-muted-foreground text-xs'>

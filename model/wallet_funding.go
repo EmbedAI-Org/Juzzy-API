@@ -2,7 +2,6 @@ package model
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -479,6 +478,7 @@ func repayOutstandingDebtTx(
 	var totalRepaid int64
 	repayments := make([]WalletDebtRepayment, 0, len(receivables))
 	remaining := availableQuota
+	actionLine := 0
 	for i := range receivables {
 		if remaining <= 0 {
 			break
@@ -497,6 +497,68 @@ func repayOutstandingDebtTx(
 				"status":          newStatus,
 			}).Error; err != nil {
 			return 0, nil, err
+		}
+		if rec.OperationId != "" && tx.Migrator().HasTable(&BillingReceivable{}) {
+			var billingReceivables []BillingReceivable
+			if err := lockForUpdate(tx).
+				Where("operation_id = ? AND outstanding_quota > 0", rec.OperationId).
+				Order("settlement_sequence asc, id asc").Find(&billingReceivables).Error; err != nil {
+				return 0, nil, err
+			}
+			left := pay
+			for j := range billingReceivables {
+				if left <= 0 {
+					break
+				}
+				br := &billingReceivables[j]
+				take := min(left, br.OutstandingQuota)
+				if take <= 0 {
+					continue
+				}
+				newOut := br.OutstandingQuota - take
+				updateResult := tx.Model(&BillingReceivable{}).
+					Where("id = ? AND outstanding_quota >= ?", br.Id, take).
+					Updates(map[string]any{
+						"repaid_quota":      gorm.Expr("repaid_quota + ?", take),
+						"outstanding_quota": gorm.Expr("outstanding_quota - ?", take),
+						"version":           gorm.Expr("version + 1"),
+					})
+				if updateResult.Error != nil {
+					return 0, nil, updateResult.Error
+				}
+				if updateResult.RowsAffected != 1 {
+					return 0, nil, ErrBillingReceivableInvalid
+				}
+				var orderID int64
+				if refType == "topup" {
+					orderID = refID
+				}
+				action := &BillingReceivableAction{
+					TenantId:              br.TenantId,
+					UserId:                br.UserId,
+					ReceivableId:          br.Id,
+					OperationId:           br.OperationId,
+					ActionType:            BillingReceivableActionRepay,
+					SourceType:            sourceType,
+					RequestKey:            billingReceivableRepayRequestKey(sourceKey),
+					RequestHash:           billingReceivableActionHash("repay", br.OperationId, br.Id, take, sourceKey),
+					LineNo:                actionLine,
+					Quota:                 take,
+					OutstandingAfterQuota: newOut,
+					OrderId:               orderID,
+					FundingLotId:          fundingLotID,
+					AdjustmentSequence:    br.SettlementSequence,
+				}
+				recordedAction, err := AppendBillingReceivableActionTx(tx, action)
+				if err != nil {
+					return 0, nil, err
+				}
+				if err := createDebtRecoveryOutboxTx(tx, br.OperationId, br.ProviderTenantId, recordedAction, take); err != nil {
+					return 0, nil, err
+				}
+				actionLine++
+				left -= take
+			}
 		}
 		repayment := WalletDebtRepayment{
 			TenantId:         tenantID,
@@ -1459,7 +1521,7 @@ func ReplayPendingWalletEvents(tenantID int64, userID int) (int, error) {
 			}
 			var payload WalletPendingReplayPayload
 			if strings.TrimSpace(current.PayloadJson) != "" {
-				_ = json.Unmarshal([]byte(current.PayloadJson), &payload)
+				_ = common.UnmarshalJsonStr(current.PayloadJson, &payload)
 			}
 			switch current.EventType {
 			case WalletPendingEventPaymentCredit, WalletPendingEventPrepaidRedeem:

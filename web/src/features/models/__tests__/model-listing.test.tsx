@@ -192,7 +192,7 @@ async function renderList(
 
 beforeEach(() => {
   useSystemConfigStore.getState().setConfig({
-    currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'USD' },
+    currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'CNY' },
   })
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   i18n.addResourceBundle('fr', 'translation', fr.translation, true, true)
@@ -367,7 +367,7 @@ it('keeps prices and channel explanations readable in the mobile card and detail
     name: 'View pricing for catalog-only',
   })
   expect(within(price).getByText('1.25')).toHaveClass('whitespace-normal')
-  expect(within(price).getByText('USD / 1M tokens')).toHaveClass(
+  expect(within(price).getByText('CNY / 1M tokens')).toHaveClass(
     'whitespace-normal'
   )
   expect(screen.getByText('Channels 0 · Groups 0')).toHaveClass(
@@ -578,7 +578,7 @@ it.each([
     name: 'free-request',
     effective: { ModelPrice: 0 },
     catalog: { quota_type: 1, model_price: 0 },
-    text: 'Per-request0USD/request',
+    text: 'Per-request0CNY/request',
   },
   {
     name: 'free-tokens',
@@ -630,12 +630,11 @@ it.each([
   }
 )
 
-it('shows task tier ranges in the schema unit and converts site currency only once', async () => {
+it('shows task tier ranges in the schema unit with direct CNY prices', async () => {
   useSystemConfigStore.getState().setConfig({
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
       quotaDisplayType: 'CNY',
-      usdExchangeRate: 7,
     },
   })
   const expression =
@@ -661,7 +660,7 @@ it('shows task tier ranges in the schema unit and converts site currency only on
   const button = screen.getByRole('button', {
     name: 'View pricing for channel-only',
   })
-  expect(button).toHaveTextContent(/2.8.*5.6/)
+  expect(button).toHaveTextContent(/0.4.*0.8/)
   expect(button).toHaveTextContent('/s')
   expect(button).toHaveTextContent('CNY')
   expect(button).not.toHaveTextContent('¥')
@@ -716,7 +715,7 @@ it('shows an unrecognized expression as special and retains its full source in p
     name: 'View pricing for channel-only',
   })
   expect(button).toHaveTextContent('Special billing expression')
-  expect(button).not.toHaveTextContent('$2')
+  expect(button).not.toHaveTextContent('¥2')
   expect(button).not.toHaveTextContent(expression)
   await userEvent.click(button)
   const preview = await screen.findByRole('region', { name: 'Current Billing' })
@@ -819,18 +818,13 @@ it('keeps an active visibility filter when its server result is empty', async ()
   })
 })
 
-it.each([
-  { type: 'CUSTOM' as const, caption: '🐱 / 1M tokens' },
-  { type: 'TOKENS' as const, caption: 'USD / 1M tokens' },
-])(
+it.each([{ type: 'TOKENS' as const, caption: 'CNY / 1M tokens' }])(
   'uses one currency caption in $type mode without replacing prices with quota counts',
   async ({ type, caption }) => {
     useSystemConfigStore.getState().setConfig({
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
         quotaDisplayType: type,
-        customCurrencySymbol: '🐱',
-        customCurrencyExchangeRate: 1,
       },
     })
     await renderList([channel], {
@@ -850,8 +844,5 @@ it.each([
       'Input0.5Output1'
     )
     expect(within(button).getByText(caption)).toBeVisible()
-    if (type === 'CUSTOM') {
-      expect(button.textContent?.match(/🐱/g)).toHaveLength(1)
-    }
   }
 )

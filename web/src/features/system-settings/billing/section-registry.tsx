@@ -60,7 +60,6 @@ const BILLING_SECTIONS = [
         defaultValues={{
           TopUpLink: settings.TopUpLink,
           quota_setting: {
-            trust_quota_usd: settings['quota_setting.trust_quota_usd'],
             pre_consume_multiplier:
               settings['quota_setting.pre_consume_multiplier'],
             enable_free_model_pre_consume:
@@ -77,17 +76,12 @@ const BILLING_SECTIONS = [
       <PricingSection
         defaultValues={{
           QuotaPerUnit: settings.QuotaPerUnit,
-          USDExchangeRate: settings.USDExchangeRate,
           DisplayInCurrencyEnabled: settings.DisplayInCurrencyEnabled,
           DisplayTokenStatEnabled: settings.DisplayTokenStatEnabled,
           general_setting: {
             quota_display_type: parseCurrencyDisplayType(
               settings['general_setting.quota_display_type']
             ),
-            custom_currency_symbol:
-              settings['general_setting.custom_currency_symbol'] ?? '¤',
-            custom_currency_exchange_rate:
-              settings['general_setting.custom_currency_exchange_rate'] ?? 1,
           },
         }}
       />
@@ -102,7 +96,13 @@ const BILLING_SECTIONS = [
         modelDefaults={getModelDefaults(settings)}
         groupDefaults={getGroupDefaults(settings)}
         toolPricesDefault={settings['tool_price_setting.prices']}
-        visibleTabs={['models', 'unset-models', 'tool-prices', 'upstream-sync']}
+        visibleTabs={[
+          'models',
+          'unset-models',
+          'token-bounds',
+          'tool-prices',
+          'upstream-sync',
+        ]}
       />
     ),
   },
@@ -133,7 +133,6 @@ const BILLING_SECTIONS = [
             settings['payment_setting.epay_merchant_private_key'],
           EpayPlatformPublicKey:
             settings['payment_setting.epay_platform_public_key'],
-          Price: settings.Price,
           MinTopUp: settings.MinTopUp,
           CustomCallbackAddress: settings.CustomCallbackAddress,
           PayMethods: settings.PayMethods,

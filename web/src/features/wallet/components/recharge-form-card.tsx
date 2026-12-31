@@ -62,7 +62,6 @@ interface RechargeFormCardProps {
   paymentLoading: string | null
   loading?: boolean
   priceRatio?: number
-  usdExchangeRate?: number
   onOpenBilling?: () => void
   enableWaffoTopup?: boolean
   waffoPayMethods?: WaffoPayMethod[]
@@ -84,7 +83,6 @@ export function RechargeFormCard({
   paymentLoading,
   loading,
   priceRatio = 1,
-  usdExchangeRate = 1,
   onOpenBilling,
   enableWaffoTopup,
   waffoPayMethods,
@@ -210,11 +208,7 @@ export function RechargeFormCard({
                   <div className='grid grid-cols-2 gap-1.5 sm:gap-3 md:grid-cols-4'>
                     {presetAmounts.map((preset) => {
                       const { displayValue, actualPrice } =
-                        calculatePresetPricing(
-                          preset.value,
-                          priceRatio,
-                          usdExchangeRate
-                        )
+                        calculatePresetPricing(preset.value, priceRatio)
                       return (
                         <Button
                           key={preset.value}

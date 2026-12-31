@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { formatBillingCurrencyFromUSD } from '@/lib/currency'
+import { formatBillingAmount } from '@/lib/currency'
 
 import { QUOTA_TYPE_VALUES, TOKEN_UNIT_DIVISORS } from '../constants'
 import type { PricingModel, TokenUnit, PriceType } from '../types'
@@ -55,7 +55,7 @@ export function stripTrailingZeros(formatted: string): string {
 }
 
 /**
- * Calculate token price in USD.
+ * Calculate token price in CNY per million tokens.
  *
  * Returns NaN when the required ratio field is missing/null so callers can
  * skip rendering that price type.
@@ -103,51 +103,12 @@ function hasRatio(value: number | null | undefined): boolean {
 }
 
 /**
- * Apply recharge rate to price
- *
- * priceRate represents how much users need to recharge (in the display currency)
- * to get 1 USD credit. usdExchangeRate is the real exchange rate.
- *
- * The returned value will be formatted by formatBillingCurrencyFromUSD, which will
- * multiply by the display currency's exchange rate.
- *
- * Examples:
- *
- * 1. Display currency = USD:
- *    - Model: 1 USD
- *    - priceRate = 0.5 (recharge $0.5 to get $1 credit)
- *    - usdExchangeRate = 1
- *    - Return: 1 × 0.5 / 1 = 0.5
- *    - formatBillingCurrencyFromUSD(0.5) → $0.5 ✓
- *
- * 2. Display currency = CNY:
- *    - Model: 1 USD
- *    - priceRate = 4 (recharge ¥4 to get $1 credit)
- *    - usdExchangeRate = 7 (real rate: 1 USD = ¥7)
- *    - Return: 1 × 4 / 7 = 0.571
- *    - formatBillingCurrencyFromUSD(0.571) → 0.571 × 7 = ¥4 ✓
- *    - Normal price: ¥7, Recharge price: ¥4 (cheaper!)
- */
-function applyRechargeRate(
-  price: number,
-  showWithRecharge: boolean,
-  priceRate: number,
-  usdExchangeRate: number
-): number {
-  if (!showWithRecharge) return price
-  return (price * priceRate) / usdExchangeRate
-}
-
-/**
- * Format token-based price for display
+ * Format token-based price for display (CNY per token unit).
  */
 export function formatPrice(
   model: PricingModel,
   type: PriceType,
   tokenUnit: TokenUnit,
-  showWithRecharge = false,
-  priceRate = 1,
-  usdExchangeRate = 1,
   selectedGroup?: string,
   showCurrencySymbol = true
 ): string {
@@ -156,17 +117,11 @@ export function formatPrice(
   }
 
   const displayGroupRatio = getDisplayGroupRatio(model, selectedGroup)
+  const price =
+    calculateTokenPrice(model, type, displayGroupRatio) /
+    TOKEN_UNIT_DIVISORS[tokenUnit]
 
-  let priceInUSD = calculateTokenPrice(model, type, displayGroupRatio)
-  priceInUSD = applyRechargeRate(
-    priceInUSD,
-    showWithRecharge,
-    priceRate,
-    usdExchangeRate
-  )
-
-  const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
-  return formatBillingCurrencyFromUSD(price, {
+  return formatBillingAmount(price, {
     showSymbol: showCurrencySymbol,
     digitsLarge: 4,
     digitsSmall: 6,
@@ -175,16 +130,13 @@ export function formatPrice(
 }
 
 /**
- * Format price for a specific group (token-based)
+ * Format price for a specific group (token-based, CNY per token unit).
  */
 export function formatGroupPrice(
   model: PricingModel,
   group: string,
   type: PriceType,
   tokenUnit: TokenUnit,
-  showWithRecharge = false,
-  priceRate = 1,
-  usdExchangeRate = 1,
   groupRatio: Record<string, number>
 ): string {
   if (model.quota_type === QUOTA_TYPE_VALUES.REQUEST) {
@@ -192,17 +144,10 @@ export function formatGroupPrice(
   }
 
   const ratio = getConfiguredGroupRatio(groupRatio, group)
-  let priceInUSD = calculateTokenPrice(model, type, ratio)
-
-  priceInUSD = applyRechargeRate(
-    priceInUSD,
-    showWithRecharge,
-    priceRate,
-    usdExchangeRate
-  )
-
-  const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
-  return formatBillingCurrencyFromUSD(price, {
+  const price =
+    calculateTokenPrice(model, type, ratio) /
+    TOKEN_UNIT_DIVISORS[tokenUnit]
+  return formatBillingAmount(price, {
     digitsLarge: 4,
     digitsSmall: 6,
     abbreviate: false,
@@ -210,14 +155,11 @@ export function formatGroupPrice(
 }
 
 /**
- * Format fixed price for pay-per-request models (with specific group)
+ * Format fixed price for pay-per-request models (CNY per request).
  */
 export function formatFixedPrice(
   model: PricingModel,
   group: string,
-  showWithRecharge = false,
-  priceRate = 1,
-  usdExchangeRate = 1,
   groupRatio: Record<string, number>
 ): string {
   if (model.quota_type !== QUOTA_TYPE_VALUES.REQUEST) {
@@ -225,16 +167,9 @@ export function formatFixedPrice(
   }
 
   const ratio = getConfiguredGroupRatio(groupRatio, group)
-  let priceInUSD = (model.model_price || 0) * ratio
+  const price = (model.model_price || 0) * ratio
 
-  priceInUSD = applyRechargeRate(
-    priceInUSD,
-    showWithRecharge,
-    priceRate,
-    usdExchangeRate
-  )
-
-  return formatBillingCurrencyFromUSD(priceInUSD, {
+  return formatBillingAmount(price, {
     digitsLarge: 4,
     digitsSmall: 4,
     abbreviate: false,
@@ -242,13 +177,10 @@ export function formatFixedPrice(
 }
 
 /**
- * Format fixed price for pay-per-request models (minimum price from all groups)
+ * Format fixed price for pay-per-request models (from the selected group).
  */
 export function formatRequestPrice(
   model: PricingModel,
-  showWithRecharge = false,
-  priceRate = 1,
-  usdExchangeRate = 1,
   selectedGroup?: string,
   showCurrencySymbol = true
 ): string {
@@ -257,17 +189,9 @@ export function formatRequestPrice(
   }
 
   const displayGroupRatio = getDisplayGroupRatio(model, selectedGroup)
+  const price = (model.model_price || 0) * displayGroupRatio
 
-  let priceInUSD = (model.model_price || 0) * displayGroupRatio
-
-  priceInUSD = applyRechargeRate(
-    priceInUSD,
-    showWithRecharge,
-    priceRate,
-    usdExchangeRate
-  )
-
-  return formatBillingCurrencyFromUSD(priceInUSD, {
+  return formatBillingAmount(price, {
     showSymbol: showCurrencySymbol,
     digitsLarge: 4,
     digitsSmall: 4,

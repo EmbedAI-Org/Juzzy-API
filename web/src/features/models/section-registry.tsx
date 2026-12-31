@@ -33,11 +33,6 @@ const MODELS_SECTIONS = [
     build: () => null,
   },
   {
-    id: 'deployments',
-    titleKey: 'Deployments',
-    build: () => null, // Content is rendered directly in the page component
-  },
-  {
     id: 'tenant-models',
     titleKey: 'Tenant models',
     build: () => null,

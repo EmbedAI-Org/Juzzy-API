@@ -413,11 +413,7 @@ func IncreaseTokenQuota(tokenId int, key string, quota int64) (err error) {
 	if err := common.ValidateWalletQuota(quota); err != nil {
 		return err
 	}
-	if common.BatchUpdateEnabled {
-		if err := enqueueTokenQuotaDelta(tokenId, quota); err != nil {
-			return err
-		}
-	} else if err := applyTokenQuotaDeltaDB(tokenId, quota); err != nil {
+	if err := applyTokenQuotaDeltaDB(tokenId, quota); err != nil {
 		return err
 	}
 	if common.RedisEnabled {
@@ -443,11 +439,7 @@ func DecreaseTokenQuota(id int, key string, quota int64) (err error) {
 	if err := common.ValidateWalletQuota(quota); err != nil {
 		return err
 	}
-	if common.BatchUpdateEnabled {
-		if err := enqueueTokenQuotaDelta(id, -quota); err != nil {
-			return err
-		}
-	} else if err := applyTokenQuotaDeltaDB(id, -quota); err != nil {
+	if err := applyTokenQuotaDeltaDB(id, -quota); err != nil {
 		return err
 	}
 	if common.RedisEnabled {

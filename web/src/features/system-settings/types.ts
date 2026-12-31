@@ -252,20 +252,14 @@ export type ModelSettings = {
   MaxTokenAutoGroups: number
   DefaultUseAutoGroup: boolean
   'group_ratio_setting.group_special_usable_group': string
-  'model_deployment.ionet.api_key': string
-  'model_deployment.ionet.enabled': boolean
 }
 
 export type BillingSettings = {
   TopUpLink: string
   'quota_setting.enable_free_model_pre_consume': boolean
-  'quota_setting.trust_quota_usd': number
   'quota_setting.pre_consume_multiplier': number
   QuotaPerUnit: number
-  USDExchangeRate: number
   'general_setting.quota_display_type': string
-  'general_setting.custom_currency_symbol': string
-  'general_setting.custom_currency_exchange_rate': number
   DisplayInCurrencyEnabled: boolean
   DisplayTokenStatEnabled: boolean
   ModelPrice: string
@@ -291,7 +285,6 @@ export type BillingSettings = {
   PayAddress: string
   EpayId: string
   EpayKey: string
-  Price: number
   MinTopUp: number
   CustomCallbackAddress: string
   PayMethods: string

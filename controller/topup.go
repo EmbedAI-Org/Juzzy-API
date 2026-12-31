@@ -133,7 +133,7 @@ func ParseCNYPaidMinor(raw json.RawMessage, paidMinor *int64) (int64, error) {
 	}
 	if strings.HasPrefix(text, `"`) {
 		var quoted string
-		if err := json.Unmarshal(raw, &quoted); err != nil {
+		if err := common.Unmarshal(raw, &quoted); err != nil {
 			return 0, common.NewMessage("Invalid top-up amount")
 		}
 		text = strings.TrimSpace(quoted)
@@ -220,7 +220,7 @@ func getPayMoney(amount int64, group string) float64 {
 	}
 
 	dTopupGroupRatio := decimal.NewFromFloat(topupGroupRatio)
-	dPrice := decimal.NewFromFloat(operation_setting.Price)
+	// 充值金额本身即为 CNY，不再做美元汇率换算。
 	// apply optional preset discount by the original request amount (if configured), default 1.0
 	discount := 1.0
 	if ds, ok := operation_setting.GetPaymentSetting().AmountDiscount[int(amount)]; ok {
@@ -230,7 +230,7 @@ func getPayMoney(amount int64, group string) float64 {
 	}
 	dDiscount := decimal.NewFromFloat(discount)
 
-	payMoney := dAmount.Mul(dPrice).Mul(dTopupGroupRatio).Mul(dDiscount)
+	payMoney := dAmount.Mul(dTopupGroupRatio).Mul(dDiscount)
 
 	return payMoney.InexactFloat64()
 }

@@ -45,6 +45,7 @@ import { useUpdateOption } from '../hooks/use-update-option'
 import { positiveIntegerSchema } from '../utils/numeric-field'
 import { GroupRatioForm } from './group-ratio-form'
 import { ModelRatioForm } from './model-ratio-form'
+import { TokenPricePolicySettings } from './token-price-policy-settings'
 import { ToolPriceSettings } from './tool-price-settings'
 import { UpstreamRatioSync } from './upstream-ratio-sync'
 import {
@@ -152,6 +153,7 @@ type GroupFormValues = z.infer<ReturnType<typeof createGroupSchema>>
 type RatioTabId =
   | 'models'
   | 'unset-models'
+  | 'token-bounds'
   | 'groups'
   | 'tool-prices'
   | 'upstream-sync'
@@ -452,6 +454,7 @@ export function RatioSettingsCard({
   const tabLabels: Record<RatioTabId, string> = {
     models: 'Model prices',
     'unset-models': 'Unset price models',
+    'token-bounds': 'Token price bounds',
     groups: 'Group ratios',
     'tool-prices': 'Tool prices',
     'upstream-sync': 'Upstream price sync',
@@ -503,6 +506,9 @@ export function RatioSettingsCard({
           />
         </>
       )
+    }
+    if (tab === 'token-bounds') {
+      return <TokenPricePolicySettings />
     }
     if (tab === 'groups') {
       return (

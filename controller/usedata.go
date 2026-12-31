@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -32,7 +33,16 @@ func GetAllQuotaDates(c *gin.Context) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
 	username := c.Query("username")
-	dates, err := model.GetAllQuotaDates(startTimestamp, endTimestamp, username)
+	clientSource := strings.TrimSpace(c.Query("client_source"))
+	var (
+		dates []*model.QuotaData
+		err   error
+	)
+	if clientSource != "" {
+		dates, err = model.GetQuotaDataFromLogsByClientSource(currentTenantID(c), 0, username, clientSource, startTimestamp, endTimestamp)
+	} else {
+		dates, err = model.GetAllQuotaDates(startTimestamp, endTimestamp, username)
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -69,7 +79,19 @@ func GetUserQuotaDates(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	dates, err := model.GetQuotaDataByUserId(userId, startTimestamp, endTimestamp)
+	clientSource := strings.TrimSpace(c.Query("client_source"))
+	tenantID, owner := ownerTenantScope(c)
+	var dates []*model.QuotaData
+	switch {
+	case owner && clientSource != "":
+		dates, err = model.GetQuotaDataFromLogsByClientSource(tenantID, 0, "", clientSource, startTimestamp, endTimestamp)
+	case owner:
+		dates, err = model.GetQuotaDataByCustomerTenant(tenantID, 0, startTimestamp, endTimestamp)
+	case clientSource != "":
+		dates, err = model.GetQuotaDataFromLogsByClientSource(currentTenantID(c), userId, "", clientSource, startTimestamp, endTimestamp)
+	default:
+		dates, err = model.GetQuotaDataByUserId(userId, startTimestamp, endTimestamp)
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -111,7 +133,15 @@ func GetUserFlowQuotaDates(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	dates, err := model.GetFlowQuotaData(startTimestamp, endTimestamp, "", userId, common.RoleCommonUser)
+	var (
+		dates []*model.FlowQuotaData
+		err   error
+	)
+	if tenantID, owner := ownerTenantScope(c); owner {
+		dates, err = model.GetTenantFlowQuotaData(startTimestamp, endTimestamp, tenantID)
+	} else {
+		dates, err = model.GetFlowQuotaData(startTimestamp, endTimestamp, "", userId, common.RoleCommonUser)
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return

@@ -28,6 +28,7 @@ func registerTenantOwnerRoutes(apiRouter *gin.RouterGroup) {
 		handlePermissionRoute(tenant, http.MethodPut, "/pricing", authz.TenantPricingWrite, controller.UpdateTenantPricing)
 		handlePermissionRoute(tenant, http.MethodGet, "/users", authz.TenantUserRead, controller.GetTenantUsers)
 		handlePermissionRoute(tenant, http.MethodGet, "/reports", authz.TenantReportRead, controller.GetTenantReports)
+		registerTenantRevenueReportRoutes(tenant)
 		handlePermissionRoute(tenant, http.MethodGet, "/channels", authz.ChannelRead, controller.GetTenantChannels)
 		handlePermissionRoute(tenant, http.MethodPost, "/channels", authz.ChannelWrite, controller.CreateTenantChannel)
 		handlePermissionRoute(tenant, http.MethodPut, "/channels/:id", authz.ChannelWrite, controller.UpdateTenantChannel)

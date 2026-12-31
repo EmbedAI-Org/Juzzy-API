@@ -280,6 +280,7 @@ export function Dashboard() {
           currentFilters={modelFilters}
           onFilterChange={handleFilterChange}
           onReset={handleResetFilters}
+          showClientSource
         />
       </>
     ) : null
@@ -317,6 +318,7 @@ export function Dashboard() {
           onReset={handleResetFilters}
           titleKey='Flow Filters'
           descriptionKey='Filter the traffic flow view by time range and user.'
+          showClientSource={false}
         />
       </>
     ) : null

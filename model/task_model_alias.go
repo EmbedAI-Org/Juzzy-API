@@ -94,6 +94,13 @@ func rebuildTaskAliasView() {
 	taskAliasViewPtr.Store(buildTaskAliasView(jsplugin.DefaultRegistry.Generation()))
 }
 
+// WarmTaskAliasView refreshes the mapping-derived alias view outside a write
+// transaction so a policy validation inside the transaction never opens a
+// second database connection just to rebuild it.
+func WarmTaskAliasView() {
+	loadFreshTaskAliasView(jsplugin.DefaultRegistry.Generation())
+}
+
 type taskAliasDraft struct {
 	spellings []string
 	byPlugin  map[string]map[string]struct{}

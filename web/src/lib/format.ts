@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import dayjs from '@/lib/dayjs'
 
 import {
-  formatCurrencyFromUSD,
   formatQuotaWithCurrency,
   getCurrencyDisplay,
   getCurrencyFractionDigits,
@@ -74,17 +73,13 @@ export function formatPercent(value: number | null | undefined): string {
   }).format((value as number) / 100)
 }
 
-export function formatCurrencyUSD(value: number | null | undefined): string {
-  return formatCurrencyFromUSD(value == null ? null : (value as number))
-}
-
 // ============================================================================
-// Quota Formatting (500,000 units = $1)
+// Quota Formatting (500,000 units = ¥1)
 // ============================================================================
 
 /**
  * Format quota into the configured display amount.
- * Quota is stored in units where `quotaPerUnit` equals 1 USD.
+ * Quota is stored in units where `quotaPerUnit` equals 1 CNY.
  */
 export function formatQuota(quota: number): string {
   return formatQuotaWithCurrency(quota, {
@@ -97,34 +92,28 @@ export function formatQuota(quota: number): string {
 /**
  * Parse quota from the current display input back to quota units.
  */
-export function parseQuotaFromDollars(amount: number): number {
+export function parseQuotaFromDisplayAmount(amount: number): number {
   if (!Number.isFinite(amount)) return 0
 
   const { config, meta } = getCurrencyDisplay()
 
-  // Tokens-only or raw quota mode
   if (meta.kind === 'tokens') {
     return Math.round(amount)
   }
 
-  const exchangeRate =
-    meta.kind === 'currency' || meta.kind === 'custom' ? meta.exchangeRate : 1
-
-  const usdAmount = exchangeRate > 0 ? amount / exchangeRate : amount
-
-  return Math.round(usdAmount * config.quotaPerUnit)
+  return Math.round(amount * config.quotaPerUnit)
 }
 
 /**
  * Convert quota units to the configured display amount.
- * Reverse of parseQuotaFromDollars.
+ * Reverse of parseQuotaFromDisplayAmount.
  */
-export function quotaUnitsToDollars(units: number): number {
+export function quotaUnitsToDisplayAmount(units: number): number {
   const { config, meta } = getCurrencyDisplay()
-  return quotaUnitsToDisplayAmount(units, config.quotaPerUnit, meta)
+  return quotaUnitsToDisplayAmountValue(units, config.quotaPerUnit, meta)
 }
 
-function quotaUnitsToDisplayAmount(
+function quotaUnitsToDisplayAmountValue(
   units: number,
   quotaPerUnit: number,
   meta: ReturnType<typeof getCurrencyDisplay>['meta']
@@ -133,7 +122,7 @@ function quotaUnitsToDisplayAmount(
     return units
   }
 
-  return (units / quotaPerUnit) * meta.exchangeRate
+  return units / quotaPerUnit
 }
 
 /**
@@ -142,7 +131,11 @@ function quotaUnitsToDisplayAmount(
  */
 export function quotaUnitsToEditableAmount(units: number): number {
   const { config, meta } = getCurrencyDisplay()
-  const amount = quotaUnitsToDisplayAmount(units, config.quotaPerUnit, meta)
+  const amount = quotaUnitsToDisplayAmountValue(
+    units,
+    config.quotaPerUnit,
+    meta
+  )
 
   if (meta.kind === 'tokens') {
     return Math.round(amount)

@@ -28,6 +28,8 @@ import { TenantConsole } from '../tenant-console'
 
 const getTenantSettings = vi.fn()
 const updateTenantSettings = vi.fn()
+const getTenantReports = vi.fn()
+const getTenantRevenueReport = vi.fn()
 const getTenantPrepaidOrders = vi.fn()
 const createTenantPrepaidOrder = vi.fn()
 const getTenantRedemptions = vi.fn()
@@ -40,6 +42,13 @@ vi.mock('@/features/wallet/hooks', () => ({
       pay_methods: [{ name: 'Alipay', type: 'alipay' }],
     },
   }),
+}))
+
+vi.mock('../pricing-api', () => ({
+  getTenantPricing: vi.fn().mockResolvedValue({ items: [], quota_per_unit: 500000 }),
+  updateTenantPricing: vi.fn(),
+  getAdminTenantPricing: vi.fn(),
+  updateAdminTenantPricing: vi.fn(),
 }))
 
 vi.mock('../api', () => ({
@@ -59,7 +68,10 @@ vi.mock('../api', () => ({
   getTenantPrepaidOrders: (...args: unknown[]) =>
     getTenantPrepaidOrders(...args),
   getTenantRedemptions: (...args: unknown[]) => getTenantRedemptions(...args),
-  getTenantReports: vi.fn(),
+  getTenantReports: (...args: unknown[]) => getTenantReports(...args),
+  getTenantRevenueReport: (...args: unknown[]) =>
+    getTenantRevenueReport(...args),
+  downloadTenantRevenueReport: vi.fn(),
   refundTenantPrepaidOrder: (...args: unknown[]) =>
     refundTenantPrepaidOrder(...args),
   getTenantSettings: (...args: unknown[]) => getTenantSettings(...args),
@@ -184,5 +196,49 @@ describe('TenantConsole settings editor', () => {
       JSON.stringify(saved['navigation.sidebar_modules_admin'])
     )
     expect(sidebar.personal.topup).toBe(false)
+  })
+})
+
+describe('TenantConsole reports', () => {
+  it('labels report quotas with explicit quota units', async () => {
+    getTenantReports.mockResolvedValue({
+      user_count: 2,
+      quota_sum: 1234,
+      used_quota_sum: 567,
+    })
+    getTenantRevenueReport.mockResolvedValue({
+      scope: { is_root: false, tenant_id: 2, tenant_type: 'distributor' },
+      filters: { view: 'events', page: 1, page_size: 20 },
+      summary: {
+        event_count: 0,
+        total_amount_quota: 0,
+        total_consumption_micro_minor: '0',
+        total_commissionable_amount_quota: 0,
+        total_commissionable_micro_minor: '0',
+        share_count: 0,
+        total_share_payable_micro_minor: '0',
+        provider_entry_count: 0,
+        debt_recovery_micro_minor: '0',
+        compensation_cost_micro_minor: '0',
+        total_provider_entry_micro_minor: '0',
+      },
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 20,
+    })
+
+    render(
+      <QueryClientProvider client={client}>
+        <TenantConsole section='reports' />
+      </QueryClientProvider>
+    )
+
+    expect(
+      await screen.findByText('Remaining Quota (quota)')
+    ).toBeInTheDocument()
+    expect(screen.getByText('Used Quota (quota)')).toBeInTheDocument()
+    expect(screen.getByText('1234')).toBeInTheDocument()
+    expect(screen.getByText('567')).toBeInTheDocument()
   })
 })

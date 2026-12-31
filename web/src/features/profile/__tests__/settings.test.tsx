@@ -189,7 +189,7 @@ describe('user settings saves across profile and security', () => {
       screen.queryByRole('switch', { name: 'Record IP Address' })
     ).not.toBeInTheDocument()
     fireEvent.change(
-      screen.getByRole('spinbutton', { name: 'Reminder threshold (USD)' }),
+      screen.getByRole('spinbutton', { name: 'Reminder threshold (CNY)' }),
       { target: { value: '0.0054' } }
     )
     fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
@@ -288,12 +288,12 @@ describe('notifications a user receives', () => {
     const put = mockSave(ROLE.USER, { notify_type: 'email' })
     const onUpdate = renderNotificationTab(ROLE.USER, { notify_type: 'email' })
     const threshold = screen.getByRole('spinbutton', {
-      name: 'Reminder threshold (USD)',
+      name: 'Reminder threshold (CNY)',
     })
     expect(threshold).toHaveValue(null)
     expect(threshold).toHaveAttribute('placeholder', '0.002')
     expect(
-      screen.getByText('Leave empty to use the site default ($0.002)')
+      screen.getByText('Leave empty to use the site default (¥0.002)')
     ).toBeInTheDocument()
     await save(onUpdate)
     expect(sentBody(put)).toMatchObject({ quota_warning_threshold: 0 })
@@ -304,7 +304,7 @@ describe('notifications a user receives', () => {
     const put = mockSave(ROLE.USER, setting)
     const onUpdate = renderNotificationTab(ROLE.USER, setting)
     expect(
-      screen.getByRole('spinbutton', { name: 'Reminder threshold (USD)' })
+      screen.getByRole('spinbutton', { name: 'Reminder threshold (CNY)' })
     ).toHaveValue(0.002468)
     await save(onUpdate)
     expect(sentBody(put)).toMatchObject({ quota_warning_threshold: 1234 })
@@ -317,7 +317,7 @@ describe('notifications a user receives', () => {
       screen.getByRole('switch', { name: 'Low balance reminder' })
     )
     expect(
-      screen.queryByRole('spinbutton', { name: 'Reminder threshold (USD)' })
+      screen.queryByRole('spinbutton', { name: 'Reminder threshold (CNY)' })
     ).not.toBeInTheDocument()
     await save(onUpdate)
     expect(sentBody(put)).toMatchObject({ quota_warning_enabled: false })

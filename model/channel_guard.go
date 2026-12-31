@@ -71,6 +71,7 @@ func ResetChannelInFlightRequestsForTest() {
 // serialization failures or lock contention so row-locked check-then-write is
 // safe under concurrent multi-node writes.
 func withChannelWriteTx(fn func(tx *gorm.DB) error) error {
+	WarmTaskAliasView()
 	var err error
 	for attempt := 0; attempt < 5; attempt++ {
 		err = DB.Transaction(fn)

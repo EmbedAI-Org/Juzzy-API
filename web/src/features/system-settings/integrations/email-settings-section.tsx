@@ -36,7 +36,7 @@ import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Switch } from '@/components/ui/switch'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
+import { parseQuotaFromDisplayAmount, quotaUnitsToDisplayAmount } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
@@ -82,7 +82,7 @@ export function EmailSettingsSection({
       ...defaultValues,
       ...parseResendSender(defaultValues.ResendFrom),
       QuotaRemindThreshold: String(
-        quotaUnitsToDollars(Number(defaultValues.QuotaRemindThreshold) || 0)
+        quotaUnitsToDisplayAmount(Number(defaultValues.QuotaRemindThreshold) || 0)
       ),
     }),
     [defaultValues]
@@ -210,7 +210,7 @@ export function EmailSettingsSection({
     if (threshold !== initialValues.QuotaRemindThreshold) {
       updates.push({
         key: 'QuotaRemindThreshold',
-        value: String(parseQuotaFromDollars(Number(threshold || 0))),
+        value: String(parseQuotaFromDisplayAmount(Number(threshold || 0))),
       })
     }
 

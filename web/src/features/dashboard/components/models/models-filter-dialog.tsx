@@ -59,6 +59,7 @@ interface ModelsFilterProps {
   onReset: () => void
   titleKey?: string
   descriptionKey?: string
+  showClientSource?: boolean
 }
 
 // Quick-range presets imply a sensible granularity (matching the app's
@@ -282,6 +283,40 @@ export function ModelsFilter(props: ModelsFilterProps) {
               </SelectContent>
             </Select>
           </div>
+
+          {props.showClientSource !== false && (
+            <div className='grid gap-2'>
+              <Label htmlFor='client_source'>{t('Client Source')}</Label>
+              <Select
+                value={filters.client_source || 'all'}
+                onValueChange={(value) =>
+                  handleChange(
+                    'client_source',
+                    value && value !== 'all' ? value : undefined
+                  )
+                }
+              >
+                <SelectTrigger
+                  id='client_source'
+                  aria-label={t('Client Source')}
+                >
+                  <SelectValue>
+                    {filters.client_source === 'playground'
+                      ? t('Playground')
+                      : t('All sources')}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectGroup>
+                    <SelectItem value='all'>{t('All sources')}</SelectItem>
+                    <SelectItem value='playground'>
+                      {t('Playground')}
+                    </SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
           {/* Admin-only fields */}
           {isAdmin && (

@@ -26,7 +26,18 @@ type PricingPluginVariant struct {
 	BillingUsageExamples []jsplugin.UsageExample              `json:"billing_usage_examples,omitempty"`
 }
 
+type PricingProviderVariant struct {
+	ProviderTenantId int64   `json:"provider_tenant_id"`
+	ProviderName     string  `json:"provider_name,omitempty"`
+	ModelPrice       float64 `json:"model_price,omitempty"`
+	ModelRatio       float64 `json:"model_ratio,omitempty"`
+	CompletionRatio  float64 `json:"completion_ratio,omitempty"`
+	BillingMode      string  `json:"billing_mode,omitempty"`
+	BillingExpr      string  `json:"billing_expr,omitempty"`
+}
+
 type Pricing struct {
+	ProviderVariants       []PricingProviderVariant             `json:"provider_variants,omitempty"`
 	BillingPluginVariants  []PricingPluginVariant               `json:"billing_plugin_variants,omitempty"`
 	ModelName              string                               `json:"model_name"`
 	Description            string                               `json:"description,omitempty"`

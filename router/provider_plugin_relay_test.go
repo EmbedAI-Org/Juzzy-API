@@ -135,7 +135,19 @@ func newRelayHarness(t *testing.T) *relayHarness {
 	require.NoError(t, i18n.Init())
 	ratio_setting.InitRatioSettings()
 	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.Log{}, &model.Option{}, &model.Task{}, &model.QuotaData{},
-		&model.UserAccessToken{}))
+		&model.UserAccessToken{}, &model.ModelTokenPricePolicy{}))
+	_, err := model.ReplaceModelTokenPricePolicies(relayTestModel, []model.ModelTokenPricePolicyInput{
+		{PriceItem: model.PriceItemPrompt, MinPrice: "0", MaxPrice: "1000", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemCompletion, MinPrice: "0", MaxPrice: "1000", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemCacheRead, MinPrice: "0", MaxPrice: "1000", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemCacheCreate, MinPrice: "0", MaxPrice: "1000", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemCacheCreate1h, MinPrice: "0", MaxPrice: "1000", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemCacheCreate12h, MinPrice: "0", MaxPrice: "1000", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemImage, MinPrice: "0", MaxPrice: "1000", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemAudioInput, MinPrice: "0", MaxPrice: "1000", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemAudioOutput, MinPrice: "0", MaxPrice: "1000", Status: model.ModelTokenPricePolicyActive},
+	})
+	require.NoError(t, err)
 	previousMemory, previousLog, previousBatch, previousTimeout := common.MemoryCacheEnabled, common.LogConsumeEnabled, common.BatchUpdateEnabled, constant.StreamingTimeout
 	common.MemoryCacheEnabled, common.LogConsumeEnabled, common.BatchUpdateEnabled, constant.StreamingTimeout = true, true, false, 30
 	t.Cleanup(func() {

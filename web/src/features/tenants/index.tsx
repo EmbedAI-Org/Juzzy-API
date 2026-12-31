@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -55,10 +55,8 @@ import {
   softDeleteTenant,
   updatePlatformTenantBrand,
   updateTenant,
-  upsertSettlementRule,
 } from './api'
 import type {
-  SettlementRuleItemPayload,
   Tenant,
   TenantMember,
   TenantSettingValues,
@@ -66,40 +64,17 @@ import type {
 import {
   tenantSettingLabel,
   tenantTypeLabel,
-  beneficiaryTypeLabel,
 } from './labels'
+import { RevenueReportPanel } from './revenue-report-panel'
+import { SettlementRulesCard } from './settlement-rules-card'
 import {
   ownerAccountUsernameSchema,
   ownerActivationPasswordSchema,
-  settlementRuleSchema,
   tenantCreateSchema,
   translateTenantValidationIssue,
 } from './validation'
 
 const TENANTS_QUERY_KEY = ['admin', 'tenants'] as const
-
-type NewBeneficiaryRow = {
-  key: number
-  type: string
-  code: string
-  ratio: string
-}
-
-let nextBeneficiaryKey = 1
-
-function newBeneficiaryRow(): NewBeneficiaryRow {
-  return {
-    key: nextBeneficiaryKey++,
-    type: 'platform',
-    code: '',
-    ratio: '0',
-  }
-}
-
-function toBps(value: string | undefined): number {
-  const parsed = Number(value ?? 0)
-  return Number.isFinite(parsed) ? parsed : 0
-}
 
 function tenantStatusLabel(t: (key: string) => string, status: number): string {
   return status === 1 ? t('Enabled') : t('Disabled')
@@ -202,13 +177,6 @@ export function Tenants() {
   const [pendingRemoveOwner, setPendingRemoveOwner] =
     useState<TenantMember | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Tenant | null>(null)
-  const [ratios, setRatios] = useState<Record<number, string>>({})
-  const [newBeneficiaries, setNewBeneficiaries] = useState<
-    NewBeneficiaryRow[]
-  >([])
-  const [removedBeneficiaryIds, setRemovedBeneficiaryIds] = useState<number[]>(
-    []
-  )
 
   const tenantsQuery = useQuery({
     queryKey: TENANTS_QUERY_KEY,
@@ -238,32 +206,12 @@ export function Tenants() {
     queryFn: () => getPlatformTenantBrand(detailTenantId as number),
     enabled: isPlatformTenant && detailTenantId !== null,
   })
-  const existingBeneficiaryIds = (detail?.default_rule?.beneficiaries ?? [])
-    .map((beneficiary) => beneficiary.id)
-    .join(',')
-  const existingBeneficiaryCount =
-    detail?.default_rule?.beneficiaries?.length ?? 0
-  const visibleBeneficiaries = useMemo(
-    () =>
-      (detail?.default_rule?.beneficiaries ?? []).filter(
-        (beneficiary) => !removedBeneficiaryIds.includes(beneficiary.id)
-      ),
-    [detail?.default_rule?.beneficiaries, removedBeneficiaryIds]
-  )
 
   useEffect(() => {
     if (!detail) return
     setEditName(detail.tenant.name)
     setEditPlatformName(detail.tenant.platform_name)
     setEditLogoUrl(detail.tenant.logo_url)
-    const nextRatios: Record<number, string> = {}
-    for (const beneficiary of detail.default_rule?.beneficiaries ?? []) {
-      const existing = detail.default_rule?.items?.find(
-        (item) => item.beneficiary_id === beneficiary.id
-      )
-      nextRatios[beneficiary.id] = existing ? String(existing.ratio_bps) : '0'
-    }
-    setRatios(nextRatios)
   }, [detail])
 
   useEffect(() => {
@@ -276,16 +224,6 @@ export function Tenants() {
     }
     setPlatformBrand(next)
   }, [detail?.tenant.id, detail?.tenant.type, platformBrandQuery.data])
-
-  useEffect(() => {
-    if (detailTenantId === null) return
-    setNewBeneficiaries((prev) => {
-      if (existingBeneficiaryCount > 0) {
-        return prev.length === 0 ? prev : []
-      }
-      return prev.length > 0 ? prev : [newBeneficiaryRow()]
-    })
-  }, [detailTenantId, existingBeneficiaryIds, existingBeneficiaryCount])
 
   const refreshAll = async (id?: number | null) => {
     await queryClient.invalidateQueries({ queryKey: TENANTS_QUERY_KEY })
@@ -309,50 +247,15 @@ export function Tenants() {
     }
   }
 
-  const settlementSum = useMemo(() => {
-    let sum = 0
-    for (const beneficiary of visibleBeneficiaries) {
-      sum += toBps(ratios[beneficiary.id])
-    }
-    for (const row of newBeneficiaries) {
-      sum += toBps(row.ratio)
-    }
-    return sum
-  }, [visibleBeneficiaries, ratios, newBeneficiaries])
-
-  const removeExistingBeneficiary = (id: number) => {
-    setRemovedBeneficiaryIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
-  }
-
   const handleSelect = (id: number) => {
     setSelectedId(id)
     setOwnerUsername('')
     setOwnerPassword('')
     setOwnerError('')
     setOwnerCreated(false)
-    setRatios({})
-    setNewBeneficiaries([])
-    setRemovedBeneficiaryIds([])
     setPendingRemoveOwner(null)
     setPlatformBrand({})
     setPlatformBrandError('')
-  }
-
-  const addNewBeneficiary = () => {
-    setNewBeneficiaries((prev) => [...prev, newBeneficiaryRow()])
-  }
-
-  const updateNewBeneficiary = (
-    key: number,
-    patch: Partial<NewBeneficiaryRow>
-  ) => {
-    setNewBeneficiaries((prev) =>
-      prev.map((row) => (row.key === key ? { ...row, ...patch } : row))
-    )
-  }
-
-  const removeNewBeneficiary = (key: number) => {
-    setNewBeneficiaries((prev) => prev.filter((row) => row.key !== key))
   }
 
   const handleCreate = async () => {
@@ -502,37 +405,6 @@ export function Tenants() {
       setPendingRemoveOwner(null)
       await refreshAll(detail.tenant.id)
       toast.success(t('Owner removed'))
-    } catch {
-      /* handled */
-    }
-  }
-
-  const handleSaveSettlementRule = async () => {
-    if (!detail) return
-    const items: SettlementRuleItemPayload[] = visibleBeneficiaries.map(
-      (beneficiary) => ({
-        beneficiary_id: beneficiary.id,
-        ratio_bps: toBps(ratios[beneficiary.id]),
-      })
-    )
-    for (const row of newBeneficiaries) {
-      const code = row.code.trim()
-      const ratio = toBps(row.ratio)
-      if (code === '' && ratio === 0) continue
-      items.push({ type: row.type, code, ratio_bps: ratio })
-    }
-    const parsed = settlementRuleSchema.safeParse({ items })
-    if (!parsed.success) {
-      toast.error(translateTenantValidationIssue(parsed.error.issues[0], t))
-      return
-    }
-    try {
-      await runAction(() =>
-        upsertSettlementRule(detail.tenant.id, { items: parsed.data.items })
-      )
-      await refreshAll(detail.tenant.id)
-      setRemovedBeneficiaryIds([])
-      toast.success(t('Settlement rule saved'))
     } catch {
       /* handled */
     }
@@ -966,136 +838,12 @@ export function Tenants() {
                   </CardContent>
                 </Card>
 
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t('Default Settlement Rule')}</CardTitle>
-                  </CardHeader>
-                  <CardContent className='space-y-3'>
-                    {visibleBeneficiaries.map((beneficiary) => (
-                      <div
-                        key={`existing-${beneficiary.id}`}
-                        className='flex items-center gap-2'
-                      >
-                        <span className='min-w-0 flex-1 truncate text-sm'>
-                          {beneficiaryTypeLabel(t, beneficiary.type)} ·{' '}
-                          {beneficiary.code}
-                        </span>
-                        <Input
-                          className='h-8 w-28'
-                          type='number'
-                          min={0}
-                          max={10000}
-                          aria-label={`${t('Ratio (bps)')} ${beneficiary.code}`}
-                          value={ratios[beneficiary.id] ?? '0'}
-                          onChange={(event) =>
-                            setRatios((prev) => ({
-                              ...prev,
-                              [beneficiary.id]: event.target.value,
-                            }))
-                          }
-                        />
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          aria-label={`${t('Remove')} ${beneficiary.code}`}
-                          onClick={() =>
-                            removeExistingBeneficiary(beneficiary.id)
-                          }
-                        >
-                          {t('Remove')}
-                        </Button>
-                      </div>
-                    ))}
-                    {newBeneficiaries.map((row) => (
-                      <div
-                        key={`new-${row.key}`}
-                        className='flex flex-wrap items-center gap-2'
-                      >
-                        <Select
-                          value={row.type}
-                          onValueChange={(value) =>
-                            updateNewBeneficiary(row.key, {
-                              type: value ?? 'platform',
-                            })
-                          }
-                        >
-                          <SelectTrigger
-                            className='h-8 w-36'
-                            aria-label={t('Beneficiary type')}
-                          >
-                            <SelectValue>
-                              {beneficiaryTypeLabel(t, row.type)}
-                            </SelectValue>
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value='platform'>
-                              {t('Platform')}
-                            </SelectItem>
-                            <SelectItem value='distributor'>
-                              {t('Distributor')}
-                            </SelectItem>
-                            <SelectItem value='compute_center'>
-                              {t('Compute Center')}
-                            </SelectItem>
-                            <SelectItem value='investor'>
-                              {t('Investor')}
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                        <Input
-                          className='h-8 min-w-0 flex-1'
-                          aria-label={t('Beneficiary code')}
-                          placeholder={t('Code (identifier)')}
-                          value={row.code}
-                          onChange={(event) =>
-                            updateNewBeneficiary(row.key, {
-                              code: event.target.value,
-                            })
-                          }
-                        />
-                        <Input
-                          className='h-8 w-24'
-                          type='number'
-                          min={0}
-                          max={10000}
-                          aria-label={t('Ratio (bps)')}
-                          value={row.ratio}
-                          onChange={(event) =>
-                            updateNewBeneficiary(row.key, {
-                              ratio: event.target.value,
-                            })
-                          }
-                        />
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          onClick={() => removeNewBeneficiary(row.key)}
-                        >
-                          {t('Remove')}
-                        </Button>
-                      </div>
-                    ))}
-                    <div className='flex items-center justify-between gap-2'>
-                      <Button
-                        size='sm'
-                        variant='outline'
-                        onClick={addNewBeneficiary}
-                      >
-                        {t('Add beneficiary')}
-                      </Button>
-                      <span className='text-muted-foreground text-xs'>
-                        {t('Ratio total')}: {settlementSum} / 10000
-                      </span>
-                    </div>
-                    <Button
-                      size='sm'
-                      onClick={handleSaveSettlementRule}
-                      disabled={pending}
-                    >
-                      {t('Save settlement rule')}
-                    </Button>
-                  </CardContent>
-                </Card>
+                <SettlementRulesCard
+                  tenantId={detail.tenant.id}
+                  onChanged={() => {
+                    void refreshAll(detail.tenant.id)
+                  }}
+                />
       </>
     )
   }
@@ -1118,6 +866,10 @@ export function Tenants() {
           </Card>
 
           <div className='space-y-4'>{detailBody}</div>
+        </div>
+
+        <div className='mt-4'>
+          <RevenueReportPanel mode='root' />
         </div>
 
         {createOpen && (

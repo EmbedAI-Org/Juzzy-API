@@ -27,7 +27,6 @@ describe('legacy frontend route migration', () => {
       '/forbidden': '/403',
       '/console': '/dashboard',
       '/console/models': '/models',
-      '/console/deployment': '/models/deployments',
       '/console/subscription': '/dashboard',
       '/console/channel': '/channels',
       '/console/token': '/keys',
@@ -64,7 +63,6 @@ describe('legacy frontend route migration', () => {
       ratio: '/system-settings/billing/model-pricing',
       ratelimit: '/system-settings/security/rate-limit',
       models: '/system-settings/models/global',
-      'model-deployment': '/system-settings/models/model-deployment',
       performance: '/system-settings/operations/performance',
       system: '/system-settings/site/system-info',
       other: '/system-settings/site/system-info',
@@ -85,6 +83,10 @@ describe('legacy frontend route migration', () => {
       '/dashboard?page=2#old'
     )
     expect(resolveLegacyRoute('/dashboard')).toBe(null)
+    expect(resolveLegacyRoute('/console/deployment')).toBe('/dashboard')
+    expect(resolveLegacyRoute('/console/setting?tab=model-deployment')).toBe(
+      '/system-settings?tab=model-deployment'
+    )
     expect(resolveLegacyRoute('/api/status')).toBe(null)
   })
 })

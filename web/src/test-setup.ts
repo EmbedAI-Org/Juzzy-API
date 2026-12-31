@@ -46,10 +46,8 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
-  // Legacy billing-format tests exercise USD explicitly. The production CNY
-  // default and host-scoped persistence key have dedicated store tests.
   useSystemConfigStore.getState().setConfig({
-    currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'USD' },
+    currency: { ...DEFAULT_CURRENCY_CONFIG },
   })
 })
 

@@ -20,9 +20,8 @@ import i18next from 'i18next'
 import { createContext, useContext } from 'react'
 
 import {
+  CNY_PRICING_CURRENCY,
   formatPricingAmount,
-  USD_PRICING_CURRENCY,
-  type PricingCurrency,
 } from '@/features/model-pricing/currency'
 import {
   BILLING_PRICING_VARS,
@@ -41,10 +40,6 @@ import {
   MODELS_DEV_PRESET_NAME,
 } from './constants'
 import { formatPricingNumber } from './pricing-format'
-import type {
-  PriceAdjustment,
-  AdjustedSyncPrice,
-} from './upstream-price-adjustment'
 
 export type PricingSourceSelection = { model: string; source: string }
 export type PricingSourceSelections = Record<string, string>
@@ -98,30 +93,18 @@ export function sameSyncPrice(
   return true
 }
 
-function formatSyncPriceAmount(
-  value: number,
-  currency: PricingCurrency
-): string {
-  const formatted = formatPricingAmount(value, currency)
-  const amount = value * currency.exchangeRate
-  if (amount > 0 && formatted === `${currency.symbol}0`) {
-    return `${currency.symbol}${amount}`
-  }
-  return formatted
-}
-
-// Prices are USD before group or recharge adjustments. Audio output uses
+// Prices are CNY before group or recharge adjustments. Audio output uses
 // the audio input price as its base, matching realtime quota calculation.
 export function getSyncPriceLines(
   values: PricingSyncValues,
   t: (key: string) => string,
-  currency = USD_PRICING_CURRENCY
+  currency = CNY_PRICING_CURRENCY
 ): Array<{ label: string; value: string }> {
   if (getSyncPriceKind(values) === 'request') {
     return [
       {
         label: t('Per-request'),
-        value: formatSyncPriceAmount(Number(values.model_price), currency),
+        value: formatPricingAmount(Number(values.model_price), currency),
       },
     ]
   }
@@ -131,7 +114,7 @@ export function getSyncPriceLines(
   const lines = [
     {
       label: t('Input'),
-      value: formattedInput ? formatSyncPriceAmount(input, currency) : '—',
+      value: formattedInput ? formatPricingAmount(input, currency) : '—',
     },
   ]
   const multipliers = [
@@ -156,7 +139,7 @@ export function getSyncPriceLines(
     const formatted = formatPricingNumber(price)
     lines.push({
       label,
-      value: formatted ? formatSyncPriceAmount(price, currency) : '—',
+      value: formatted ? formatPricingAmount(price, currency) : '—',
     })
   }
   return lines
@@ -165,7 +148,7 @@ export function getSyncPriceLines(
 export function getSyncExpressionPricing(
   expression: string,
   t: (key: string) => string,
-  currency = USD_PRICING_CURRENCY
+  currency = CNY_PRICING_CURRENCY
 ) {
   if (compileBillingExpression(expression).status !== 'ready') return null
   const { billingExpr, requestRuleExpr } =
@@ -203,7 +186,7 @@ export function getSyncExpressionPricing(
         return [
           {
             label: t(variable.shortLabel),
-            value: formatSyncPriceAmount(price, currency),
+            value: formatPricingAmount(price, currency),
           },
         ]
       }),
@@ -214,7 +197,7 @@ export function getSyncExpressionPricing(
 export function describeSyncPrice(
   values: PricingSyncValues,
   t: (key: string) => string,
-  currency = USD_PRICING_CURRENCY
+  currency = CNY_PRICING_CURRENCY
 ): string {
   const kind = getSyncPriceKind(values)
   if (kind === 'expression') {
@@ -259,11 +242,7 @@ export type SyncPriceSelectionContext = {
     { selections: PricingSourceSelection[]; selectedModels: string[] }
   >
   selectedSources: PricingSourceSelections
-  adjustments: Record<string, PriceAdjustment>
-  adjustedPrices: Record<string, AdjustedSyncPrice>
-  currency: PricingCurrency | null
   showUnchanged: boolean
-  onAdjustPrices?: (models: string[], mode: PriceAdjustment) => void
   isDisabled: boolean
   onSelectPrices: (selections: PricingSourceSelection[]) => void
   onUnselectPrices: (models: string[]) => void

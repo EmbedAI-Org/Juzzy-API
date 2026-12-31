@@ -123,55 +123,22 @@ func logHelper(ctx context.Context, level string, msg string) {
 
 // LogQuota formats a quota for a server log line.
 func LogQuota(quota int64) string {
-	// 新逻辑：根据额度展示类型输出
 	q := float64(quota)
 	switch operation_setting.GetQuotaDisplayType() {
-	case operation_setting.QuotaDisplayTypeCNY:
-		usd := q / float64(common.QuotaPerUnit)
-		cny := usd * operation_setting.USDExchangeRate
-		return common.LogText("¥%.6f quota", cny)
-	case operation_setting.QuotaDisplayTypeCustom:
-		usd := q / float64(common.QuotaPerUnit)
-		rate := operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate
-		symbol := operation_setting.GetGeneralSetting().CustomCurrencySymbol
-		if symbol == "" {
-			symbol = "¤"
-		}
-		if rate <= 0 {
-			rate = 1
-		}
-		v := usd * rate
-		return common.LogText("%s%.6f quota", symbol, v)
 	case operation_setting.QuotaDisplayTypeTokens:
 		return common.LogText("%d quota points", quota)
-	default: // USD
-		return common.LogText("＄%.6f quota", q/float64(common.QuotaPerUnit))
+	default: // CNY
+		return common.LogText("¥%.6f quota", q/float64(common.QuotaPerUnit))
 	}
 }
 
 func FormatQuota(quota int64) string {
 	q := float64(quota)
 	switch operation_setting.GetQuotaDisplayType() {
-	case operation_setting.QuotaDisplayTypeCNY:
-		usd := q / float64(common.QuotaPerUnit)
-		cny := usd * operation_setting.USDExchangeRate
-		return fmt.Sprintf("¥%.6f", cny)
-	case operation_setting.QuotaDisplayTypeCustom:
-		usd := q / float64(common.QuotaPerUnit)
-		rate := operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate
-		symbol := operation_setting.GetGeneralSetting().CustomCurrencySymbol
-		if symbol == "" {
-			symbol = "¤"
-		}
-		if rate <= 0 {
-			rate = 1
-		}
-		v := usd * rate
-		return fmt.Sprintf("%s%.6f", symbol, v)
 	case operation_setting.QuotaDisplayTypeTokens:
 		return fmt.Sprintf("%d", quota)
-	default:
-		return fmt.Sprintf("＄%.6f", q/float64(common.QuotaPerUnit))
+	default: // CNY
+		return fmt.Sprintf("¥%.6f", q/float64(common.QuotaPerUnit))
 	}
 }
 

@@ -2,6 +2,7 @@ package billingexpr
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 )
@@ -14,7 +15,7 @@ func quotaConversion(exprOutput float64, snap *BillingSnapshot) float64 {
 		return exprOutput * float64(snap.QuotaPerUnit)
 	}
 	switch snap.ExprVersion {
-	default: // v1: coefficients are $/1M tokens prices
+	default: // v1: coefficients are CNY/1M tokens prices
 		return exprOutput / 1_000_000 * float64(snap.QuotaPerUnit)
 	}
 }
@@ -28,6 +29,10 @@ func ComputeTieredQuota(snap *BillingSnapshot, params TokenParams) (TieredResult
 func ComputeTieredQuotaWithRequest(snap *BillingSnapshot, params TokenParams, request RequestInput) (TieredResult, error) {
 	if snap.TaskUsageBilling && UsesFixedPricingByHash(snap.ExprString, snap.ExprHash) {
 		return TieredResult{}, fmt.Errorf("fixed pricing is not supported for task usage expressions")
+	}
+	if request.EvaluatedAt == nil && snap.PricingEvaluatedAt > 0 {
+		evaluatedAt := time.Unix(snap.PricingEvaluatedAt, 0)
+		request.EvaluatedAt = &evaluatedAt
 	}
 	cost, trace, err := RunExprByHashWithRequest(snap.ExprString, snap.ExprHash, params, request)
 	if err != nil {

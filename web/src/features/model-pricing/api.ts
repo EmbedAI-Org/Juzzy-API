@@ -64,12 +64,29 @@ export type ModelPricingPluginVariant = {
   stale?: boolean
 }
 
+export type ModelTokenPriceBound = {
+  model_name: string
+  price_item: string
+  min_price: string
+  max_price: string
+  status: string
+  row_version: number
+}
+
+export type ModelUnifiedSalePriceStatus = {
+  required: boolean
+  satisfied: boolean
+  message?: string
+}
+
 export type ModelPricingEntry = ModelPricingDescription & {
   plugin_variants?: ModelPricingPluginVariant[]
   model_name: string
   version: string
   configured: PricingValues
   usage_schema?: BillingUsageSchema
+  token_price_bounds?: ModelTokenPriceBound[]
+  unified_sale_price?: ModelUnifiedSalePriceStatus
 }
 
 export type ModelPricingConfig = {

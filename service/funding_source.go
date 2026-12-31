@@ -3,10 +3,10 @@ package service
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"gorm.io/gorm"
 )
@@ -36,12 +36,13 @@ type FundingSource interface {
 var ErrInsufficientWalletQuota = errors.New("wallet quota insufficient")
 
 type WalletFunding struct {
-	tenantId         int64
-	userId           int
-	operationId      string
-	consumed         int64                       // 实际预扣的用户额度
-	debtQuota        int64                       // 本次会话允许欠费时记下的未偿部分
-	allocations      []model.WalletLotAllocation // 按批次记录的预扣明细，用于精确退款与结算
+	tenantId      int64
+	userId        int
+	operationId   string
+	consumed      int64                       // 实际预扣的用户额度
+	tokenConsumed int64                       // 令牌额度实际预扣量
+	debtQuota     int64                       // 本次会话允许欠费时记下的未偿部分
+	allocations   []model.WalletLotAllocation // 按批次记录的预扣明细，用于精确退款与结算
 }
 
 func (w *WalletFunding) Source() string { return BillingSourceWallet }
@@ -303,7 +304,7 @@ func (w *WalletFunding) inFlightIdempotencyKey(suffix string) string {
 // follows WalletPendingEvent semantics: positive is an additional debit,
 // negative is a refund amount, zero means only reverseDebt is replayed.
 func (w *WalletFunding) deferInFlightSettle(quotaAmount int64, refundAllocs []model.WalletLotAllocation, reverseDebt int64, allowDebt bool, suffix string) error {
-	payloadBytes, _ := json.Marshal(model.WalletPendingReplayPayload{
+	payloadBytes, _ := common.Marshal(model.WalletPendingReplayPayload{
 		OperationId:      w.operationId,
 		Allocations:      refundAllocs,
 		RepayDebt:        true,

@@ -28,6 +28,7 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 		Group:             c.Query("group"),
 		RequestId:         c.Query("request_id"),
 		UpstreamRequestId: c.Query("upstream_request_id"),
+		ClientSource:      c.Query("client_source"),
 	}
 	if admin {
 		filter.Username = c.Query("username")
@@ -83,7 +84,16 @@ func GetUserLogs(c *gin.Context) {
 		}
 		filter.StartTimestamp = startTimestamp
 	}
-	logs, total, err := model.GetUserLogs(c.GetInt("id"), filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	var (
+		logs  []*model.Log
+		total int64
+		err   error
+	)
+	if tenantID, owner := ownerTenantScope(c); owner {
+		logs, total, err = model.GetTenantLogs(tenantID, filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	} else {
+		logs, total, err = model.GetUserLogs(c.GetInt("id"), filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -154,6 +164,8 @@ func exportLogs(c *gin.Context, all bool) {
 	ctx := c.Request.Context()
 	if all {
 		err = model.StreamAllLogs(ctx, filter, c.GetInt("role"), writeLog)
+	} else if tenantID, owner := ownerTenantScope(c); owner {
+		err = model.StreamTenantLogs(ctx, tenantID, filter, writeLog)
 	} else {
 		err = model.StreamUserLogs(ctx, userId, filter, writeLog)
 	}
@@ -201,15 +213,8 @@ func GetLogByKey(c *gin.Context) {
 }
 
 func GetLogsStat(c *gin.Context) {
-	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	tokenName := c.Query("token_name")
-	username := c.Query("username")
-	modelName := c.Query("model_name")
-	channel, _ := strconv.Atoi(c.Query("channel"))
-	group := c.Query("group")
-	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+	filter := logFilterFromQuery(c, true)
+	stat, err := model.SumUsedQuotaByFilter(filter)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -228,10 +233,9 @@ func GetLogsStat(c *gin.Context) {
 }
 
 func GetLogsSelfStat(c *gin.Context) {
-	username := c.GetString("username")
-	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	filter := logFilterFromQuery(c, false)
+	startTimestamp := filter.StartTimestamp
+	endTimestamp := filter.EndTimestamp
 	if c.GetInt("role") < common.RoleAdminUser {
 		var err error
 		if startTimestamp, err = limitLogTimeRange(startTimestamp, endTimestamp); err != nil {
@@ -239,11 +243,13 @@ func GetLogsSelfStat(c *gin.Context) {
 			return
 		}
 	}
-	tokenName := c.Query("token_name")
-	modelName := c.Query("model_name")
-	channel, _ := strconv.Atoi(c.Query("channel"))
-	group := c.Query("group")
-	quotaNum, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+	if tenantID, owner := ownerTenantScope(c); owner {
+		filter.CustomerTenantId = tenantID
+	} else {
+		filter.UserId = c.GetInt("id")
+	}
+	filter.StartTimestamp = startTimestamp
+	quotaNum, err := model.SumUsedQuotaByFilter(filter)
 	if err != nil {
 		common.ApiError(c, err)
 		return

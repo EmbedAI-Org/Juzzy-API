@@ -361,6 +361,17 @@ func migrateDB() error {
 		&TenantModel{},
 		&TenantModelSource{},
 		&TenantModelPricing{},
+		&ModelTokenPricePolicy{},
+		&BillingOperation{},
+		&BillingFundingMovement{},
+		&BillingUsageObservation{},
+		&BillingOutbox{},
+		&BillingReceivable{},
+		&BillingReceivableAction{},
+		&BillingLastOrder{},
+		&RevenueEvent{},
+		&RevenueShare{},
+		&ProviderEntry{},
 		&ReferralRelationship{},
 		&EnterpriseProfile{},
 		&UserVerification{},
@@ -437,6 +448,7 @@ func migrateClickHouseLogDB() error {
 		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS requested_provider_tenant_id Int64 DEFAULT 0",
 		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS channel_name_snapshot String DEFAULT ''",
 		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS channel_type_snapshot Int32 DEFAULT 0",
+		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS client_source String DEFAULT ''",
 	} {
 		if err := LOG_DB.Exec(ddl).Error; err != nil {
 			return err
@@ -495,7 +507,8 @@ CREATE TABLE IF NOT EXISTS logs (
 	provider_tenant_id Int64 DEFAULT 0,
 	requested_provider_tenant_id Int64 DEFAULT 0,
 	channel_name_snapshot String DEFAULT '',
-	channel_type_snapshot Int32 DEFAULT 0
+	channel_type_snapshot Int32 DEFAULT 0,
+	client_source String DEFAULT ''
 )
 ENGINE = MergeTree()
 PARTITION BY toYYYYMM(toDateTime(created_at))

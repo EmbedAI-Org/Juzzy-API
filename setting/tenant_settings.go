@@ -52,7 +52,6 @@ var tenantSettingDefinitions = []TenantSettingDefinition{
 	{Key: "feature.drawing_enabled", Category: "feature", Scope: TenantSettingTenantOverride, ValueType: "bool", RootOption: "DrawingEnabled"},
 	// Root-managed global secrets: tenants only read the boolean switch.
 	{Key: "security.turnstile_enabled", Category: "root_managed", Scope: TenantSettingRootManaged, ValueType: "bool", RootOption: "TurnstileCheckEnabled"},
-	{Key: "deployment.io_net_api_key_configured", Category: "root_managed", Scope: TenantSettingRootManaged, ValueType: "bool"},
 	// Global unique classes: explicitly rejected for tenant storage.
 	{Key: "oauth.github_client_id", Category: "global_unique", Scope: TenantSettingGlobalUnique, ValueType: "string", RootOption: "GitHubClientId"},
 	{Key: "oauth.github_client_secret", Category: "global_unique", Scope: TenantSettingGlobalUnique, ValueType: "string", RootOption: "GitHubClientSecret"},

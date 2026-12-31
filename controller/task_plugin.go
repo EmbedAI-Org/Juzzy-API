@@ -104,6 +104,28 @@ func postCommunityPluginInstall(installsURL string, body []byte) bool {
 	return true
 }
 
+// revertTaskPluginState restores the database row of a task plugin change and
+// re-syncs the registry when a pricing gate rejected the new generation.
+func revertTaskPluginState(revert func() error) {
+	if revert == nil {
+		return
+	}
+	if err := revert(); err != nil {
+		common.SysError(common.LogText("revert task plugin state after pricing conflict: %v", err))
+	}
+	if err := SyncTaskPluginsOnceContext(context.Background()); err != nil {
+		common.SysError(common.LogText("re-sync task plugins after revert: %v", err))
+	}
+}
+
+func restoreTaskPluginDisabledFactoryKeys(keys []string) error {
+	encoded, err := common.Marshal(keys)
+	if err != nil {
+		return err
+	}
+	return model.UpdateOption(setting.TaskPluginDisabledFactoryKeysKey, string(encoded))
+}
+
 func UploadTaskPlugin(c *gin.Context) {
 	var request taskPluginUploadRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
@@ -189,11 +211,19 @@ func UploadTaskPlugin(c *gin.Context) {
 		Source: model.LongText(request.Source), SourceHash: fmt.Sprintf("%x", sha256.Sum256([]byte(request.Source))),
 		Icon: model.LongText(icon), Enabled: enabled, Remark: request.Remark,
 	}
+	previousVersion, previousErr := model.GetTaskPluginVersion(plugin.Key, plugin.Version)
 	if err = model.SaveTaskPlugin(&plugin); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	if err = SyncTaskPluginsOnceContext(c.Request.Context()); err != nil {
+		revertTaskPluginState(func() error {
+			if previousErr == nil && previousVersion != nil {
+				return model.SaveTaskPlugin(previousVersion)
+			}
+			_, deleteErr := model.DeleteTaskPluginVersion(plugin.Key, plugin.Version)
+			return deleteErr
+		})
 		common.ApiError(c, err)
 		return
 	}
@@ -637,6 +667,7 @@ func DeleteTaskPluginVersion(c *gin.Context) {
 			return
 		}
 	}
+	deletedPlugin := *plugin
 	_, err := model.DeleteTaskPluginVersion(key, version)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -647,6 +678,9 @@ func DeleteTaskPluginVersion(c *gin.Context) {
 		return
 	}
 	if err = SyncTaskPluginsOnceContext(c.Request.Context()); err != nil {
+		revertTaskPluginState(func() error {
+			return model.SaveTaskPlugin(&deletedPlugin)
+		})
 		common.ApiError(c, err)
 		return
 	}
@@ -694,11 +728,19 @@ func ActivateTaskPlugin(c *gin.Context) {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
+	previousStates, statesErr := model.GetTaskPluginStates(target.Key)
+	if statesErr != nil {
+		common.ApiError(c, statesErr)
+		return
+	}
 	if err = model.ActivateTaskPlugin(target.Key, target.Version); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	if err = SyncTaskPluginsOnceContext(c.Request.Context()); err != nil {
+		revertTaskPluginState(func() error {
+			return model.RestoreTaskPluginStates(previousStates)
+		})
 		common.ApiError(c, err)
 		return
 	}
@@ -771,8 +813,11 @@ func SetTaskPluginStatus(c *gin.Context) {
 	// exists; otherwise the built-in would keep routing the same models (and
 	// blocking same-model uploads) right after the administrator disabled the
 	// plugin. Switching on reverses both layers.
+	var previousDisabledKeys []string
+	disabledFactoryChanged := false
 	if taskPluginHasFactory(key) {
-		keys := setting.GetTaskPluginDisabledFactoryKeys()
+		previousDisabledKeys = append([]string{}, setting.GetTaskPluginDisabledFactoryKeys()...)
+		keys := previousDisabledKeys
 		if *request.Enabled {
 			next := make([]string, 0, len(keys))
 			for _, item := range keys {
@@ -790,13 +835,16 @@ func SetTaskPluginStatus(c *gin.Context) {
 		}
 		encoded, err := common.Marshal(setting.GetTaskPluginDisabledFactoryKeys())
 		if err != nil {
+			_ = restoreTaskPluginDisabledFactoryKeys(previousDisabledKeys)
 			common.ApiError(c, err)
 			return
 		}
 		if err = model.UpdateOption(setting.TaskPluginDisabledFactoryKeysKey, string(encoded)); err != nil {
+			_ = restoreTaskPluginDisabledFactoryKeys(previousDisabledKeys)
 			common.ApiError(c, err)
 			return
 		}
+		disabledFactoryChanged = true
 		if !hasActiveOverride {
 			if *request.Enabled {
 				response["pricing_issues"] = taskPluginPricingIssues(key)
@@ -805,11 +853,23 @@ func SetTaskPluginStatus(c *gin.Context) {
 			return
 		}
 	}
+	previousActive, previousActiveErr := model.GetTaskPluginVersion(key, "")
 	if err := model.SetTaskPluginEnabled(key, *request.Enabled); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	if err := SyncTaskPluginsOnceContext(c.Request.Context()); err != nil {
+		revertTaskPluginState(func() error {
+			if disabledFactoryChanged {
+				if restoreErr := restoreTaskPluginDisabledFactoryKeys(previousDisabledKeys); restoreErr != nil {
+					return restoreErr
+				}
+			}
+			if previousActiveErr == nil && previousActive != nil && previousActive.Enabled != *request.Enabled {
+				return model.SetTaskPluginEnabled(key, previousActive.Enabled)
+			}
+			return nil
+		})
 		common.ApiError(c, err)
 		return
 	}
@@ -1073,6 +1133,7 @@ func SyncTaskPluginsOnceContext(ctx context.Context) error {
 	databasePlugins := databaseSnapshot.Plugins
 	sort.Slice(databasePlugins, func(i, j int) bool { return databasePlugins[i].Key < databasePlugins[j].Key })
 	currentOverrides := jsplugin.DefaultRegistry.OverridePlugins()
+	previousErrors := maps.Clone(taskPluginSyncState.errors)
 	generationBefore := jsplugin.DefaultRegistry.Generation().Number
 	logger.LogDebug(
 		ctx,
@@ -1142,6 +1203,7 @@ func SyncTaskPluginsOnceContext(ctx context.Context) error {
 		)
 	}
 	if err = jsplugin.DefaultRegistry.ReplaceOverrides(nextOverrides); err != nil {
+		taskPluginSyncState.errors = previousErrors
 		syncErr := fmt.Errorf("publish task plugin generation: %w", err)
 		taskPluginSyncState.lastRebuild = taskPluginRebuildOutcome{
 			Status:           "failed",
@@ -1158,6 +1220,28 @@ func SyncTaskPluginsOnceContext(ctx context.Context) error {
 			time.Since(started).Milliseconds(),
 		)
 		return syncErr
+	}
+	if jsplugin.DefaultRegistry.Generation().Number != generationBefore {
+		if revalidateErr := model.RevalidateAllPricingInputsTx(model.DB); revalidateErr != nil {
+			restore := make([]*jsplugin.LoadedPlugin, 0, len(currentOverrides))
+			for _, key := range slices.Sorted(maps.Keys(currentOverrides)) {
+				restore = append(restore, currentOverrides[key])
+			}
+			if restoreErr := jsplugin.DefaultRegistry.ReplaceOverrides(restore); restoreErr != nil {
+				common.SysError(common.LogText("restore task plugin generation after pricing conflict: %v", restoreErr))
+			}
+			taskPluginSyncState.errors = previousErrors
+			syncErr := fmt.Errorf("task plugin pricing conflict: %w", revalidateErr)
+			taskPluginSyncState.lastRebuild = taskPluginRebuildOutcome{
+				Status:           "failed",
+				AttemptedAt:      time.Now(),
+				Generation:       jsplugin.DefaultRegistry.Generation().Number,
+				DatabaseRevision: databaseSnapshot.Revision,
+				Error:            syncErr.Error(),
+			}
+			common.SysError(common.LogText("sync task plugins rejected by pricing validation: %v", revalidateErr))
+			return syncErr
+		}
 	}
 	taskPluginSyncState.hashes = nextHashes
 	for key := range taskPluginSyncState.errors {

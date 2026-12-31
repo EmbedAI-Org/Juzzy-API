@@ -27,10 +27,17 @@ func registerTenantAdminRoutes(apiRouter *gin.RouterGroup) {
 		admin.POST("/:id/domains/transfer", controller.TransferTenantDomain)
 		admin.POST("/:id/owners", controller.CreateTenantOwner)
 		admin.POST("/:id/settlement-rule", controller.UpsertTenantDefaultSettlementRule)
+		admin.GET("/:id/settlement-rules", controller.AdminListTenantSettlementRules)
+		admin.GET("/:id/settlement-rules/options", controller.AdminGetSettlementRuleOptions)
+		admin.PUT("/:id/settlement-rules/default", controller.UpsertTenantDefaultSettlementRule)
+		admin.POST("/:id/settlement-rules/exclusive", controller.AdminPublishExclusiveSettlementRule)
+		admin.POST("/:id/settlement-rules/exclusive/:scopeId/disable", controller.AdminDisableExclusiveSettlementRule)
 		admin.DELETE("/:id/members/:userId", controller.RemoveTenantOwner)
 		admin.GET("/:id/models", controller.AdminGetTenantModels)
 		admin.PUT("/:id/models/:modelName", controller.AdminUpdateTenantModel)
 		admin.POST("/:id/models/:modelName/sources/:providerTenantId", controller.AdminUpsertTenantModelSource)
 		admin.DELETE("/:id/models/:modelName/sources/:providerTenantId", controller.AdminDeleteTenantModelSource)
+		admin.GET("/:id/pricing", controller.AdminGetTenantPricing)
+		admin.PUT("/:id/pricing", controller.AdminUpdateTenantPricing)
 	}
 }

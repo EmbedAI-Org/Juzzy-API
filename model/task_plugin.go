@@ -267,6 +267,44 @@ func ActivateTaskPlugin(key, version string) error {
 	return err
 }
 
+// TaskPluginState captures one override row's activation flags so a failed
+// activation can restore the database to the exact previous state.
+type TaskPluginState struct {
+	Id      int64
+	Active  bool
+	Enabled bool
+}
+
+func GetTaskPluginStates(key string) ([]TaskPluginState, error) {
+	var rows []TaskPlugin
+	if err := DB.Where(&TaskPlugin{Key: key}).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	states := make([]TaskPluginState, 0, len(rows))
+	for _, row := range rows {
+		states = append(states, TaskPluginState{Id: row.Id, Active: row.Active, Enabled: row.Enabled})
+	}
+	return states, nil
+}
+
+func RestoreTaskPluginStates(states []TaskPluginState) error {
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		for _, state := range states {
+			if err := tx.Model(&TaskPlugin{}).Where("id = ?", state.Id).Updates(map[string]any{
+				"active":  state.Active,
+				"enabled": state.Enabled,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		BumpSyncTopic(SyncTopicPlugins)
+	}
+	return err
+}
+
 func SetTaskPluginEnabled(key string, enabled bool) error {
 	result := DB.Model(&TaskPlugin{}).Where(&TaskPlugin{Key: key, Active: true}).Update("enabled", enabled)
 	if result.Error != nil {

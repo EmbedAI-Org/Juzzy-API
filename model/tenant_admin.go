@@ -50,6 +50,9 @@ var (
 	ErrOwnerUsernameInUse           = errors.New("username is already in use in this tenant")
 	ErrSettlementRuleInvalid        = errors.New("settlement rule is invalid")
 	ErrSettlementRuleContinuity     = errors.New("default settlement rule cannot lapse without a successor")
+	ErrSettlementRuleOverlap        = errors.New("settlement rule intervals overlap")
+	ErrSettlementRuleReferenced     = errors.New("settlement rule version is referenced by billing operations")
+	ErrSettlementRuleFreezeMissing  = errors.New("settlement rule freeze is missing")
 	ErrTenantOwnerRequired          = errors.New("tenant requires at least one active owner")
 	ErrTenantDefaultRuleRequired    = errors.New("tenant requires a valid default settlement rule")
 	ErrTenantAlreadyEnabled         = errors.New("tenant is already enabled")
@@ -674,6 +677,9 @@ func EnableTenant(id int64) (*Tenant, error) {
 			tenant.ActiveApiDomainId = &apiDomain.Id
 		}
 		tenant.UpdatedAt = now
+		if err := ensureTenantBeneficiariesTx(tx); err != nil {
+			return err
+		}
 		return nil
 	})
 	if err != nil {
@@ -1638,12 +1644,19 @@ func UpsertDefaultSettlementRule(tenantID int64, input UpsertSettlementRuleInput
 			return ErrSettlementRuleInvalid
 		}
 		var latest TenantSettlementRule
-		latestErr := tx.Where("scope_id = ?", scope.Id).Order("valid_from desc").First(&latest).Error
+		latestErr := tx.Where("scope_id = ?", scope.Id).Order("valid_from desc, version desc, id desc").First(&latest).Error
 		if latestErr == nil && validFrom <= latest.ValidFrom {
-			return ErrSettlementRuleInvalid
+			if input.ValidFrom <= 0 {
+				validFrom = latest.ValidFrom + 1
+			} else {
+				return ErrSettlementRuleInvalid
+			}
 		}
 		if latestErr != nil && !errors.Is(latestErr, gorm.ErrRecordNotFound) {
 			return latestErr
+		}
+		if input.ValidTo != nil && *input.ValidTo <= validFrom {
+			return ErrSettlementRuleInvalid
 		}
 		// Close every open rule at the successor's start time so there is no overlap.
 		var openRules []TenantSettlementRule
@@ -1655,15 +1668,17 @@ func UpsertDefaultSettlementRule(tenantID int64, input UpsertSettlementRuleInput
 				return ErrSettlementRuleInvalid
 			}
 			if err := tx.Model(&TenantSettlementRule{}).Where("id = ? AND version = ?", open.Id, open.Version).Updates(map[string]any{
-				"valid_to": validFrom, "version": open.Version + 1,
+				"valid_to": validFrom,
 			}).Error; err != nil {
 				return err
 			}
 		}
 		// Ensure the rule effective at the requested start has continuity: if
-		// the successor starts in the future, the currently effective rule must
-		// still cover now and stay valid until the successor begins.
-		if validFrom > now {
+		// the successor was explicitly scheduled in the future, the currently
+		// effective rule must still cover now and stay valid until it begins.
+		// Immediate saves are chained by the server-assigned valid_from, so an
+		// intermediate version bridges the interval during same-second saves.
+		if input.ValidFrom > now {
 			current, err := currentDefaultRuleTx(tx, scope.Id, now)
 			if err != nil {
 				return err
@@ -1672,11 +1687,15 @@ func UpsertDefaultSettlementRule(tenantID int64, input UpsertSettlementRuleInput
 				return ErrSettlementRuleContinuity
 			}
 		}
+		var nextVersion int64 = 1
+		if latestErr == nil && latest.Version >= 1 {
+			nextVersion = latest.Version + 1
+		}
 		rule := TenantSettlementRule{
 			ScopeId:   scope.Id,
 			ValidFrom: validFrom,
 			ValidTo:   input.ValidTo,
-			Version:   1,
+			Version:   nextVersion,
 			Status:    "active",
 			CreatedAt: now,
 		}

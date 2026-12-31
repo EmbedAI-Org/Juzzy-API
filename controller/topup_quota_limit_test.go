@@ -33,13 +33,13 @@ func TestTopUpQuotaValidation(t *testing.T) {
 	}{
 		{
 			name:        "currency amount below limit",
-			displayType: operation_setting.QuotaDisplayTypeUSD,
+			displayType: operation_setting.QuotaDisplayTypeCNY,
 			amount:      4294,
 			wantQuota:   2_147_000_000,
 		},
 		{
 			name:        "currency amount above limit",
-			displayType: operation_setting.QuotaDisplayTypeUSD,
+			displayType: operation_setting.QuotaDisplayTypeCNY,
 			amount:      4295,
 			wantQuota:   2_147_500_000,
 		},
@@ -73,7 +73,7 @@ func TestTopUpQuotaValidation(t *testing.T) {
 
 func TestValidateTopUpQuotaReturnsMaximumAmount(t *testing.T) {
 	oldDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
-	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
 	t.Cleanup(func() {
 		operation_setting.GetGeneralSetting().QuotaDisplayType = oldDisplayType
 	})
@@ -90,7 +90,7 @@ func TestValidateTopUpQuotaReturnsMaximumAmount(t *testing.T) {
 
 func TestRequestAmountRejectsTopUpThatCannotBeSettled(t *testing.T) {
 	oldDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
-	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
 	t.Cleanup(func() {
 		operation_setting.GetGeneralSetting().QuotaDisplayType = oldDisplayType
 	})
@@ -117,7 +117,7 @@ func TestRequestAmountRejectsTopUpThatCannotBeSettled(t *testing.T) {
 func TestRequestAmountRejectsTopUpThatWouldOverflowWallet(t *testing.T) {
 	oldDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
 	oldDB := model.DB
-	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)

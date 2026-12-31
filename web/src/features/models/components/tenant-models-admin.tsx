@@ -31,6 +31,7 @@ import {
 import { listTenants } from '@/features/tenants/api'
 import { tenantTypeLabel } from '@/features/tenants/labels'
 import { TenantModelCatalog } from '@/features/tenants/model-catalog'
+import { TenantModelPricingPanel } from '@/features/tenants/model-pricing-panel'
 
 export function TenantModelsAdmin() {
   const { t } = useTranslation()
@@ -80,12 +81,19 @@ export function TenantModelsAdmin() {
           {t('Select a tenant to manage its model catalog.')}
         </p>
       ) : (
-        <TenantModelCatalog
-          key={selectedId}
-          admin
-          tenantId={selectedId}
-          title={t('Tenant model catalog')}
-        />
+        <div className='space-y-4'>
+          <TenantModelCatalog
+            key={selectedId}
+            admin
+            tenantId={selectedId}
+            title={t('Tenant model catalog')}
+          />
+          <TenantModelPricingPanel
+            key={`pricing-${selectedId}`}
+            admin
+            tenantId={selectedId}
+          />
+        </div>
       )}
     </div>
   )

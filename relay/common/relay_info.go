@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/requestpatch"
+	"github.com/QuantumNous/new-api/pluginkit"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/convmeta"
@@ -136,15 +137,25 @@ type RelayInfo struct {
 	ChatToGeminiStreamState any
 	ReceivedResponseCount   int
 	FinalPreConsumedQuota   int64 // 最终预消耗的配额
-	// ForcePreConsume 为 true 时禁用 BillingSession 的信任额度旁路，
-	// 强制预扣全额。用于异步任务（视频/音乐生成等），因为请求返回后任务仍在运行，
-	// 必须在提交前锁定全额。
+	// ForcePreConsume 为 true 时要求预扣全额。用于异步任务（视频/音乐生成等），
+	// 因为请求返回后任务仍在运行，必须在提交前锁定全额。阶段 07 起已无信任额度免预扣旁路。
 	ForcePreConsume bool
 	// Billing 是计费会话，封装了预扣费/结算/退款的统一生命周期。
 	// 初始免费组可为 nil；若 auto 重试切换到付费组，会在发送前创建。
 	Billing BillingSettler
 	// BillingSource indicates this request is billed from wallet quota.
 	BillingSource string
+	// OperationId identifies the single database billing operation for this
+	// request/task. Retries, recovery and late adjustments reuse it.
+	OperationId string
+	// BillingMaxChargeQuota is the frozen maximum charge derived from the
+	// request output limit and pricing snapshot. Nil means the maximum is
+	// unknown and the operation must use last-order admission.
+	BillingMaxChargeQuota *int64
+	BillingOutputLimit    *int64
+	// ClientSource identifies the originating client surface (playground,
+	// gateway, task). Logged and used for filtering.
+	ClientSource string
 	// RequestId is used for idempotent pre-consume/refund
 	RequestId                 string
 	IsClaudeBetaQuery         bool // /v1/messages?beta=true
@@ -179,6 +190,7 @@ type RelayInfo struct {
 	// and again before settlement. Non-nil only when billing mode is "tiered_expr".
 	TieredBillingSnapshot *billingexpr.BillingSnapshot
 	BillingRequestInput   *billingexpr.RequestInput
+	TaskUsageSchema       map[string]pluginkit.UsageFieldSchema
 	BillingImageCount     *int
 	// ImageRequestCount is the effective quantity sent on the current attempt;
 	// ImageQuotaBeforeGroup is the frozen legacy estimate before request ratios.
@@ -666,6 +678,7 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 
 	if strings.HasPrefix(c.Request.URL.Path, "/pg") {
 		info.IsPlayground = true
+		info.ClientSource = "playground"
 		info.RequestURLPath = strings.TrimPrefix(info.RequestURLPath, "/pg")
 		info.RequestURLPath = "/v1" + info.RequestURLPath
 	}
@@ -759,7 +772,7 @@ func GenRelayInfo(c *gin.Context, relayFormat types.RelayFormat, request dto.Req
 		return nil, errors.New("failed to build relay info")
 	}
 	if c != nil {
-		info.CustomerTenantId = int64(common.GetContextKeyInt(c, constant.ContextKeyTenantId))
+		info.CustomerTenantId = common.RequestTenantID(c)
 		if v, ok := c.Get("requested_provider_tenant_id"); ok {
 			if id, ok := v.(int64); ok {
 				info.RequestedProviderTenantId = id

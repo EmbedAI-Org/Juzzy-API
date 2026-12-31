@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -95,28 +94,23 @@ func GetStatus(c *gin.Context) {
 		"docs_link":                   tenantSettingString(c, "brand.docs_link", operation_setting.GetGeneralSetting().DocsLink),
 		"quota_per_unit":              common.QuotaPerUnit,
 		// 兼容旧前端：保留 display_in_currency，同时提供新的 quota_display_type
-		"display_in_currency":           operation_setting.IsCurrencyDisplay(),
-		"quota_display_type":            operation_setting.GetQuotaDisplayType(),
-		"custom_currency_symbol":        operation_setting.GetGeneralSetting().CustomCurrencySymbol,
-		"custom_currency_exchange_rate": operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate,
-		"enable_batch_update":           common.BatchUpdateEnabled,
-		"enable_drawing":                tenantSettingBool(c, "feature.drawing_enabled", common.DrawingEnabled),
-		"enable_task":                   common.TaskEnabled,
-		"enable_data_export":            tenantSettingBool(c, "feature.data_export_enabled", common.DataExportEnabled),
-		"data_export_default_time":      common.DataExportDefaultTime,
-		"default_collapse_sidebar":      common.DefaultCollapseSidebar,
-		"mj_notify_enabled":             setting.MjNotifyEnabled,
-		"demo_site_enabled":             operation_setting.DemoSiteEnabled,
-		"self_use_mode_enabled":         operation_setting.SelfUseModeEnabled,
-		"register_enabled":              tenantSettingBool(c, "login.register_enabled", common.RegisterEnabled),
-		"password_login_enabled":        tenantSettingBool(c, "login.password_login_enabled", common.PasswordLoginEnabled),
-		"password_register_enabled":     tenantSettingBool(c, "login.password_register_enabled", common.PasswordRegisterEnabled),
-		"default_use_auto_group":        setting.DefaultUseAutoGroup,
+		"display_in_currency":       operation_setting.IsCurrencyDisplay(),
+		"quota_display_type":        operation_setting.GetQuotaDisplayType(),
+		"enable_batch_update":       common.BatchUpdateEnabled,
+		"enable_drawing":            tenantSettingBool(c, "feature.drawing_enabled", common.DrawingEnabled),
+		"enable_task":               common.TaskEnabled,
+		"enable_data_export":        tenantSettingBool(c, "feature.data_export_enabled", common.DataExportEnabled),
+		"data_export_default_time":  common.DataExportDefaultTime,
+		"default_collapse_sidebar":  common.DefaultCollapseSidebar,
+		"mj_notify_enabled":         setting.MjNotifyEnabled,
+		"demo_site_enabled":         operation_setting.DemoSiteEnabled,
+		"self_use_mode_enabled":     operation_setting.SelfUseModeEnabled,
+		"register_enabled":          tenantSettingBool(c, "login.register_enabled", common.RegisterEnabled),
+		"password_login_enabled":    tenantSettingBool(c, "login.password_login_enabled", common.PasswordLoginEnabled),
+		"password_register_enabled": tenantSettingBool(c, "login.password_register_enabled", common.PasswordRegisterEnabled),
+		"default_use_auto_group":    setting.DefaultUseAutoGroup,
 
 		"password_login_encryption_enabled": common.PasswordLoginEncryptionEnabled,
-
-		"usd_exchange_rate": operation_setting.USDExchangeRate,
-		"price":             operation_setting.Price,
 
 		// 面板启用开关
 		"announcements_enabled": tenantSettingBool(c, "console.announcements_enabled", cs.AnnouncementsEnabled),
@@ -300,10 +294,11 @@ func decodeTenantSettingString(raw string) (string, bool) {
 		return "", false
 	}
 	var value string
-	if err := json.Unmarshal([]byte(trimmed), &value); err == nil {
+	if err := common.Unmarshal([]byte(trimmed), &value); err == nil {
 		return value, true
 	}
-	if json.Valid([]byte(trimmed)) {
+	var probe any
+	if common.Unmarshal([]byte(trimmed), &probe) == nil {
 		return trimmed, true
 	}
 	return "", false
@@ -314,7 +309,7 @@ func tenantSettingBool(c *gin.Context, key string, fallback bool) bool {
 	if tenantID > 0 {
 		if raw, ok, err := model.GetTenantSetting(tenantID, key); err == nil && ok {
 			var value bool
-			if err := json.Unmarshal([]byte(raw), &value); err == nil {
+			if err := common.Unmarshal([]byte(raw), &value); err == nil {
 				return value
 			}
 		}
@@ -345,7 +340,7 @@ func decodeTenantSettingJSONList(raw string) ([]map[string]any, bool) {
 			return []map[string]any{}, true
 		}
 		var list []map[string]any
-		if err := json.Unmarshal([]byte(value), &list); err != nil {
+		if err := common.Unmarshal([]byte(value), &list); err != nil {
 			return nil, false
 		}
 		if list == nil {
@@ -357,7 +352,7 @@ func decodeTenantSettingJSONList(raw string) ([]map[string]any, bool) {
 		return list, true
 	}
 	var encoded string
-	if err := json.Unmarshal([]byte(trimmed), &encoded); err == nil {
+	if err := common.Unmarshal([]byte(trimmed), &encoded); err == nil {
 		return parseList(encoded)
 	}
 	return nil, false

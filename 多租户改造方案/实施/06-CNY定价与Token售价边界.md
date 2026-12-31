@@ -6,6 +6,8 @@
 
 上游依赖：阶段 05（模型上架/供应授权/访问决策）。
 
+跨阶段衔接：本阶段只交付统一价格解析及发布校验；阶段 07 创建计费操作时，将本阶段解析结果一次性冻结为 `billing_operations.price_snapshot`，并固定 `pricing_evaluated_at = billing_operations.created_at`。同一 `operation_id` 的重试、恢复、补扣和内部差额退款不得重新解析价格；阶段 08 仅复制该快照，不改读最新价格。完整快照与序号契约见阶段 07「跨阶段快照与序号口径」。
+
 ## 1. 范围与目标
 
 交付：统一租户价格解析器并收敛全局价格读取；表达式规范/内置目录/测试统一 CNY；价格结果/`PriceData`/`RelayInfo`/任务计费快照/表达式 quota 转换接 int64 strict 口径；`model_token_price_policies`、全计费模式与全分支成交单价校验、租户只读边界、分销跨来源统一售价、插件兼容校验、价格与约束快照；`SyncTopicTenantPricing` + 事务 revision + 落后节点回退。
@@ -45,7 +47,7 @@
 
 ### 3.4 任务价格（`service/task_billing.go`、`relay/relay_task.go`）
 
-- 任务提交确定执行插件后，把最终表达式、版本、usage schema、CNY 租户模型价、`quota_per_unit`、`operation_id`、`pricing_evaluated_at` 和白名单 `header/param` 请求上下文写入 `TaskBillingContext` 与计费操作。
+- 任务提交确定执行插件后，阶段 06 先把最终表达式、版本、usage schema、CNY 租户模型价、`quota_per_unit`、`pricing_evaluated_at` 和白名单 `header/param` 请求上下文写入 `TaskBillingContext`；`operation_id` 与计费操作由阶段 07 首次受理时创建，并冻结同一次解析结果，不能重新计算另一份价。
 - 自动重试只进入兼容冻结表达式与 usage schema 的供应方，不切换插件重读另一份价；不兼容返回错误或留在原供应路径。任务完成、轮询恢复和崩溃恢复都把冻结请求上下文与最新 Usage 一起传给表达式求值。
 
 ### 3.5 多节点同步（`model/system_sync_task.go`）
@@ -184,7 +186,7 @@ func ResolveTenantPrice(ctx context.Context, req TenantPriceRequest) (*PriceData
 
 ### 8.5 任务价格（`service/task_billing.go`、`relay/relay_task.go`）
 
-- 任务提交确定执行插件后，把最终表达式、版本、usage schema、CNY 租户模型价、`quota_per_unit`、`operation_id`、`pricing_evaluated_at` 和白名单 `header/param` 请求上下文写入 `TaskBillingContext` 与计费操作；自动重试只进入兼容冻结表达式与 usage schema 的供应方，不切换插件重读另一份价；完成与恢复同时恢复请求上下文和 Usage。
+- 任务提交确定执行插件后，阶段 06 先把最终表达式、版本、usage schema、CNY 租户模型价、`quota_per_unit`、`pricing_evaluated_at` 和白名单 `header/param` 请求上下文写入 `TaskBillingContext`；`operation_id` 与计费操作由阶段 07 首次受理时创建，并冻结同一次解析结果。自动重试只进入兼容冻结表达式与 usage schema 的供应方，不切换插件重读另一份价；完成与恢复同时恢复请求上下文和 Usage。
 
 ### 8.6 多节点同步（`model/system_sync_task.go`）
 

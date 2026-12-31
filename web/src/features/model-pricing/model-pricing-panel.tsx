@@ -36,8 +36,6 @@ import {
   type ModelPricingEditorPanelHandle,
 } from '@/features/system-settings/models/model-pricing-sheet'
 import { handleServerError } from '@/lib/handle-server-error'
-import { usePricingPreferencesStore } from '@/stores/pricing-preferences-store'
-import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
   useCanEditModelPricing,
@@ -45,22 +43,20 @@ import {
   useSaveModelPricing,
   type ModelPricingEntry,
 } from './api'
-import {
-  getSitePricingCurrency,
-  isValidPricingCurrency,
-  USD_PRICING_CURRENCY,
-} from './currency'
+import { CNY_PRICING_CURRENCY } from './currency'
 import { modelPricingDisplay, pricingFromDraft, pricingRow } from './pricing'
+import {
+  RATIO_PRICE_ITEM_KEYS,
+  deriveTokenUnitPrices,
+  formatCnyUnitPrice,
+  priceItemLabelKey,
+} from './token-price'
 
 export function ModelPricingPanel(props: {
   modelName: string
   onDirtyChange?: (dirty: boolean) => void
 }) {
-  const { t } = useTranslation()
-  const currencyConfig = useSystemConfigStore((state) => state.config.currency)
-  const currencyPreference = usePricingPreferencesStore(
-    (state) => state.currency
-  )
+  const { t, i18n } = useTranslation()
   const canEdit = useCanEditModelPricing()
   const query = useModelPricing([props.modelName], Boolean(props.modelName))
   const save = useSaveModelPricing()
@@ -130,12 +126,11 @@ export function ModelPricingPanel(props: {
   }
   if (!editData || !entry) return <LoadingState />
   const effectivePricing = modelPricingDisplay(entry)
-  const siteCurrency = getSitePricingCurrency(currencyConfig)
-  const currency =
-    currencyPreference === 'site' && isValidPricingCurrency(siteCurrency)
-      ? siteCurrency
-      : USD_PRICING_CURRENCY
+  const currency = CNY_PRICING_CURRENCY
   const current = pricingRow(entry.model_name, entry.effective)
+  const cnyUnitPrices = deriveTokenUnitPrices(
+    entry.effective as Record<string, unknown>
+  )
   const currentLanes = createInitialLaneState(current)
   const details = buildPreviewRows(
     current,
@@ -228,6 +223,85 @@ export function ModelPricingPanel(props: {
                     ))}
                   </dl>
                 )
+              )}
+            </section>
+            <section
+              aria-label={t('CNY token unit prices')}
+              className='space-y-3 border-b pb-3'
+            >
+              <h3 className='text-muted-foreground text-xs'>
+                {t('CNY token unit prices (per 1M tokens)')}
+              </h3>
+              {Object.keys(cnyUnitPrices).length === 0 ? (
+                <p className='text-muted-foreground text-xs'>
+                  {t('This model is not priced by token ratio.')}
+                </p>
+              ) : (
+                <dl className='grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-3'>
+                  {RATIO_PRICE_ITEM_KEYS.map((key) => (
+                    <div key={key}>
+                      <dt className='text-muted-foreground'>
+                        {t(priceItemLabelKey(key))}
+                      </dt>
+                      <dd className='mt-1 font-mono tabular-nums'>
+                        {formatCnyUnitPrice(cnyUnitPrices[key], i18n.language)}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              {entry.token_price_bounds?.length ? (
+                <div className='space-y-1'>
+                  <h4 className='text-muted-foreground text-xs'>
+                    {t('Token price bounds')}
+                  </h4>
+                  <dl className='grid grid-cols-1 gap-1 text-xs sm:grid-cols-2'>
+                    {entry.token_price_bounds.map((bound) => (
+                      <div
+                        key={bound.price_item}
+                        className='flex items-center justify-between gap-2'
+                      >
+                        <dt className='text-muted-foreground'>
+                          {t(priceItemLabelKey(bound.price_item))}
+                        </dt>
+                        <dd className='font-mono tabular-nums'>
+                          {formatCnyUnitPrice(
+                            bound.min_price,
+                            i18n.language
+                          )}{' '}
+                          –{' '}
+                          {formatCnyUnitPrice(
+                            bound.max_price,
+                            i18n.language
+                          )}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              ) : (
+                <p className='text-muted-foreground text-xs'>
+                  {t('No token price bounds configured for this model.')}
+                </p>
+              )}
+              {entry.unified_sale_price?.required && (
+                <p
+                  role='status'
+                  className={
+                    entry.unified_sale_price.satisfied
+                      ? 'text-xs text-emerald-600'
+                      : 'text-destructive text-xs'
+                  }
+                >
+                  {entry.unified_sale_price.satisfied
+                    ? t(
+                        'Distributor cross-source unified sale price check passed.'
+                      )
+                    : t(
+                        'Distributor cross-source unified sale price check failed: {{message}}',
+                        { message: entry.unified_sale_price.message ?? '' }
+                      )}
+                </p>
               )}
             </section>
             {save.isError && (

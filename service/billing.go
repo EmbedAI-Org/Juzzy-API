@@ -45,6 +45,7 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int64, relayInfo *relayc
 			}
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 		}
+		markBillingRequestContext(c, relayInfo)
 		return nil
 	}
 	session, apiErr := NewBillingSession(c, relayInfo, preConsumedQuota)
@@ -52,7 +53,25 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int64, relayInfo *relayc
 		return apiErr
 	}
 	relayInfo.Billing = session
+	markBillingRequestContext(c, relayInfo)
 	return nil
+}
+
+// markBillingRequestContext exposes the billing operation id and client source
+// to response headers and consume logs without changing the money path.
+func markBillingRequestContext(c *gin.Context, relayInfo *relaycommon.RelayInfo) {
+	if c == nil || relayInfo == nil {
+		return
+	}
+	if relayInfo.OperationId != "" {
+		common.SetContextKey(c, "billing_operation_id", relayInfo.OperationId)
+		if c.Writer != nil {
+			c.Header("X-Operation-Id", relayInfo.OperationId)
+		}
+	}
+	if relayInfo.ClientSource != "" {
+		common.SetContextKey(c, "client_source", relayInfo.ClientSource)
+	}
 }
 
 // ---------------------------------------------------------------------------

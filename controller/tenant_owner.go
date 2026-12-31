@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -32,8 +34,14 @@ func writeTenantOwnerError(c *gin.Context, err error) {
 		errors.Is(err, model.ErrChannelHardDeleteDisabled):
 		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrChannelProviderInvalid), errors.Is(err, model.ErrTenantModelInvalid),
-		errors.Is(err, model.ErrTenantModelSourceInvalid):
+		errors.Is(err, model.ErrTenantModelSourceInvalid), errors.Is(err, model.ErrModelPricePolicyInvalid):
 		common.ApiErrorStatus(c, http.StatusBadRequest, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrModelPricePolicyOutOfBounds):
+		common.ApiErrorStatus(c, http.StatusBadRequest, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrTenantUnifiedSalePriceRequired):
+		common.ApiErrorStatus(c, http.StatusConflict, tenantErrorMessage(err))
+	case errors.Is(err, model.ErrModelPricePolicyNotFound):
+		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantModelRootLocked), errors.Is(err, model.ErrTenantModelRuleNotCovered):
 		common.ApiErrorStatus(c, http.StatusForbidden, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrTenantModelVersionConflict):
@@ -53,7 +61,7 @@ func tenantEntryID(c *gin.Context) int64 {
 }
 
 func jsonStringValue(value string) string {
-	encoded, err := json.Marshal(value)
+	encoded, err := common.Marshal(value)
 	if err != nil {
 		return `""`
 	}
@@ -69,8 +77,11 @@ func jsonBoolValue(value bool) string {
 
 func jsonValueOrFallback(value, fallback string) string {
 	trimmed := strings.TrimSpace(value)
-	if trimmed != "" && json.Valid([]byte(trimmed)) {
-		return trimmed
+	if trimmed != "" {
+		var probe any
+		if common.Unmarshal([]byte(trimmed), &probe) == nil {
+			return trimmed
+		}
 	}
 	return fallback
 }
@@ -123,8 +134,6 @@ func defaultTenantSettingValue(tenantID int64, key string) (string, bool) {
 		return jsonBoolValue(common.DrawingEnabled), true
 	case "security.turnstile_enabled":
 		return jsonBoolValue(common.TurnstileCheckEnabled), true
-	case "deployment.io_net_api_key_configured":
-		return jsonBoolValue(strings.TrimSpace(common.OptionMap["model_deployment.ionet.api_key"]) != ""), true
 	default:
 		return "", false
 	}
@@ -279,7 +288,7 @@ func UpdatePlatformTenantBrand(c *gin.Context) {
 	}
 	if raw, ok := payload["values"]; ok && len(payload) == 1 {
 		var nested map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &nested); err != nil {
+		if err := common.Unmarshal(raw, &nested); err != nil {
 			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantSettingsPayloadInvalid.Error()))
 			return
 		}
@@ -358,13 +367,13 @@ func syncTenantBrandColumns(c *gin.Context, tenantID int64, payload map[string]j
 	updates := map[string]any{}
 	if raw, ok := payload["brand.platform_name"]; ok {
 		var name string
-		if err := json.Unmarshal(raw, &name); err == nil {
+		if err := common.Unmarshal(raw, &name); err == nil {
 			updates["platform_name"] = strings.TrimSpace(name)
 		}
 	}
 	if raw, ok := payload["brand.logo_url"]; ok {
 		var logo string
-		if err := json.Unmarshal(raw, &logo); err == nil {
+		if err := common.Unmarshal(raw, &logo); err == nil {
 			updates["logo_url"] = strings.TrimSpace(logo)
 		}
 	}
@@ -427,12 +436,285 @@ func GetTenantModels(c *gin.Context) {
 	GetTenantModelCatalog(c)
 }
 
+func tenantPricingModelNames(tenant *model.Tenant, tenantID int64) ([]string, error) {
+	names := make(map[string]struct{})
+	if tenant.Type == model.TenantTypePlatform {
+		for _, item := range model.GetPricing() {
+			names[item.ModelName] = struct{}{}
+		}
+	} else {
+		rows, err := model.ListTenantModels(tenantID)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			names[row.ModelName] = struct{}{}
+		}
+	}
+	pricingRows, err := model.ListTenantModelPricing(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range pricingRows {
+		names[row.ModelName] = struct{}{}
+	}
+	result := make([]string, 0, len(names))
+	for name := range names {
+		result = append(result, name)
+	}
+	sort.Strings(result)
+	return result, nil
+}
+
+func tenantPricingItems(c *gin.Context, tenant *model.Tenant, tenantID int64) ([]gin.H, error) {
+	names, err := tenantPricingModelNames(tenant, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]gin.H, 0, len(names))
+	for _, name := range names {
+		resolved, resolveErr := service.ResolveTenantPrice(c.Request.Context(), service.TenantPriceRequest{
+			TenantID: tenantID, ModelName: name, ResolveModelName: true,
+		})
+		if resolveErr != nil {
+			continue
+		}
+		policies, policyErr := model.ListModelTokenPricePolicies(name)
+		if policyErr != nil {
+			return nil, policyErr
+		}
+		pricingKind, exprEditable, exprItems := model.ClassifyPricingKind(resolved.Values, resolved.BillingMode, resolved.BillingExpr)
+		item := gin.H{
+			"model_name":                 name,
+			"billing_model_name":         resolved.BillingModelName,
+			"effective":                  resolved.Values,
+			"billing_mode":               resolved.BillingMode,
+			"billing_expr":               resolved.BillingExpr,
+			"pricing_kind":               pricingKind,
+			"expr_editable":              exprEditable,
+			"expr_items":                 exprItems,
+			"pricing_version":            resolved.PricingVersion,
+			"token_price_policy_version": resolved.TokenPricePolicyVersion,
+			"quota_per_unit":             resolved.QuotaPerUnit,
+			"bounds":                     policies,
+			"policies":                   policies,
+		}
+		if row, rowErr := model.GetTenantModelPricing(tenantID, name); rowErr == nil {
+			item["version"] = row.Version
+			item["price_config"] = row.PriceConfig
+			item["price_snapshot"] = row.PriceSnapshot
+			item["constraint_version"] = row.ConstraintVersion
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
 func GetTenantPricing(c *gin.Context) {
-	common.ApiSuccess(c, gin.H{"items": model.GetPricing()})
+	tenantID := tenantEntryID(c)
+	tenant, err := model.GetTenantById(tenantID)
+	if err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+	items, err := tenantPricingItems(c, tenant, tenantID)
+	if err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"items": items, "quota_per_unit": common.QuotaPerUnit})
+}
+
+type tenantPricingEntryPayload struct {
+	TenantID          int64             `json:"tenant_id,omitempty"`
+	ModelName         string            `json:"model_name,omitempty"`
+	PriceConfig       json.RawMessage   `json:"price_config,omitempty"`
+	TokenPrices       map[string]string `json:"token_prices,omitempty"`
+	ConstraintVersion string            `json:"constraint_version,omitempty"`
+}
+
+func tenantPricingRawConfig(raw json.RawMessage) (string, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return "", nil
+	}
+	if strings.HasPrefix(trimmed, "\"") {
+		var encoded string
+		if err := common.Unmarshal(raw, &encoded); err != nil {
+			return "", err
+		}
+		return encoded, nil
+	}
+	var object map[string]any
+	if err := common.Unmarshal(raw, &object); err != nil {
+		return "", err
+	}
+	encoded, err := common.Marshal(object)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+func upsertTenantPricingEntry(c *gin.Context, targetTenant *model.Tenant, targetTenantID int64, entry tenantPricingEntryPayload, enforceCatalog bool) (gin.H, error) {
+	modelName := strings.TrimSpace(entry.ModelName)
+	if modelName == "" {
+		return nil, model.ErrTenantModelInvalid
+	}
+	if enforceCatalog && targetTenant.Type != model.TenantTypePlatform {
+		if _, rowErr := model.GetTenantModel(targetTenantID, modelName); rowErr != nil {
+			return nil, model.ErrTenantModelNotFound
+		}
+	}
+	var configStr string
+	var configErr error
+	if len(entry.TokenPrices) > 0 {
+		resolved, resolveErr := service.ResolveTenantPrice(c.Request.Context(), service.TenantPriceRequest{
+			TenantID: targetTenantID, ModelName: modelName, ResolveModelName: true,
+		})
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		parsed, ok := model.ParseStructuredTokenExpr(resolved.BillingExpr)
+		if !ok {
+			return nil, model.ErrModelPricePolicyInvalid
+		}
+		newExpr, buildErr := model.BuildStructuredTokenExpr(parsed, entry.TokenPrices)
+		if buildErr != nil {
+			return nil, buildErr
+		}
+		encoded, marshalErr := common.Marshal(map[string]any{
+			"billing_setting.billing_mode": "tiered_expr",
+			"billing_setting.billing_expr": newExpr,
+		})
+		if marshalErr != nil {
+			return nil, model.ErrModelPricePolicyInvalid
+		}
+		configStr = string(encoded)
+	} else {
+		configStr, configErr = tenantPricingRawConfig(entry.PriceConfig)
+		if configErr != nil {
+			return nil, model.ErrModelPricePolicyInvalid
+		}
+	}
+	if _, configErr = model.ParseTenantPriceConfig(configStr); configErr != nil {
+		return nil, model.ErrModelPricePolicyInvalid
+	}
+	row, upsertErr := model.UpsertTenantModelPricing(targetTenantID, modelName, configStr, "", entry.ConstraintVersion)
+	if upsertErr != nil {
+		return nil, upsertErr
+	}
+	return gin.H{
+		"tenant_id":          row.TenantId,
+		"model_name":         row.ModelName,
+		"version":            row.Version,
+		"price_config":       row.PriceConfig,
+		"price_snapshot":     row.PriceSnapshot,
+		"constraint_version": row.ConstraintVersion,
+	}, nil
 }
 
 func UpdateTenantPricing(c *gin.Context) {
-	writeTenantOwnerError(c, model.ErrTenantPricingReadOnly)
+	entryTenantID := tenantEntryID(c)
+	var payload struct {
+		tenantPricingEntryPayload
+		Items []tenantPricingEntryPayload `json:"items"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &payload); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantSettingsPayloadInvalid.Error()))
+		return
+	}
+	entries := payload.Items
+	if len(entries) == 0 {
+		entries = []tenantPricingEntryPayload{payload.tenantPricingEntryPayload}
+	}
+	actorIsRoot := c.GetInt("role") >= common.RoleRootUser
+	entryTenant, err := model.GetTenantById(entryTenantID)
+	if err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+	if entryTenant.Type == model.TenantTypePlatform && !actorIsRoot {
+		writeTenantOwnerError(c, model.ErrTenantBrandRootOnly)
+		return
+	}
+	updated := make([]gin.H, 0, len(entries))
+	for _, entry := range entries {
+		targetTenantID := entryTenantID
+		if entry.TenantID > 0 && entry.TenantID != entryTenantID {
+			if !actorIsRoot || entryTenant.Type != model.TenantTypePlatform {
+				writeTenantOwnerError(c, model.ErrTenantPricingReadOnly)
+				return
+			}
+			targetTenantID = entry.TenantID
+		}
+		targetTenant, tenantErr := model.GetTenantById(targetTenantID)
+		if tenantErr != nil {
+			writeTenantOwnerError(c, tenantErr)
+			return
+		}
+		item, entryErr := upsertTenantPricingEntry(c, targetTenant, targetTenantID, entry, !actorIsRoot)
+		if entryErr != nil {
+			writeTenantOwnerError(c, entryErr)
+			return
+		}
+		updated = append(updated, item)
+	}
+	service.InvalidateTenantPricingCache()
+	common.ApiSuccess(c, gin.H{"items": updated})
+}
+
+func AdminGetTenantPricing(c *gin.Context) {
+	tenantID, ok := parseTenantIDParam(c)
+	if !ok {
+		return
+	}
+	tenant, err := model.GetTenantById(tenantID)
+	if err != nil {
+		writeTenantAdminError(c, err)
+		return
+	}
+	items, err := tenantPricingItems(c, tenant, tenantID)
+	if err != nil {
+		writeTenantOwnerError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"items": items, "quota_per_unit": common.QuotaPerUnit})
+}
+
+func AdminUpdateTenantPricing(c *gin.Context) {
+	tenantID, ok := parseTenantIDParam(c)
+	if !ok {
+		return
+	}
+	tenant, err := model.GetTenantById(tenantID)
+	if err != nil {
+		writeTenantAdminError(c, err)
+		return
+	}
+	var payload struct {
+		tenantPricingEntryPayload
+		Items []tenantPricingEntryPayload `json:"items"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &payload); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrTenantSettingsPayloadInvalid.Error()))
+		return
+	}
+	entries := payload.Items
+	if len(entries) == 0 {
+		entries = []tenantPricingEntryPayload{payload.tenantPricingEntryPayload}
+	}
+	updated := make([]gin.H, 0, len(entries))
+	for _, entry := range entries {
+		item, entryErr := upsertTenantPricingEntry(c, tenant, tenantID, entry, false)
+		if entryErr != nil {
+			writeTenantOwnerError(c, entryErr)
+			return
+		}
+		updated = append(updated, item)
+	}
+	service.InvalidateTenantPricingCache()
+	common.ApiSuccess(c, gin.H{"items": updated})
 }
 
 func GetTenantUsers(c *gin.Context) {

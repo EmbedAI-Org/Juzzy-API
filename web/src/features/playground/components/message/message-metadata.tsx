@@ -60,8 +60,9 @@ export function MessageMetadata(props: MessageMetadataProps) {
   const { t } = useTranslation()
   const messageTime = formatMessageTime(props.message.createdAt)
   const duration = formatDuration(props.message.durationMs, t)
+  const operationId = props.message.operationId
 
-  if (!messageTime && !duration) {
+  if (!messageTime && !duration && !operationId) {
     return null
   }
 
@@ -77,6 +78,14 @@ export function MessageMetadata(props: MessageMetadataProps) {
         <>
           {messageTime && <span aria-hidden='true'>·</span>}
           <span>{t('Response time: {{duration}}', { duration })}</span>
+        </>
+      )}
+      {operationId && (
+        <>
+          {(messageTime || duration) && <span aria-hidden='true'>·</span>}
+          <span title={operationId}>
+            {t('Operation ID')}: {operationId}
+          </span>
         </>
       )}
     </div>

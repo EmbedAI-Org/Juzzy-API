@@ -1665,6 +1665,11 @@ func TestSettle_TokenRecalcFallsBackToCompletionTokens(t *testing.T) {
 			seedChannel(t, channelID)
 
 			task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
+			task.PrivateData.BillingContext = &model.TaskBillingContext{
+				ModelRatio:      1,
+				GroupRatio:      1,
+				OriginModelName: "test-model",
+			}
 			settled := settleTaskBillingOnComplete(
 				context.Background(),
 				&mockAdaptor{},
@@ -1680,4 +1685,30 @@ func TestSettle_TokenRecalcFallsBackToCompletionTokens(t *testing.T) {
 			assert.EqualValues(t, testCase.wantQuota, task.Quota)
 		})
 	}
+}
+
+func TestRecalculateTaskQuotaByTokensLegacyTaskUsesUnifiedResolver(t *testing.T) {
+	previousRatios := ratio_setting.ModelRatio2JSONString()
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"test-model":1}`))
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(previousRatios))
+	})
+
+	truncate(t)
+	const userID, tokenID, channelID = 36, 36, 36
+	seedUser(t, userID, 10_000)
+	seedToken(t, tokenID, userID, "sk-legacy-fallback", 8_000)
+	seedChannel(t, channelID)
+
+	task := makeTask(userID, channelID, 50, tokenID, BillingSourceWallet, 0)
+	task.PrivateData.BillingContext = nil
+
+	settled := settleTaskBillingOnComplete(
+		context.Background(),
+		&mockAdaptor{},
+		task,
+		&relaycommon.TaskInfo{Status: model.TaskStatusSuccess, TotalTokens: 80},
+	)
+	assert.True(t, settled)
+	assert.EqualValues(t, 80, task.Quota)
 }

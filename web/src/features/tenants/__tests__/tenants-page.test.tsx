@@ -19,9 +19,14 @@ const getTenantDetail = vi.fn()
 const createTenantOwner = vi.fn()
 const removeTenantOwner = vi.fn()
 const upsertSettlementRule = vi.fn()
+const getTenantSettlementRules = vi.fn()
+const saveDefaultSettlementRule = vi.fn()
+const publishExclusiveSettlementRule = vi.fn()
+const disableExclusiveSettlementRule = vi.fn()
 const bindTenantDomain = vi.fn()
 const getPlatformTenantBrand = vi.fn()
 const updatePlatformTenantBrand = vi.fn()
+const getAdminRevenueReport = vi.fn()
 
 vi.mock('../api', () => ({
   listTenants: (...args: unknown[]) => listTenants(...args),
@@ -37,13 +42,47 @@ vi.mock('../api', () => ({
   releaseTenantDomain: vi.fn(),
   transferTenantDomain: vi.fn(),
   upsertSettlementRule: (...args: unknown[]) => upsertSettlementRule(...args),
+  getTenantSettlementRules: (...args: unknown[]) =>
+    getTenantSettlementRules(...args),
+  getSettlementRuleOptions: vi.fn(),
+  saveDefaultSettlementRule: (...args: unknown[]) =>
+    saveDefaultSettlementRule(...args),
+  publishExclusiveSettlementRule: (...args: unknown[]) =>
+    publishExclusiveSettlementRule(...args),
+  disableExclusiveSettlementRule: (...args: unknown[]) =>
+    disableExclusiveSettlementRule(...args),
   createTenantOwner: (...args: unknown[]) => createTenantOwner(...args),
   removeTenantOwner: (...args: unknown[]) => removeTenantOwner(...args),
   getPlatformTenantBrand: (...args: unknown[]) =>
     getPlatformTenantBrand(...args),
   updatePlatformTenantBrand: (...args: unknown[]) =>
     updatePlatformTenantBrand(...args),
+  getAdminRevenueReport: (...args: unknown[]) =>
+    getAdminRevenueReport(...args),
+  downloadAdminRevenueReport: vi.fn(),
 }))
+
+const emptyRevenueReport = {
+  scope: { is_root: true, tenant_id: 0, tenant_type: 'platform' },
+  filters: { view: 'events', page: 1, page_size: 20 },
+  summary: {
+    event_count: 0,
+    total_amount_quota: 0,
+    total_consumption_micro_minor: '0',
+    total_commissionable_amount_quota: 0,
+    total_commissionable_micro_minor: '0',
+    share_count: 0,
+    total_share_payable_micro_minor: '0',
+    provider_entry_count: 0,
+    debt_recovery_micro_minor: '0',
+    compensation_cost_micro_minor: '0',
+    total_provider_entry_micro_minor: '0',
+  },
+  items: [],
+  total: 0,
+  page: 1,
+  page_size: 20,
+}
 
 let client: QueryClient
 
@@ -88,6 +127,13 @@ beforeEach(() => {
   getPlatformTenantBrand.mockResolvedValue({
     values: {},
     overrides: {},
+  })
+  getAdminRevenueReport.mockResolvedValue(emptyRevenueReport)
+  getTenantSettlementRules.mockResolvedValue({
+    tenant_id: 2,
+    default_rule: null,
+    exclusive_rules: [],
+    options: { providers: [], models: [], beneficiaries: [] },
   })
   updatePlatformTenantBrand.mockResolvedValue({
     values: {},
@@ -147,81 +193,159 @@ describe('Tenants admin page', () => {
     expect(screen.queryByText('Domains')).toBeNull()
   })
 
-  it('saves a first default settlement rule for a tenant without beneficiaries', async () => {
+  it('adds a beneficiary from the dropdown and saves the default settlement rule', async () => {
     const user = userEvent.setup()
-    upsertSettlementRule.mockResolvedValue({})
+    const platformBeneficiary = {
+      id: 11,
+      type: 'platform',
+      code: 'platform',
+      tenant_id: null,
+      investor_ref: '',
+      status: 'active',
+      created_at: 0,
+    }
+    const centerBeneficiary = {
+      id: 12,
+      type: 'compute_center',
+      code: 'center01',
+      tenant_id: 3,
+      investor_ref: '',
+      status: 'active',
+      created_at: 0,
+    }
+    getTenantSettlementRules
+      .mockResolvedValueOnce({
+        tenant_id: 2,
+        default_rule: null,
+        exclusive_rules: [],
+        options: {
+          providers: [],
+          models: [],
+          beneficiaries: [platformBeneficiary, centerBeneficiary],
+        },
+      })
+      .mockResolvedValue({
+        tenant_id: 2,
+        default_rule: {
+          scope: {
+            id: 10,
+            tenant_id: 2,
+            model_name: null,
+            provider_tenant_id: 2,
+            rule_type: 'default',
+            specificity: 0,
+            status: 'active',
+            scope_key: 'tenant:2:provider:2:default',
+            created_at: 0,
+          },
+          current_rule: {
+            rule: {
+              id: 101,
+              scope_id: 10,
+              valid_from: 1700000000,
+              valid_to: null,
+              version: 1,
+              status: 'active',
+              created_at: 0,
+            },
+            items: [
+              {
+                id: 1,
+                rule_id: 101,
+                beneficiary_id: 11,
+                ratio_bps: 10000,
+                sort_order: 0,
+                created_at: 0,
+              },
+            ],
+            beneficiaries: [],
+          },
+          history: [],
+        },
+        exclusive_rules: [],
+        options: {
+          providers: [],
+          models: [],
+          beneficiaries: [platformBeneficiary, centerBeneficiary],
+        },
+      })
+    saveDefaultSettlementRule.mockResolvedValue({})
     renderTenants()
     await user.click(await screen.findByText('Acme'))
-    const codeInput = await screen.findByLabelText('Beneficiary code')
-    await user.type(codeInput, 'platform')
+    await screen.findByText('Settlement Rules')
+    await user.click(screen.getByRole('button', { name: 'Add beneficiary' }))
+    await user.click(screen.getByRole('combobox', { name: 'Beneficiary' }))
+    await user.click(
+      await screen.findByRole('option', { name: /Platform · platform/ })
+    )
     const ratioInput = screen.getByLabelText('Ratio (bps)')
     await user.clear(ratioInput)
     await user.type(ratioInput, '10000')
     await user.click(
-      screen.getByRole('button', { name: 'Save settlement rule' })
+      screen.getByRole('button', { name: 'Save default rule' })
     )
     await waitFor(() =>
-      expect(upsertSettlementRule).toHaveBeenCalledWith(2, {
-        items: [{ type: 'platform', code: 'platform', ratio_bps: 10000 }],
+      expect(saveDefaultSettlementRule).toHaveBeenCalledWith(2, {
+        items: [{ beneficiary_id: 11, ratio_bps: 10000 }],
       })
+    )
+    await waitFor(() =>
+      expect(getTenantSettlementRules).toHaveBeenCalledTimes(2)
     )
   })
 
   it('removes a saved beneficiary and saves the remaining ratios', async () => {
     const user = userEvent.setup()
-    upsertSettlementRule.mockResolvedValue({})
-    getTenantDetail.mockResolvedValue({
-      tenant: {
-        id: 2,
-        code: 'acme',
-        type: 'distributor',
-        name: 'Acme',
-        platform_name: 'Acme',
-        logo_url: '',
-        status: 0,
-        active_domain_id: null,
-        active_api_domain_id: null,
-        brand_config: '',
-        created_at: 0,
-        updated_at: 0,
-      },
-      domains: [],
-      members: [],
+    getTenantSettlementRules.mockResolvedValue({
+      tenant_id: 2,
       default_rule: {
         scope: {
-          id: 1,
+          id: 10,
           tenant_id: 2,
+          model_name: null,
+          provider_tenant_id: 2,
           rule_type: 'default',
+          specificity: 0,
+          status: 'active',
           scope_key: 'tenant:2:provider:2:default',
-          status: 'active',
-        },
-        rule: {
-          id: 5,
-          scope_id: 1,
-          valid_from: 0,
-          valid_to: null,
-          version: 1,
-          status: 'active',
           created_at: 0,
         },
-        items: [
-          {
-            id: 1,
-            rule_id: 5,
-            beneficiary_id: 11,
-            ratio_bps: 5000,
-            sort_order: 0,
+        current_rule: {
+          rule: {
+            id: 101,
+            scope_id: 10,
+            valid_from: 1700000000,
+            valid_to: null,
+            version: 2,
+            status: 'active',
             created_at: 0,
           },
-          {
-            id: 2,
-            rule_id: 5,
-            beneficiary_id: 12,
-            ratio_bps: 5000,
-            sort_order: 1,
-            created_at: 0,
-          },
-        ],
+          items: [
+            {
+              id: 1,
+              rule_id: 101,
+              beneficiary_id: 11,
+              ratio_bps: 5000,
+              sort_order: 0,
+              created_at: 0,
+            },
+            {
+              id: 2,
+              rule_id: 101,
+              beneficiary_id: 12,
+              ratio_bps: 5000,
+              sort_order: 1,
+              created_at: 0,
+            },
+          ],
+          beneficiaries: [],
+        },
+        history: [],
+      },
+      exclusive_rules: [],
+      options: {
+        providers: [],
+        models: [],
         beneficiaries: [
           {
             id: 11,
@@ -244,21 +368,28 @@ describe('Tenants admin page', () => {
         ],
       },
     })
+    saveDefaultSettlementRule.mockResolvedValue({})
     renderTenants()
     await user.click(await screen.findByText('Acme'))
-    await screen.findByText(/supply01/)
-    await user.click(screen.getByRole('button', { name: 'Remove supply01' }))
+    const supplyText = await screen.findByText(/supply01/)
+    const row = supplyText.closest('.flex-wrap')
+    expect(row).not.toBeNull()
+    if (!row) return
+    await user.click(within(row as HTMLElement).getByRole('button', { name: 'Remove' }))
     expect(screen.queryByText(/supply01/)).toBeNull()
-    const ratioInput = screen.getByLabelText('Ratio (bps) platform')
+    const ratioInput = screen.getByLabelText('Ratio (bps)')
     await user.clear(ratioInput)
     await user.type(ratioInput, '10000')
     await user.click(
-      screen.getByRole('button', { name: 'Save settlement rule' })
+      screen.getByRole('button', { name: 'Save default rule' })
     )
     await waitFor(() =>
-      expect(upsertSettlementRule).toHaveBeenCalledWith(2, {
+      expect(saveDefaultSettlementRule).toHaveBeenCalledWith(2, {
         items: [{ beneficiary_id: 11, ratio_bps: 10000 }],
       })
+    )
+    await waitFor(() =>
+      expect(getTenantSettlementRules).toHaveBeenCalledTimes(2)
     )
   })
 

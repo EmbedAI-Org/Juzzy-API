@@ -114,7 +114,7 @@ func ResolveLegacyBillingDetails(name string, effective, configured PricingValue
 		return details
 	}
 	details.AudioInputPrice, details.AudioOutputPrice = &inPrice, &outPrice
-	details.AudioTextBranches = effective["CacheRatio"] != float64(1) || effective["ImageRatio"] != float64(1) || ResolveCacheWriteMode(name, configured) != CacheWriteNone
+	details.AudioTextBranches = pricingValuesFloat(effective, "CacheRatio", ratio_setting.DefaultCacheRatio) != float64(1) || pricingValuesFloat(effective, "ImageRatio", ratio_setting.DefaultImageRatio) != float64(1) || ResolveCacheWriteMode(name, configured) != CacheWriteNone
 	return details
 }
 
@@ -250,7 +250,7 @@ func PreviewModelPricingConversion(name string, draft PricingValues) (*ModelPric
 		}
 		if channel.Status == common.ChannelStatusEnabled && channel.Type == constant.ChannelTypeOpenRouter && strings.Contains(strings.ToLower(name), "claude") && !fixedPrice {
 			defaultRatio, hasDefault := ratio_setting.GetDefaultModelRatioMap()[name]
-			if hasDefault && effective["ModelRatio"] == defaultRatio && effective["CreateCacheRatio"] != float64(1) {
+			if hasDefault && effective["ModelRatio"] == defaultRatio && pricingValuesFloat(effective, "CreateCacheRatio", ratio_setting.DefaultCreateCacheRatio) != float64(1) {
 				return &ModelPricingConversion{UnsupportedReason: "This OpenRouter Claude price derives cache-write usage from upstream cost and must be converted manually."}, nil
 			}
 		}
@@ -343,7 +343,7 @@ func PreviewModelPricingConversion(name string, draft PricingValues) (*ModelPric
 		if ordinaryAudio && preview.CacheWriteMode != CacheWriteNone {
 			preview.BillingDetails.AudioTextBranches = true
 		}
-		mergeCacheRead := base.IsZero() || preview.CacheWriteMode == CacheWriteNone && effective["ImageRatio"].(float64) == 1 && (preview.BillingDetails.AudioInputPrice == nil || ordinaryAudio)
+		mergeCacheRead := base.IsZero() || preview.CacheWriteMode == CacheWriteNone && pricingValuesFloat(effective, "ImageRatio", ratio_setting.DefaultImageRatio) == 1 && (preview.BillingDetails.AudioInputPrice == nil || ordinaryAudio)
 		var expressionBody strings.Builder
 		expressionBody.WriteString(`tier("base", p * `)
 		expressionBody.WriteString(base.String())
@@ -369,7 +369,16 @@ func PreviewModelPricingConversion(name string, draft PricingValues) (*ModelPric
 				lane.variable == "cc12h" && preview.CacheWriteMode != CacheWriteOpenAITTL {
 				continue
 			}
-			multiplier := effective[lane.key].(float64)
+			fallbackRatio := float64(1)
+			switch lane.key {
+			case "CacheRatio":
+				fallbackRatio = ratio_setting.DefaultCacheRatio
+			case "CreateCacheRatio":
+				fallbackRatio = ratio_setting.DefaultCreateCacheRatio
+			case "ImageRatio":
+				fallbackRatio = ratio_setting.DefaultImageRatio
+			}
+			multiplier := pricingValuesFloat(effective, lane.key, fallbackRatio)
 			// Same-price input categories stay in p. Keep distinct prices,
 			// including explicit zero, as independently priced terms.
 			if (lane.variable == "img" || lane.variable == "cr" && mergeCacheRead) && multiplier == 1 {

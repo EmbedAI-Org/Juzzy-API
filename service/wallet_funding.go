@@ -1,9 +1,9 @@
 package service
 
 import (
-	"encoding/json"
 	"errors"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"gorm.io/gorm"
 )
@@ -22,6 +22,9 @@ func CreditWalletWithLot(req model.CreditWalletLotRequest) (*model.CreditWalletL
 	}
 	if result != nil && !result.IdempotentReplay && result.WalletQuotaAdded > 0 {
 		model.SyncUserQuotaCacheDelta(req.UserId, result.WalletQuotaAdded, "wallet lot credit/refund")
+	}
+	if result != nil && model.BillingOperationsAvailable() {
+		_, _ = RunBillingProjectionPass(50)
 	}
 	return result, nil
 }
@@ -59,6 +62,9 @@ func RefundWalletLots(req model.RefundWalletLotsRequest) (*model.RefundWalletLot
 	if result != nil && !result.IdempotentReplay && result.WalletQuotaAdded > 0 {
 		model.SyncUserQuotaCacheDelta(req.UserId, result.WalletQuotaAdded, "wallet lot credit/refund")
 	}
+	if result != nil && model.BillingOperationsAvailable() {
+		_, _ = RunBillingProjectionPass(50)
+	}
 	return result, nil
 }
 
@@ -78,7 +84,7 @@ func ReceivePaymentCreditWithHoldGuard(req model.CreditWalletLotRequest, eventTy
 	if errors.Is(err, model.ErrWalletProjectionMismatch) {
 		_, _ = model.ReconcileWalletProjection(req.TenantId, req.UserId)
 	}
-	payloadBytes, _ := json.Marshal(model.WalletPendingReplayPayload{
+	payloadBytes, _ := common.Marshal(model.WalletPendingReplayPayload{
 		SourceKey:   req.SourceKey,
 		OperationId: req.OperationId,
 		RepayDebt:   req.RepayDebt,
@@ -121,7 +127,7 @@ func ReceiveRefundWithHoldGuard(req model.RefundWalletLotsRequest, idempotencyKe
 	for _, a := range req.Allocations {
 		totalQuota += a.Quota
 	}
-	payloadBytes, _ := json.Marshal(model.WalletPendingReplayPayload{
+	payloadBytes, _ := common.Marshal(model.WalletPendingReplayPayload{
 		OperationId: req.OperationId,
 		Allocations: req.Allocations,
 		RepayDebt:   req.RepayDebt,

@@ -49,6 +49,7 @@ var tenantTranslatedErrors = []error{
 	common.ErrPasswordLegacyLimit,
 	model.ErrSettlementRuleInvalid,
 	model.ErrSettlementRuleContinuity,
+	model.ErrSettlementRuleScopeIdentityLocked,
 	model.ErrTenantOwnerRequired,
 	model.ErrTenantDefaultRuleRequired,
 	model.ErrTenantAlreadyEnabled,

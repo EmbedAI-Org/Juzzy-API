@@ -154,6 +154,9 @@ func InitPlatformData() error {
 		if err := initPlatformBeneficiaryAndRule(tx, tenant.Id); err != nil {
 			return err
 		}
+		if err := ensureTenantBeneficiariesTx(tx); err != nil {
+			return err
+		}
 		if err := initPlatformCurrency(tx); err != nil {
 			return err
 		}
@@ -261,7 +264,6 @@ func initPlatformBeneficiaryAndRule(tx *gorm.DB, tenantID int64) error {
 func initPlatformCurrency(tx *gorm.DB) error {
 	options := []Option{
 		{Key: "general_setting.quota_display_type", Value: operation_setting.QuotaDisplayTypeCNY},
-		{Key: "USDExchangeRate", Value: "1"},
 	}
 	for _, option := range options {
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoNothing: true}).Create(&option).Error; err != nil {

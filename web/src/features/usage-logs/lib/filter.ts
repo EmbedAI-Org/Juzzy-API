@@ -58,6 +58,9 @@ export function buildSearchParams(
         ...(commonFilters.upstreamRequestId && {
           upstreamRequestId: commonFilters.upstreamRequestId,
         }),
+        ...(commonFilters.clientSource && {
+          clientSource: commonFilters.clientSource,
+        }),
       }
     }
     case 'drawing': {

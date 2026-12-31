@@ -7,6 +7,15 @@ import { TenantModelsAdmin } from '../components/tenant-models-admin'
 const listTenants = vi.fn()
 const getAdminTenantModels = vi.fn()
 
+const getAdminTenantPricing = vi.fn()
+vi.mock('@/features/tenants/pricing-api', () => ({
+  getAdminTenantPricing: (...args: unknown[]) =>
+    getAdminTenantPricing(...args),
+  updateAdminTenantPricing: vi.fn(),
+  getTenantPricing: vi.fn(),
+  updateTenantPricing: vi.fn(),
+}))
+
 vi.mock('@/features/tenants/api', () => ({
   listTenants: (...args: unknown[]) => listTenants(...args),
   getAdminTenantModels: (...args: unknown[]) => getAdminTenantModels(...args),
@@ -29,6 +38,7 @@ afterEach(() => {
 
 describe('TenantModelsAdmin', () => {
   it('selects a tenant and loads its model catalog for root', async () => {
+    getAdminTenantPricing.mockResolvedValue({ items: [], quota_per_unit: 500000 })
     listTenants.mockResolvedValue([
       { id: 7, code: 'acme', name: 'Acme', type: 'distributor' },
     ])

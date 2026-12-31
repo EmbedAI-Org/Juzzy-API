@@ -34,11 +34,13 @@ type ModelPricingChange struct {
 
 type ModelPricingEntry struct {
 	ModelPricingDescription
-	PluginVariants []ModelPricingPluginVariant          `json:"plugin_variants,omitempty"`
-	ModelName      string                               `json:"model_name"`
-	Version        string                               `json:"version"`
-	Configured     PricingValues                        `json:"configured"`
-	UsageSchema    map[string]jsplugin.UsageFieldSchema `json:"usage_schema,omitempty"`
+	PluginVariants   []ModelPricingPluginVariant          `json:"plugin_variants,omitempty"`
+	ModelName        string                               `json:"model_name"`
+	Version          string                               `json:"version"`
+	Configured       PricingValues                        `json:"configured"`
+	UsageSchema      map[string]jsplugin.UsageFieldSchema `json:"usage_schema,omitempty"`
+	TokenPriceBounds []ModelTokenPricePolicy              `json:"token_price_bounds,omitempty"`
+	UnifiedSalePrice *ModelUnifiedSalePriceStatus         `json:"unified_sale_price,omitempty"`
 }
 
 type ModelPricingPluginVariant struct {
@@ -78,6 +80,19 @@ func IsModelPricingOption(key string) bool {
 	return slices.Contains(modelPricingOptionKeys, key)
 }
 
+// optionKeyColWithDB returns the quoted key column for a database connection.
+// Tests may open a connection without running InitDB, so fall back to the
+// dialector name when the package-level column cache is empty.
+func optionKeyColWithDB(db *gorm.DB) string {
+	if commonKeyCol != "" {
+		return commonKeyCol
+	}
+	if db != nil && db.Dialector != nil && db.Dialector.Name() == "postgres" {
+		return `"key"`
+	}
+	return "`key`"
+}
+
 func ModelPricingVersion(values PricingValues) string {
 	encoded, _ := common.Marshal(values)
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
@@ -98,7 +113,8 @@ func defaultPricingMaps() map[string]map[string]any {
 
 func readModelPricingMaps(db *gorm.DB) (map[string]map[string]any, map[string]bool, []string, error) {
 	var rows []Option
-	if err := db.Where(commonKeyCol+" IN ?", modelPricingOptionKeys).Find(&rows).Error; err != nil {
+	keyCol := optionKeyColWithDB(db)
+	if err := db.Where(keyCol+" IN ?", modelPricingOptionKeys).Order(keyCol + " ASC").Find(&rows).Error; err != nil {
 		return nil, nil, nil, err
 	}
 	values := defaultPricingMaps()
@@ -171,6 +187,18 @@ func replaceModelPricing(values map[string]map[string]any, name string, draft Pr
 }
 
 func effectiveModelPricing(values map[string]map[string]any, name string) PricingValues {
+	return resolveModelPricing(values, name, true)
+}
+
+// explicitModelPricing returns a model's configured pricing values without
+// injecting fallback CacheRatio/CreateCacheRatio/ImageRatio defaults, so
+// static token price bound derivation only checks explicitly configured
+// optional ratios alongside required prompt/completion ratios.
+func explicitModelPricing(values map[string]map[string]any, name string) PricingValues {
+	return resolveModelPricing(values, name, false)
+}
+
+func resolveModelPricing(values map[string]map[string]any, name string, withOptionalDefaults bool) PricingValues {
 	result := modelPricingValues(values, name)
 	// Legacy wildcard aliases are resolved by the same normalization as relay.
 	alias := ratio_setting.FormatMatchingModelName(name)
@@ -210,13 +238,15 @@ func effectiveModelPricing(values map[string]map[string]any, name string) Pricin
 		configuredCompletion = &ratio
 	}
 	result["CompletionRatio"] = ratio_setting.ResolveCompletionRatio(name, configuredCompletion).Ratio
-	for key, fallback := range map[string]float64{
-		"CacheRatio":       ratio_setting.DefaultCacheRatio,
-		"CreateCacheRatio": ratio_setting.DefaultCreateCacheRatio,
-		"ImageRatio":       ratio_setting.DefaultImageRatio,
-	} {
-		if _, exists := result[key]; !exists {
-			result[key] = fallback
+	if withOptionalDefaults {
+		for key, fallback := range map[string]float64{
+			"CacheRatio":       ratio_setting.DefaultCacheRatio,
+			"CreateCacheRatio": ratio_setting.DefaultCreateCacheRatio,
+			"ImageRatio":       ratio_setting.DefaultImageRatio,
+		} {
+			if _, exists := result[key]; !exists {
+				result[key] = fallback
+			}
 		}
 	}
 	return result
@@ -280,6 +310,10 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 			ModelPricingDescription: ModelPricingDescription{Effective: effectiveModelPricing(values, name)}}
 		entry.CacheWriteMode = ResolveCacheWriteMode(name, configured)
 		entry.BillingDetails = ResolveLegacyBillingDetails(name, entry.Effective, configured)
+		if policies, policyErr := ListModelTokenPricePolicies(name); policyErr == nil {
+			entry.TokenPriceBounds = policies
+		}
+		entry.UnifiedSalePrice = CheckDistributorUnifiedSalePrice(name)
 		if plugin, ok := generation.GetByModel(name); ok {
 			entry.UsageSchema, _ = plugin.Meta.UsageForModel(name)
 		} else if target, ok := ResolveTaskModelAlias(generation, name); ok {
@@ -641,7 +675,11 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 			return ErrModelPricingConflict
 		}
 	}
-	return mutateModelPricingOptions(func(_ *gorm.DB, values map[string]map[string]any) error {
+	names := make([]string, 0, len(changes))
+	for _, change := range changes {
+		names = append(names, change.ModelName)
+	}
+	return mutateModelPricingOptions(func(tx *gorm.DB, values map[string]map[string]any) error {
 		defaults := defaultPricingMaps()
 		for _, change := range changes {
 			previous := modelPricingValues(values, change.ModelName)
@@ -657,14 +695,25 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 			}
 			replaceModelPricing(values, change.ModelName, pricing)
 		}
+		if err := lockModelPricingMutationRowsTx(tx, names...); err != nil {
+			return err
+		}
+		for _, change := range changes {
+			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, change.ModelName, explicitModelPricing(values, change.ModelName), modelUsageSchemaForPricing(change.ModelName)); err != nil {
+				return err
+			}
+		}
 		return nil
+	}, func(tx *gorm.DB) error {
+		return RevalidateDistributorUnifiedSalePriceTx(tx, names...)
 	})
 }
 
 // UpdateModelPricingOptions keeps legacy single-option callers on the same
 // locking, validation and transaction path as the model-level API.
 func UpdateModelPricingOptions(updates map[string]string) error {
-	return mutateModelPricingOptions(func(_ *gorm.DB, values map[string]map[string]any) error {
+	var lockedNames []string
+	return mutateModelPricingOptions(func(tx *gorm.DB, values map[string]map[string]any) error {
 		previous := maps.Clone(values)
 		names := make(map[string]bool)
 		for key, raw := range updates {
@@ -697,13 +746,28 @@ func UpdateModelPricingOptions(updates map[string]string) error {
 				return err
 			}
 		}
+		lockedNames = make([]string, 0, len(names))
+		for name := range names {
+			lockedNames = append(lockedNames, name)
+		}
+		if err := lockModelPricingMutationRowsTx(tx, lockedNames...); err != nil {
+			return err
+		}
+		for name := range names {
+			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, name, explicitModelPricing(values, name), modelUsageSchemaForPricing(name)); err != nil {
+				return err
+			}
+		}
 		return nil
+	}, func(tx *gorm.DB) error {
+		return RevalidateDistributorUnifiedSalePriceTx(tx, lockedNames...)
 	})
 }
 
-func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any) error) error {
+func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any) error, afterPersist ...func(*gorm.DB) error) error {
 	modelPricingMutationMu.Lock()
 	defer modelPricingMutationMu.Unlock()
+	WarmTaskAliasView()
 	var committed map[string]map[string]any
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		values, existing, duplicated, err := readModelPricingMaps(lockForUpdate(tx))
@@ -735,9 +799,20 @@ func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any) 
 			if err != nil {
 				return err
 			}
-			if err := tx.Model(&Option{}).Where(commonKeyCol+" = ?", key).Update("value", string(encoded)).Error; err != nil {
+			if err := tx.Model(&Option{}).Where(optionKeyColWithDB(tx)+" = ?", key).Update("value", string(encoded)).Error; err != nil {
 				return err
 			}
+		}
+		for _, fn := range afterPersist {
+			if fn == nil {
+				continue
+			}
+			if err := fn(tx); err != nil {
+				return err
+			}
+		}
+		if err := bumpSyncTopic(tx, SyncTopicTenantPricing); err != nil {
+			return err
 		}
 		committed = values
 		return nil

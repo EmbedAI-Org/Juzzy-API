@@ -39,6 +39,14 @@ type PriceData struct {
 	Quota                 int64 // 按次计费的最终额度（MJ / Task）
 	QuotaToPreConsume     int64 // 按量计费的预消耗额度
 	GroupRatioInfo        GroupRatioInfo
+
+	// Frozen CNY pricing metadata written by the unified tenant price resolver.
+	BillingMode             string `json:"billing_mode,omitempty"`
+	BillingExpr             string `json:"billing_expr,omitempty"`
+	PricingVersion          string `json:"pricing_version,omitempty"`
+	TokenPricePolicyVersion string `json:"token_price_policy_version,omitempty"`
+	QuotaPerUnit            int64  `json:"quota_per_unit,omitempty"`
+	PricingEvaluatedAt      int64  `json:"pricing_evaluated_at,omitempty"`
 }
 
 func (p *PriceData) AddOtherRatio(key string, ratio float64) {

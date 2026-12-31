@@ -93,8 +93,6 @@ func InitOptionMap() {
 	common.OptionMap["CustomCallbackAddress"] = ""
 	common.OptionMap["EpayId"] = ""
 	common.OptionMap["EpayKey"] = ""
-	common.OptionMap["Price"] = strconv.FormatFloat(operation_setting.Price, 'f', -1, 64)
-	common.OptionMap["USDExchangeRate"] = strconv.FormatFloat(operation_setting.USDExchangeRate, 'f', -1, 64)
 	common.OptionMap["MinTopUp"] = strconv.Itoa(operation_setting.MinTopUp)
 	common.OptionMap["WaffoEnabled"] = strconv.FormatBool(setting.WaffoEnabled)
 	common.OptionMap["WaffoApiKey"] = setting.WaffoApiKey
@@ -225,6 +223,9 @@ func SyncOptions(frequency int) {
 func isRetiredOptionKey(key string) bool {
 	switch key {
 	case "Chats", "QuotaForNewUser", "QuotaForInviter", "QuotaForInvitee",
+		"USDExchangeRate",
+		"general_setting.custom_currency_symbol",
+		"general_setting.custom_currency_exchange_rate",
 		"StripeApiSecret", "StripeWebhookSecret", "StripePriceId", "StripeUnitPrice", "StripeMinTopUp", "StripePromotionCodesEnabled",
 		"CreemApiKey", "CreemProducts", "CreemTestMode", "CreemWebhookSecret",
 		"WaffoSubscriptionReturnUrl",
@@ -291,6 +292,70 @@ func validateOptionValue(key string, value string) error {
 	return nil
 }
 
+type optionMapPreviousValue struct {
+	value   string
+	existed bool
+}
+
+func captureOptionMapPreviousValue(key string) optionMapPreviousValue {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	value, exists := common.OptionMap[key]
+	return optionMapPreviousValue{value: value, existed: exists}
+}
+
+func restoreOptionMapPreviousValue(key string, previous optionMapPreviousValue) {
+	if previous.existed {
+		_ = updateOptionMap(key, previous.value)
+		return
+	}
+	switch key {
+	case "TaskPluginEnabled":
+		constant.TaskPluginEnabled = false
+		jsplugin.DefaultRegistry.SetEnabled(false)
+	case setting.TaskPluginDisabledFactoryKeysKey:
+		jsplugin.DefaultRegistry.SetDisabledFactoryKeys(nil)
+	}
+	common.OptionMapRWMutex.Lock()
+	delete(common.OptionMap, key)
+	common.OptionMapRWMutex.Unlock()
+}
+
+func updateValidatedPricingOption(key, value string) error {
+	if err := validateOptionValue(key, value); err != nil {
+		return err
+	}
+	previous := captureOptionMapPreviousValue(key)
+	previousGroupRatio := ratio_setting.GroupRatio2JSONString()
+	previousGroupGroupRatio := ratio_setting.GroupGroupRatio2JSONString()
+	WarmTaskAliasView()
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockAllPricingMutationRowsTx(tx); err != nil {
+			return err
+		}
+		option := Option{Key: key}
+		if err := tx.FirstOrCreate(&option, Option{Key: key}).Error; err != nil {
+			return err
+		}
+		option.Value = value
+		if err := tx.Save(&option).Error; err != nil {
+			return err
+		}
+		if err := updateOptionMap(key, value); err != nil {
+			return err
+		}
+		return RevalidateAllPricingInputsTx(tx)
+	})
+	if err != nil {
+		restoreOptionMapPreviousValue(key, previous)
+		_ = ratio_setting.UpdateGroupRatioByJSONString(previousGroupRatio)
+		_ = ratio_setting.UpdateGroupGroupRatioByJSONString(previousGroupGroupRatio)
+		return err
+	}
+	BumpSyncTopic(SyncTopicOptions)
+	return nil
+}
+
 func UpdateOption(key string, value string) error {
 	if IsRequestPolicyOption(key) {
 		return UpdateRequestPolicyOptions(map[string]string{key: value})
@@ -301,6 +366,9 @@ func UpdateOption(key string, value string) error {
 	}
 	if IsModelPricingOption(key) {
 		return UpdateModelPricingOptions(map[string]string{key: value})
+	}
+	if isPricingMultiplierOption(key) || isPluginRegistryOption(key) {
+		return updateValidatedPricingOption(key, value)
 	}
 	if err := validateOptionValue(key, value); err != nil {
 		return err
@@ -321,6 +389,20 @@ func UpdateOption(key string, value string) error {
 	return updateOptionMap(key, value)
 }
 
+func isPluginRegistryOption(key string) bool {
+	return key == "TaskPluginEnabled" || key == setting.TaskPluginDisabledFactoryKeysKey
+}
+
+func isPricingMultiplierOption(key string) bool {
+	switch key {
+	case "GroupRatio", "GroupGroupRatio",
+		"group_ratio_setting.group_ratio", "group_ratio_setting.group_group_ratio":
+		return true
+	default:
+		return false
+	}
+}
+
 // UpdateOptionsBulk persists multiple key/value pairs in a single database
 // transaction, then dispatches them through updateOptionMap in one pass. If
 // any DB write fails the whole transaction rolls back and no in-memory state
@@ -329,6 +411,23 @@ func UpdateOption(key string, value string) error {
 func UpdateOptionsBulk(values map[string]string) error {
 	if len(values) == 0 {
 		return nil
+	}
+	needsPricingValidation := false
+	for key := range values {
+		if isPricingMultiplierOption(key) || isPluginRegistryOption(key) {
+			needsPricingValidation = true
+			break
+		}
+	}
+	previousPricingValues := make(map[string]optionMapPreviousValue)
+	previousGroupRatio := ratio_setting.GroupRatio2JSONString()
+	previousGroupGroupRatio := ratio_setting.GroupGroupRatio2JSONString()
+	if needsPricingValidation {
+		for key := range values {
+			if isPricingMultiplierOption(key) || isPluginRegistryOption(key) {
+				previousPricingValues[key] = captureOptionMapPreviousValue(key)
+			}
+		}
 	}
 	for key := range values {
 		if IsPasskeyDomainOption(key) {
@@ -361,7 +460,13 @@ func UpdateOptionsBulk(values map[string]string) error {
 		}
 	}
 
+	WarmTaskAliasView()
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		if needsPricingValidation {
+			if err := lockAllPricingMutationRowsTx(tx); err != nil {
+				return err
+			}
+		}
 		for k, v := range values {
 			option := Option{Key: k}
 			if err := tx.FirstOrCreate(&option, Option{Key: k}).Error; err != nil {
@@ -372,13 +477,32 @@ func UpdateOptionsBulk(values map[string]string) error {
 				return err
 			}
 		}
+		if needsPricingValidation {
+			for k, v := range values {
+				if !isPricingMultiplierOption(k) && !isPluginRegistryOption(k) {
+					continue
+				}
+				if err := updateOptionMap(k, v); err != nil {
+					return err
+				}
+			}
+			return RevalidateAllPricingInputsTx(tx)
+		}
 		return nil
 	})
 	if err != nil {
+		for key, previous := range previousPricingValues {
+			restoreOptionMapPreviousValue(key, previous)
+		}
+		_ = ratio_setting.UpdateGroupRatioByJSONString(previousGroupRatio)
+		_ = ratio_setting.UpdateGroupGroupRatioByJSONString(previousGroupGroupRatio)
 		return err
 	}
 	BumpSyncTopic(SyncTopicOptions)
 	for k, v := range values {
+		if needsPricingValidation && (isPricingMultiplierOption(k) || isPluginRegistryOption(k)) {
+			continue
+		}
 		if err := updateOptionMap(k, v); err != nil {
 			return err
 		}
@@ -454,10 +578,10 @@ func updateOptionMap(key string, value string) (err error) {
 			common.LogConsumeEnabled = boolValue
 		case "DisplayInCurrencyEnabled":
 			// 兼容旧字段：同步到新配置 general_setting.quota_display_type（运行时生效）
-			// true -> USD, false -> TOKENS
-			newVal := "USD"
+			// true -> CNY, false -> TOKENS
+			newVal := operation_setting.QuotaDisplayTypeCNY
 			if !boolValue {
-				newVal = "TOKENS"
+				newVal = operation_setting.QuotaDisplayTypeTokens
 			}
 			if cfg := config.GlobalConfig.Get("general_setting"); cfg != nil {
 				_ = config.UpdateConfigFromMap(cfg, map[string]string{"quota_display_type": newVal})
@@ -544,10 +668,6 @@ func updateOptionMap(key string, value string) (err error) {
 		operation_setting.EpayId = value
 	case "EpayKey":
 		operation_setting.EpayKey = value
-	case "Price":
-		operation_setting.Price, _ = strconv.ParseFloat(value, 64)
-	case "USDExchangeRate":
-		operation_setting.USDExchangeRate, _ = strconv.ParseFloat(value, 64)
 	case "MinTopUp":
 		operation_setting.MinTopUp, _ = strconv.Atoi(value)
 	case "WaffoEnabled":
