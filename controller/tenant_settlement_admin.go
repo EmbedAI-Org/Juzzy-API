@@ -23,7 +23,8 @@ func writeSettlementRuleAdminError(c *gin.Context, err error) {
 		common.ApiErrorStatus(c, http.StatusNotFound, tenantErrorMessage(err))
 	case errors.Is(err, model.ErrSettlementRuleInvalid),
 		errors.Is(err, model.ErrSettlementRuleProviderInvalid),
-		errors.Is(err, model.ErrSettlementRuleContinuity):
+		errors.Is(err, model.ErrSettlementRuleContinuity),
+		errors.Is(err, model.ErrSettlementRuleScopeIdentityLocked):
 		common.ApiErrorStatus(c, http.StatusBadRequest, tenantErrorMessage(err))
 	default:
 		writeTenantAdminError(c, err)

@@ -11,9 +11,10 @@ import (
 )
 
 var (
-	ErrSettlementRuleScopeNotFound  = errors.New("settlement rule scope not found")
-	ErrSettlementRuleProviderInvalid = errors.New("settlement rule provider tenant must be an enabled tenant")
-	ErrSettlementRuleCoverageBroken  = errors.New("disabling settlement rule would leave active model sources without rule coverage")
+	ErrSettlementRuleScopeNotFound       = errors.New("settlement rule scope not found")
+	ErrSettlementRuleScopeIdentityLocked = errors.New("settlement rule scope identity cannot be changed; create a new scope instead")
+	ErrSettlementRuleProviderInvalid     = errors.New("settlement rule provider tenant must be an enabled tenant")
+	ErrSettlementRuleCoverageBroken      = errors.New("disabling settlement rule would leave active model sources without rule coverage")
 )
 
 type SettlementRuleCoverageError struct {
@@ -48,12 +49,12 @@ type SettlementRuleVersionDetail struct {
 }
 
 type ExclusiveSettlementRuleView struct {
-	Scope            TenantSettlementScope         `json:"scope"`
-	ProviderCode     string                        `json:"provider_code,omitempty"`
-	ProviderName     string                        `json:"provider_name,omitempty"`
-	ProviderType     string                        `json:"provider_type,omitempty"`
-	CurrentRule      *SettlementRuleVersionDetail  `json:"current_rule,omitempty"`
-	History          []SettlementRuleVersionDetail `json:"history"`
+	Scope        TenantSettlementScope         `json:"scope"`
+	ProviderCode string                        `json:"provider_code,omitempty"`
+	ProviderName string                        `json:"provider_name,omitempty"`
+	ProviderType string                        `json:"provider_type,omitempty"`
+	CurrentRule  *SettlementRuleVersionDetail  `json:"current_rule,omitempty"`
+	History      []SettlementRuleVersionDetail `json:"history"`
 }
 
 type DefaultSettlementRuleAdminView struct {
@@ -63,10 +64,10 @@ type DefaultSettlementRuleAdminView struct {
 }
 
 type TenantSettlementRulesResponse struct {
-	TenantId       int64                          `json:"tenant_id"`
+	TenantId       int64                           `json:"tenant_id"`
 	DefaultRule    *DefaultSettlementRuleAdminView `json:"default_rule,omitempty"`
-	ExclusiveRules []ExclusiveSettlementRuleView  `json:"exclusive_rules"`
-	Options        SettlementRuleOptions          `json:"options"`
+	ExclusiveRules []ExclusiveSettlementRuleView   `json:"exclusive_rules"`
+	Options        SettlementRuleOptions           `json:"options"`
 }
 
 type ExclusiveSettlementRuleItemInput struct {
@@ -75,6 +76,7 @@ type ExclusiveSettlementRuleItemInput struct {
 }
 
 type PublishExclusiveSettlementRuleInput struct {
+	ScopeID          int64                              `json:"scope_id,omitempty"`
 	ProviderTenantID int64                              `json:"provider_tenant_id"`
 	ModelName        string                             `json:"model_name"`
 	Items            []ExclusiveSettlementRuleItemInput `json:"items"`
@@ -86,6 +88,31 @@ func exclusiveSettlementScopeKey(tenantID int64, modelName string, providerTenan
 		return fmt.Sprintf("tenant:%d:provider:%d", tenantID, providerTenantID), TenantSettlementScopeModelProvider, 1
 	}
 	return fmt.Sprintf("tenant:%d:model:%s:provider:%d", tenantID, modelName, providerTenantID), TenantSettlementScopeModelProvider, 2
+}
+
+// settlementRuleModelAvailableTx reports whether modelName is currently in the
+// catalog available to tenantID: an active public model or one of the tenant's
+// own models (matching the model options returned to the admin UI).
+func settlementRuleModelAvailableTx(tx *gorm.DB, tenantID int64, modelName string) (bool, error) {
+	if tx.Migrator().HasTable(&Model{}) {
+		var count int64
+		if err := tx.Model(&Model{}).Where("model_name = ? AND status = ?", modelName, 1).Count(&count).Error; err != nil {
+			return false, err
+		}
+		if count > 0 {
+			return true, nil
+		}
+	}
+	if tx.Migrator().HasTable(&TenantModel{}) {
+		var count int64
+		if err := tx.Model(&TenantModel{}).Where("tenant_id = ? AND model_name = ?", tenantID, modelName).Count(&count).Error; err != nil {
+			return false, err
+		}
+		if count > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func ensureTenantBeneficiariesTx(tx *gorm.DB) error {
@@ -120,12 +147,19 @@ func ensureTenantBeneficiariesTx(tx *gorm.DB) error {
 	return nil
 }
 
+// EnsureTenantBeneficiaries ensures active beneficiary records exist for all
+// enabled tenants. Intended for tenant initialization / migration paths rather
+// than read-only query endpoints.
+func EnsureTenantBeneficiaries() error {
+	if DB == nil {
+		return errors.New("database not initialized")
+	}
+	return ensureTenantBeneficiariesTx(DB)
+}
+
 func GetSettlementRuleOptions(tenantID int64) (*SettlementRuleOptions, error) {
 	if DB == nil {
 		return nil, errors.New("database not initialized")
-	}
-	if err := ensureTenantBeneficiariesTx(DB); err != nil {
-		return nil, err
 	}
 
 	var tenants []Tenant
@@ -217,7 +251,16 @@ func loadRuleVersionDetailsTx(tx *gorm.DB, scopeID int64) (*SettlementRuleVersio
 		}
 	}
 
-	now := time.Now().Unix()
+	// Consecutive immediate saves within the same second advance the
+	// server-assigned valid_from by one second per version to keep intervals
+	// non-overlapping. Resolve the current version at the latest active
+	// valid_from so save responses and admin reads select it deterministically.
+	effectiveAt := time.Now().Unix()
+	for _, r := range rules {
+		if r.Status == TenantSettlementRuleStatusActive && r.ValidFrom > effectiveAt {
+			effectiveAt = r.ValidFrom
+		}
+	}
 	var current *SettlementRuleVersionDetail
 	history := make([]SettlementRuleVersionDetail, 0, len(rules))
 	for _, r := range rules {
@@ -237,7 +280,7 @@ func loadRuleVersionDetailsTx(tx *gorm.DB, scopeID int64) (*SettlementRuleVersio
 			Beneficiaries: bs,
 		}
 		history = append(history, detail)
-		if current == nil && r.Status == TenantSettlementRuleStatusActive && r.ValidFrom <= now && (r.ValidTo == nil || *r.ValidTo > now) {
+		if current == nil && r.Status == TenantSettlementRuleStatusActive && r.ValidFrom <= effectiveAt && (r.ValidTo == nil || *r.ValidTo > effectiveAt) {
 			copyDetail := detail
 			current = &copyDetail
 		}
@@ -318,6 +361,10 @@ func PublishExclusiveSettlementRule(tenantID int64, input PublishExclusiveSettle
 	if tenantID <= 0 || input.ProviderTenantID <= 0 || len(input.Items) == 0 {
 		return nil, ErrSettlementRuleInvalid
 	}
+	modelName := strings.TrimSpace(input.ModelName)
+	if len(modelName) > 128 {
+		return nil, ErrSettlementRuleInvalid
+	}
 
 	totalBps := 0
 	seenBeneficiaries := make(map[int64]struct{}, len(input.Items))
@@ -335,7 +382,6 @@ func PublishExclusiveSettlementRule(tenantID int64, input PublishExclusiveSettle
 		return nil, ErrSettlementRuleInvalid
 	}
 
-	modelName := strings.TrimSpace(input.ModelName)
 	scopeKey, ruleType, specificity := exclusiveSettlementScopeKey(tenantID, modelName, input.ProviderTenantID)
 
 	var result ExclusiveSettlementRuleView
@@ -354,6 +400,15 @@ func PublishExclusiveSettlementRule(tenantID int64, input PublishExclusiveSettle
 			}
 			return err
 		}
+		if modelName != "" {
+			available, err := settlementRuleModelAvailableTx(tx, tenantID, modelName)
+			if err != nil {
+				return err
+			}
+			if !available {
+				return ErrSettlementRuleInvalid
+			}
+		}
 
 		// Validate every beneficiary exists and is active.
 		bIDs := make([]int64, 0, len(input.Items))
@@ -370,34 +425,68 @@ func PublishExclusiveSettlementRule(tenantID int64, input PublishExclusiveSettle
 
 		now := time.Now().Unix()
 		var scope TenantSettlementScope
-		findErr := lockForUpdate(tx).Where("scope_key = ?", scopeKey).First(&scope).Error
-		if errors.Is(findErr, gorm.ErrRecordNotFound) {
-			var modelPtr *string
-			if modelName != "" {
-				m := modelName
-				modelPtr = &m
-			}
-			pid := input.ProviderTenantID
-			scope = TenantSettlementScope{
-				TenantId:         tenantID,
-				ModelName:        modelPtr,
-				ProviderTenantId: &pid,
-				RuleType:         ruleType,
-				Specificity:      specificity,
-				Status:           TenantSettlementScopeStatusActive,
-				ScopeKey:         scopeKey,
-				CreatedAt:        now,
-			}
-			if err := tx.Create(&scope).Error; err != nil {
+		if input.ScopeID > 0 {
+			if err := lockForUpdate(tx).Where("id = ? AND tenant_id = ?", input.ScopeID, tenantID).First(&scope).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrSettlementRuleScopeNotFound
+				}
 				return err
 			}
-		} else if findErr != nil {
-			return findErr
-		} else if scope.Status != TenantSettlementScopeStatusActive {
-			if err := tx.Model(&TenantSettlementScope{}).Where("id = ?", scope.Id).Update("status", TenantSettlementScopeStatusActive).Error; err != nil {
-				return err
+			if scope.RuleType == TenantSettlementScopeDefault {
+				return ErrSettlementRuleInvalid
 			}
-			scope.Status = TenantSettlementScopeStatusActive
+			scopeProviderID := int64(0)
+			if scope.ProviderTenantId != nil {
+				scopeProviderID = *scope.ProviderTenantId
+			}
+			scopeModelName := ""
+			if scope.ModelName != nil {
+				scopeModelName = strings.TrimSpace(*scope.ModelName)
+			}
+			if scopeProviderID != input.ProviderTenantID || scopeModelName != modelName {
+				return ErrSettlementRuleScopeIdentityLocked
+			}
+			if scope.Status != TenantSettlementScopeStatusActive {
+				if err := tx.Model(&TenantSettlementScope{}).Where("id = ?", scope.Id).Update("status", TenantSettlementScopeStatusActive).Error; err != nil {
+					return err
+				}
+				scope.Status = TenantSettlementScopeStatusActive
+			}
+		} else {
+			findErr := lockForUpdate(tx).Where("scope_key = ?", scopeKey).First(&scope).Error
+			if errors.Is(findErr, gorm.ErrRecordNotFound) {
+				var modelPtr *string
+				if modelName != "" {
+					m := modelName
+					modelPtr = &m
+				}
+				pid := input.ProviderTenantID
+				scope = TenantSettlementScope{
+					TenantId:         tenantID,
+					ModelName:        modelPtr,
+					ProviderTenantId: &pid,
+					RuleType:         ruleType,
+					Specificity:      specificity,
+					Status:           TenantSettlementScopeStatusActive,
+					ScopeKey:         scopeKey,
+					CreatedAt:        now,
+				}
+				if err := tx.Create(&scope).Error; err != nil {
+					return err
+				}
+			} else if findErr != nil {
+				return findErr
+			} else {
+				if scope.RuleType == TenantSettlementScopeDefault {
+					return ErrSettlementRuleInvalid
+				}
+				if scope.Status != TenantSettlementScopeStatusActive {
+					if err := tx.Model(&TenantSettlementScope{}).Where("id = ?", scope.Id).Update("status", TenantSettlementScopeStatusActive).Error; err != nil {
+						return err
+					}
+					scope.Status = TenantSettlementScopeStatusActive
+				}
+			}
 		}
 
 		var latest TenantSettlementRule

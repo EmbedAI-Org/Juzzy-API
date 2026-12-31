@@ -114,8 +114,9 @@ function mockRulesPayload() {
               scope_key: 'tenant:2:model:Coria3.6:provider:3',
               model_name: 'Coria3.6',
               provider_tenant_id: 3,
-              priority: 2,
+              specificity: 2,
               status: 'active',
+              created_at: 1700000000,
             },
             provider_code: 'supply01',
             provider_name: 'Supply Center 01',
@@ -231,6 +232,52 @@ describe('SettlementRulesCard', () => {
           items: [
             { beneficiary_id: 1, ratio_bps: 4000 },
             { beneficiary_id: 2, ratio_bps: 6000 },
+          ],
+        }
+      )
+    )
+  })
+
+  it('edits an existing exclusive scope with scope_id and locks its identity', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'get').mockResolvedValue(mockRulesPayload())
+    const postSpy = vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: {} },
+    })
+
+    renderCard(2)
+    await screen.findByText(/v2/)
+
+    await user.click(screen.getByRole('tab', { name: /Exclusive Rules/ }))
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+
+    expect(
+      screen.getByRole('combobox', { name: 'Compute Center / Provider' })
+    ).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: 'Model' })).toBeDisabled()
+    expect(
+      screen.getByText(
+        'Editing an existing scope: provider and model are locked. Cancel to create a new scope.'
+      )
+    ).toBeVisible()
+
+    const ratioInputs = screen.getAllByLabelText('Ratio (bps)')
+    await user.clear(ratioInputs[0])
+    await user.type(ratioInputs[0], '3000')
+    await user.clear(ratioInputs[1])
+    await user.type(ratioInputs[1], '7000')
+    await user.click(screen.getByRole('button', { name: 'Save exclusive rule' }))
+
+    await waitFor(() =>
+      expect(postSpy).toHaveBeenCalledWith(
+        '/api/admin/tenants/2/settlement-rules/exclusive',
+        {
+          scope_id: 20,
+          provider_tenant_id: 3,
+          model_name: 'Coria3.6',
+          items: [
+            { beneficiary_id: 1, ratio_bps: 3000 },
+            { beneficiary_id: 3, ratio_bps: 7000 },
           ],
         }
       )

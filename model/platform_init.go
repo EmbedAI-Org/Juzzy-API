@@ -154,6 +154,9 @@ func InitPlatformData() error {
 		if err := initPlatformBeneficiaryAndRule(tx, tenant.Id); err != nil {
 			return err
 		}
+		if err := ensureTenantBeneficiariesTx(tx); err != nil {
+			return err
+		}
 		if err := initPlatformCurrency(tx); err != nil {
 			return err
 		}

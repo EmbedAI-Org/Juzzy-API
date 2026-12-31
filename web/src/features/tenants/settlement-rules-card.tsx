@@ -221,6 +221,7 @@ export function SettlementRulesCard(props: {
 
   const [exclusiveProviderId, setExclusiveProviderId] = useState('')
   const [exclusiveModel, setExclusiveModel] = useState(ALL_MODELS_VALUE)
+  const [exclusiveScopeId, setExclusiveScopeId] = useState<number | null>(null)
   const [exclusiveDrafts, setExclusiveDrafts] = useState<RuleItemDraft[]>([])
   const [exclusiveError, setExclusiveError] = useState('')
   const [affectedModels, setAffectedModels] = useState<string[]>([])
@@ -239,6 +240,7 @@ export function SettlementRulesCard(props: {
   useEffect(() => {
     setExclusiveProviderId('')
     setExclusiveModel(ALL_MODELS_VALUE)
+    setExclusiveScopeId(null)
     setExclusiveDrafts([])
     setExclusiveError('')
     setAffectedModels([])
@@ -280,6 +282,7 @@ export function SettlementRulesCard(props: {
 
   const saveExclusiveMutation = useMutation({
     mutationFn: (payload: {
+      scope_id?: number
       provider_tenant_id: number
       model_name: string
       items: Array<{ beneficiary_id: number; ratio_bps: number }>
@@ -287,6 +290,7 @@ export function SettlementRulesCard(props: {
     onSuccess: async () => {
       setExclusiveError('')
       setAffectedModels([])
+      setExclusiveScopeId(null)
       toast.success(t('Exclusive settlement rule saved'))
       await invalidate()
     },
@@ -364,6 +368,7 @@ export function SettlementRulesCard(props: {
       return
     }
     saveExclusiveMutation.mutate({
+      ...(exclusiveScopeId !== null ? { scope_id: exclusiveScopeId } : {}),
       provider_tenant_id: providerId,
       model_name: exclusiveModel === ALL_MODELS_VALUE ? '' : exclusiveModel,
       items: validated.items,
@@ -373,6 +378,7 @@ export function SettlementRulesCard(props: {
   const handleEditExclusive = (entry: ExclusiveSettlementRuleView) => {
     setExclusiveError('')
     setAffectedModels([])
+    setExclusiveScopeId(entry.scope.id)
     setExclusiveProviderId(
       entry.scope.provider_tenant_id
         ? String(entry.scope.provider_tenant_id)
@@ -380,6 +386,15 @@ export function SettlementRulesCard(props: {
     )
     setExclusiveModel(entry.scope.model_name || ALL_MODELS_VALUE)
     setExclusiveDrafts(draftsFromVersion(entry.current_rule))
+  }
+
+  const handleCancelEditExclusive = () => {
+    setExclusiveError('')
+    setAffectedModels([])
+    setExclusiveScopeId(null)
+    setExclusiveProviderId('')
+    setExclusiveModel(ALL_MODELS_VALUE)
+    setExclusiveDrafts([])
   }
 
   const exclusiveRules = rulesQuery.data?.exclusive_rules ?? []
@@ -554,9 +569,28 @@ export function SettlementRulesCard(props: {
 
               {/* Exclusive rule editor */}
               <div className='space-y-3 rounded-md border p-3'>
-                <div className='text-xs font-medium'>
-                  {t('Create or update exclusive rule')}
+                <div className='flex items-center justify-between gap-2'>
+                  <div className='text-xs font-medium'>
+                    {t('Create or update exclusive rule')}
+                  </div>
+                  {exclusiveScopeId !== null ? (
+                    <Button
+                      size='sm'
+                      variant='ghost'
+                      className='h-7 text-xs'
+                      onClick={handleCancelEditExclusive}
+                    >
+                      {t('Cancel')}
+                    </Button>
+                  ) : null}
                 </div>
+                {exclusiveScopeId !== null ? (
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'Editing an existing scope: provider and model are locked. Cancel to create a new scope.'
+                    )}
+                  </p>
+                ) : null}
                 <div className='grid gap-3 sm:grid-cols-2'>
                   <div className='space-y-1'>
                     <Label htmlFor='exclusive-provider-select'>
@@ -567,6 +601,7 @@ export function SettlementRulesCard(props: {
                       onValueChange={(value) =>
                         setExclusiveProviderId(value ?? '')
                       }
+                      disabled={exclusiveScopeId !== null}
                     >
                       <SelectTrigger
                         id='exclusive-provider-select'
@@ -604,6 +639,7 @@ export function SettlementRulesCard(props: {
                       onValueChange={(value) =>
                         setExclusiveModel(value || ALL_MODELS_VALUE)
                       }
+                      disabled={exclusiveScopeId !== null}
                     >
                       <SelectTrigger
                         id='exclusive-model-select'

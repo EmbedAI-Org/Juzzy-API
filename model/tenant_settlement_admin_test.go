@@ -44,6 +44,7 @@ func setupSettlementAdminTestDB(t *testing.T) (*gorm.DB, *Tenant, *Tenant, *Tena
 	require.NoError(t, db.Create(platform).Error)
 	require.NoError(t, db.Create(dist).Error)
 	require.NoError(t, db.Create(center).Error)
+	require.NoError(t, db.Create(&Model{ModelName: "Coria3.6", Status: 1}).Error)
 
 	t.Cleanup(func() {
 		DB = prevDB
@@ -56,7 +57,9 @@ func setupSettlementAdminTestDB(t *testing.T) (*gorm.DB, *Tenant, *Tenant, *Tena
 func TestExclusiveSettlementRulePublishVersionAndDisableCoverage(t *testing.T) {
 	db, _, dist, center := setupSettlementAdminTestDB(t)
 
-	// 1. Options list returns enabled providers and auto-ensured active beneficiaries.
+	// 1. Beneficiary backfill runs on the explicit initialization/migration path,
+	// then options list returns enabled providers and active beneficiaries.
+	require.NoError(t, EnsureTenantBeneficiaries())
 	opts, err := GetSettlementRuleOptions(dist.Id)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(opts.Providers), 3)

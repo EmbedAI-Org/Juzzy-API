@@ -5,6 +5,7 @@ import type {
   BindDomainPayload,
   CreateTenantPayload,
   DomainVerificationChallenge,
+  ExclusiveSettlementRuleView,
   PagedResult,
   RevenueReportQuery,
   RevenueReportResult,
@@ -234,8 +235,8 @@ export async function saveDefaultSettlementRule(
 export async function publishExclusiveSettlementRule(
   tenantId: number,
   payload: PublishExclusiveSettlementRulePayload
-): Promise<SettlementRuleView> {
-  const res = await api.post<ApiEnvelope<SettlementRuleView>>(
+): Promise<ExclusiveSettlementRuleView> {
+  const res = await api.post<ApiEnvelope<ExclusiveSettlementRuleView>>(
     `/api/admin/tenants/${tenantId}/settlement-rules/exclusive`,
     payload
   )
@@ -245,8 +246,8 @@ export async function publishExclusiveSettlementRule(
 export async function disableExclusiveSettlementRule(
   tenantId: number,
   scopeId: number
-): Promise<SettlementRuleView> {
-  const res = await api.post<ApiEnvelope<SettlementRuleView>>(
+): Promise<ExclusiveSettlementRuleView> {
+  const res = await api.post<ApiEnvelope<ExclusiveSettlementRuleView>>(
     `/api/admin/tenants/${tenantId}/settlement-rules/exclusive/${scopeId}/disable`
   )
   return unwrap(res.data, 'Failed to disable exclusive settlement rule')

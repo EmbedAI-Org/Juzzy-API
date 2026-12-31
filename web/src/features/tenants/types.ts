@@ -187,12 +187,13 @@ export interface SettlementRuleVersionDetail {
 export interface SettlementScopeDetail {
   id: number
   tenant_id: number
+  model_name: string | null
+  provider_tenant_id: number | null
   rule_type: string
-  scope_key: string
-  model_name?: string
-  provider_tenant_id?: number | null
-  priority?: number
+  specificity: number
   status: string
+  scope_key: string
+  created_at: number
 }
 
 export interface DefaultSettlementRuleAdminView {
@@ -218,6 +219,7 @@ export interface TenantSettlementRulesResponse {
 }
 
 export interface PublishExclusiveSettlementRulePayload {
+  scope_id?: number
   provider_tenant_id: number
   model_name: string
   items: Array<{ beneficiary_id: number; ratio_bps: number }>
