@@ -54,6 +54,26 @@ func getSelfFlowQuotaData(startTime int64, endTime int64, userID int) ([]*FlowQu
 	return rows, fillFlowTokenNames(rows)
 }
 
+// GetTenantFlowQuotaData aggregates flow quota rows for every user in the
+// customer tenant. Token names are resolved so the owner can follow
+// per-token usage within the tenant.
+func GetTenantFlowQuotaData(startTime int64, endTime int64, tenantID int64) ([]*FlowQuotaData, error) {
+	if tenantID <= 0 {
+		return []*FlowQuotaData{}, nil
+	}
+	rows := make([]*FlowQuotaData, 0)
+	err := flowQuotaBaseQuery(startTime, endTime).
+		Select("user_id, username, token_id, use_group, model_name, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
+		Where("customer_tenant_id = ?", tenantID).
+		Group("user_id, username, token_id, use_group, model_name").
+		Order("quota DESC").
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return rows, fillFlowTokenNames(rows)
+}
+
 func getAdminFlowQuotaData(startTime int64, endTime int64, username string) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	query := flowQuotaBaseQuery(startTime, endTime).

@@ -84,7 +84,16 @@ func GetUserLogs(c *gin.Context) {
 		}
 		filter.StartTimestamp = startTimestamp
 	}
-	logs, total, err := model.GetUserLogs(c.GetInt("id"), filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	var (
+		logs  []*model.Log
+		total int64
+		err   error
+	)
+	if tenantID, owner := ownerTenantScope(c); owner {
+		logs, total, err = model.GetTenantLogs(tenantID, filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	} else {
+		logs, total, err = model.GetUserLogs(c.GetInt("id"), filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -155,6 +164,8 @@ func exportLogs(c *gin.Context, all bool) {
 	ctx := c.Request.Context()
 	if all {
 		err = model.StreamAllLogs(ctx, filter, c.GetInt("role"), writeLog)
+	} else if tenantID, owner := ownerTenantScope(c); owner {
+		err = model.StreamTenantLogs(ctx, tenantID, filter, writeLog)
 	} else {
 		err = model.StreamUserLogs(ctx, userId, filter, writeLog)
 	}
@@ -222,7 +233,6 @@ func GetLogsStat(c *gin.Context) {
 }
 
 func GetLogsSelfStat(c *gin.Context) {
-	username := c.GetString("username")
 	filter := logFilterFromQuery(c, false)
 	startTimestamp := filter.StartTimestamp
 	endTimestamp := filter.EndTimestamp
@@ -233,7 +243,11 @@ func GetLogsSelfStat(c *gin.Context) {
 			return
 		}
 	}
-	filter.Username = username
+	if tenantID, owner := ownerTenantScope(c); owner {
+		filter.CustomerTenantId = tenantID
+	} else {
+		filter.UserId = c.GetInt("id")
+	}
 	filter.StartTimestamp = startTimestamp
 	quotaNum, err := model.SumUsedQuotaByFilter(filter)
 	if err != nil {

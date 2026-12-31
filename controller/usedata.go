@@ -80,10 +80,16 @@ func GetUserQuotaDates(c *gin.Context) {
 		return
 	}
 	clientSource := strings.TrimSpace(c.Query("client_source"))
+	tenantID, owner := ownerTenantScope(c)
 	var dates []*model.QuotaData
-	if clientSource != "" {
+	switch {
+	case owner && clientSource != "":
+		dates, err = model.GetQuotaDataFromLogsByClientSource(tenantID, 0, "", clientSource, startTimestamp, endTimestamp)
+	case owner:
+		dates, err = model.GetQuotaDataByCustomerTenant(tenantID, 0, startTimestamp, endTimestamp)
+	case clientSource != "":
 		dates, err = model.GetQuotaDataFromLogsByClientSource(currentTenantID(c), userId, "", clientSource, startTimestamp, endTimestamp)
-	} else {
+	default:
 		dates, err = model.GetQuotaDataByUserId(userId, startTimestamp, endTimestamp)
 	}
 	if err != nil {
@@ -127,7 +133,15 @@ func GetUserFlowQuotaDates(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	dates, err := model.GetFlowQuotaData(startTimestamp, endTimestamp, "", userId, common.RoleCommonUser)
+	var (
+		dates []*model.FlowQuotaData
+		err   error
+	)
+	if tenantID, owner := ownerTenantScope(c); owner {
+		dates, err = model.GetTenantFlowQuotaData(startTimestamp, endTimestamp, tenantID)
+	} else {
+		dates, err = model.GetFlowQuotaData(startTimestamp, endTimestamp, "", userId, common.RoleCommonUser)
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return

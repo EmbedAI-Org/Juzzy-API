@@ -29,7 +29,18 @@ func usablePerfMetricGroups(c *gin.Context) []string {
 }
 
 func GetPerfMetricsSummary(c *gin.Context) {
-	getPerfMetricsSummary(c, usablePerfMetricGroups(c))
+	getPerfMetricsSummary(c, perfMetricGroups(c))
+}
+
+// perfMetricGroups scopes performance metrics to the groups a caller may see.
+// Tenant owners aggregate every group configured for the entry tenant instead
+// of only the owner's own user group; model discoverability still fences the
+// returned models in tenantDiscoverableModelSet.
+func perfMetricGroups(c *gin.Context) []string {
+	if _, owner := ownerTenantScope(c); owner {
+		return append(lo.Keys(ratio_setting.GetGroupRatioCopy()), "auto")
+	}
+	return usablePerfMetricGroups(c)
 }
 
 func GetDashboardPerfMetricsSummary(c *gin.Context) {
@@ -101,7 +112,8 @@ func GetPerfMetrics(c *gin.Context) {
 		}
 	}
 
-	if set, ok, setErr := tenantDiscoverableModelSet(c, usablePerfMetricGroups(c)); setErr != nil {
+	groups := perfMetricGroups(c)
+	if set, ok, setErr := tenantDiscoverableModelSet(c, groups); setErr != nil {
 		common.ApiError(c, setErr)
 		return
 	} else if ok {
@@ -115,7 +127,7 @@ func GetPerfMetrics(c *gin.Context) {
 		Model:            modelName,
 		Group:            c.Query("group"),
 		Hours:            hours,
-		AllowedGroups:    usablePerfMetricGroups(c),
+		AllowedGroups:    groups,
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{

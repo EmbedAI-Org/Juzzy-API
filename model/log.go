@@ -571,13 +571,16 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 }
 
 // LogFilter is the usage-log search shared by the log list and the log export.
-// Username and Channel are administrator filters.
+// Username and Channel are administrator filters. UserId and CustomerTenantId
+// are server-side scopes and are never read from request parameters.
 type LogFilter struct {
 	Type              int
 	StartTimestamp    int64
 	EndTimestamp      int64
 	ModelName         string
 	Username          string
+	UserId            int
+	CustomerTenantId  int64
 	TokenName         string
 	Channel           int
 	Group             string
@@ -596,6 +599,12 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	}
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", f.Username); err != nil {
 		return nil, err
+	}
+	if f.UserId > 0 {
+		tx = tx.Where("logs.user_id = ?", f.UserId)
+	}
+	if f.CustomerTenantId > 0 {
+		tx = tx.Where("logs.customer_tenant_id = ?", f.CustomerTenantId)
 	}
 	if f.TokenName != "" {
 		tx = tx.Where("logs.token_name = ?", f.TokenName)
@@ -690,8 +699,8 @@ func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int
 
 const logSearchCountLimit = 10000
 
-func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
-	tx, err := filter.apply(LOG_DB.Where("logs.user_id = ?", userId))
+func queryUserScopedLogs(base *gorm.DB, filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
+	tx, err := filter.apply(base)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -712,6 +721,19 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 
 	formatUserLogs(logs, startIdx)
 	return logs, total, err
+}
+
+func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
+	return queryUserScopedLogs(LOG_DB.Where("logs.user_id = ?", userId), filter, startIdx, num)
+}
+
+// GetTenantLogs lists logs for every user in tenantID, shaped like GetUserLogs.
+func GetTenantLogs(tenantID int64, filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
+	if tenantID <= 0 {
+		return nil, 0, common.NewMessage("Failed to query logs")
+	}
+	filter.CustomerTenantId = tenantID
+	return queryUserScopedLogs(LOG_DB, filter, startIdx, num)
 }
 
 // StreamAllLogs calls fn with each log matching filter, newest first, as an
@@ -746,7 +768,21 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 // StreamUserLogs is StreamAllLogs for one user's own logs, shaped like the
 // user log list.
 func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*Log) error) error {
-	tx, err := filter.apply(LOG_DB.WithContext(ctx).Where("logs.user_id = ?", userId))
+	return streamUserScopedLogs(LOG_DB.WithContext(ctx).Where("logs.user_id = ?", userId), filter, fn)
+}
+
+// StreamTenantLogs streams logs for every user in tenantID, shaped like the
+// user log export.
+func StreamTenantLogs(ctx context.Context, tenantID int64, filter LogFilter, fn func(*Log) error) error {
+	if tenantID <= 0 {
+		return common.NewMessage("Failed to export logs")
+	}
+	filter.CustomerTenantId = tenantID
+	return streamUserScopedLogs(LOG_DB.WithContext(ctx), filter, fn)
+}
+
+func streamUserScopedLogs(base *gorm.DB, filter LogFilter, fn func(*Log) error) error {
+	tx, err := filter.apply(base)
 	if err != nil {
 		return err
 	}
