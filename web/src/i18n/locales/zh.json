@@ -8237,5 +8237,19 @@
     "{{item}} must be a non-negative decimal with at most 6 decimal places": "{{item}} 必须是最多 6 位小数的非负数字",
     "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens": "{{item}} 必须在 {{min}} 到 {{max}} 元 / 百万 Token 之间",
     "All sources": "全部来源"
-  }
+  },
+  "Token price bounds saved": "Token 售价边界已保存",
+  "Failed to save token price bounds": "保存 Token 售价边界失败",
+  "Model name is required": "请填写模型名称",
+  "Both minimum and maximum CNY prices are required for {{item}}": "{{item}} 必须同时填写最低价和最高价（元）",
+  "Optional item {{item}} must have both minimum and maximum prices, or leave both blank": "可选项 {{item}} 必须同时填写最低价和最高价，或两项均留空",
+  "Configure CNY per million tokens minimum and maximum price bounds per model in one save (up to 6 decimal places, 0 <= min <= max).": "按模型统一配置各计费项的人民币/百万 Token 最低价与最高价并一次保存（最多 6 位小数，0 <= 最低价 <= 最高价）。",
+  "Prompt (p) and Completion (c) are required. Optional items left blank are not configured (existing bounds for cleared optional items are removed on save).": "输入 (p) 与输出 (c) 为必填项；非必填项留空表示未配置（清空已有可选项后保存将移除该旧边界）。",
+  "Configure model token price bounds": "统一配置模型 Token 售价边界",
+  "Required price items": "必选计费项",
+  "Optional price items": "非必选计费项",
+  "Leave both blank if not configured": "未配置请保持两项留空",
+  "Min (CNY / 1M)": "最低价 (元/百万)",
+  "Max (CNY / 1M)": "最高价 (元/百万)",
+  "Save model bounds": "保存模型边界"
 }

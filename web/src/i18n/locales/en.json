@@ -8237,5 +8237,19 @@
     "{{item}} must be a non-negative decimal with at most 6 decimal places": "{{item}} must be a non-negative decimal with at most 6 decimal places",
     "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens": "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens",
     "All sources": "All sources"
-  }
+  },
+  "Token price bounds saved": "Token price bounds saved",
+  "Failed to save token price bounds": "Failed to save token price bounds",
+  "Model name is required": "Model name is required",
+  "Both minimum and maximum CNY prices are required for {{item}}": "Both minimum and maximum CNY prices are required for {{item}}",
+  "Optional item {{item}} must have both minimum and maximum prices, or leave both blank": "Optional item {{item}} must have both minimum and maximum prices, or leave both blank",
+  "Configure CNY per million tokens minimum and maximum price bounds per model in one save (up to 6 decimal places, 0 <= min <= max).": "Configure CNY per million tokens minimum and maximum price bounds per model in one save (up to 6 decimal places, 0 <= min <= max).",
+  "Prompt (p) and Completion (c) are required. Optional items left blank are not configured (existing bounds for cleared optional items are removed on save).": "Prompt (p) and Completion (c) are required. Optional items left blank are not configured (existing bounds for cleared optional items are removed on save).",
+  "Configure model token price bounds": "Configure model token price bounds",
+  "Required price items": "Required price items",
+  "Optional price items": "Optional price items",
+  "Leave both blank if not configured": "Leave both blank if not configured",
+  "Min (CNY / 1M)": "Min (CNY / 1M)",
+  "Max (CNY / 1M)": "Max (CNY / 1M)",
+  "Save model bounds": "Save model bounds"
 }

@@ -182,7 +182,7 @@ function TenantPricingRow(props: {
       .filter((bound) => bound.status === 'active')
       .map((bound) => [bound.price_item, bound])
   )
-  const missingRatioBounds = RATIO_PRICE_ITEM_KEYS.filter(
+  const missingRatioBounds = (['p', 'c'] as const).filter(
     (key) => !activeBounds.has(key)
   )
 

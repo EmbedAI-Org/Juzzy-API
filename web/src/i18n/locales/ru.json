@@ -8237,5 +8237,19 @@
     "{{item}} must be a non-negative decimal with at most 6 decimal places": "{{item}} должен быть неотрицательным десятичным числом с не более чем 6 знаками после запятой",
     "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens": "{{item}} должен находиться в диапазоне от {{min}} до {{max}} CNY / 1 млн токенов",
     "All sources": "Все источники"
-  }
+  },
+  "Token price bounds saved": "Границы цен токенов сохранены",
+  "Failed to save token price bounds": "Не удалось сохранить границы цен токенов",
+  "Model name is required": "Укажите название модели",
+  "Both minimum and maximum CNY prices are required for {{item}}": "Для {{item}} необходимо указать минимальную и максимальную цену (CNY)",
+  "Optional item {{item}} must have both minimum and maximum prices, or leave both blank": "Для необязательного пункта {{item}} укажите обе цены или оставьте оба поля пустыми",
+  "Configure CNY per million tokens minimum and maximum price bounds per model in one save (up to 6 decimal places, 0 <= min <= max).": "Настройте минимальные и максимальные границы цен (CNY за 1 млн токенов) для модели за одно сохранение (до 6 знаков после запятой, 0 <= мин <= макс).",
+  "Prompt (p) and Completion (c) are required. Optional items left blank are not configured (existing bounds for cleared optional items are removed on save).": "Ввод (p) и вывод (c) обязательны. Пустые необязательные пункты не настраиваются (очищенные старые границы удаляются при сохранении).",
+  "Configure model token price bounds": "Настройка границ цен токенов модели",
+  "Required price items": "Обязательные позиции",
+  "Optional price items": "Необязательные позиции",
+  "Leave both blank if not configured": "Оставьте оба поля пустыми, если не настроено",
+  "Min (CNY / 1M)": "Мин (CNY / 1M)",
+  "Max (CNY / 1M)": "Макс (CNY / 1M)",
+  "Save model bounds": "Сохранить границы модели"
 }

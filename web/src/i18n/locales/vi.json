@@ -8237,5 +8237,19 @@
     "{{item}} must be a non-negative decimal with at most 6 decimal places": "{{item}} phải là số thập phân không âm có tối đa 6 chữ số thập phân",
     "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens": "{{item}} phải nằm trong khoảng {{min}} đến {{max}} CNY / 1 triệu token",
     "All sources": "Tất cả nguồn"
-  }
+  },
+  "Token price bounds saved": "Đã lưu giới hạn giá token",
+  "Failed to save token price bounds": "Lưu giới hạn giá token thất bại",
+  "Model name is required": "Vui lòng nhập tên mô hình",
+  "Both minimum and maximum CNY prices are required for {{item}}": "Cần nhập cả giá tối thiểu và tối đa (CNY) cho {{item}}",
+  "Optional item {{item}} must have both minimum and maximum prices, or leave both blank": "Mục tùy chọn {{item}} phải nhập cả giá tối thiểu và tối đa, hoặc để trống cả hai",
+  "Configure CNY per million tokens minimum and maximum price bounds per model in one save (up to 6 decimal places, 0 <= min <= max).": "Cấu hình giá tối thiểu và tối đa (CNY / 1 triệu token) theo mô hình trong một lần lưu (tối đa 6 chữ số thập phân, 0 <= min <= max).",
+  "Prompt (p) and Completion (c) are required. Optional items left blank are not configured (existing bounds for cleared optional items are removed on save).": "Đầu vào (p) và đầu ra (c) là bắt buộc. Các mục tùy chọn để trống sẽ không được cấu hình (xóa mục đã có và lưu sẽ gỡ giới hạn cũ).",
+  "Configure model token price bounds": "Cấu hình giới hạn giá token theo mô hình",
+  "Required price items": "Mục tính phí bắt buộc",
+  "Optional price items": "Mục tính phí tùy chọn",
+  "Leave both blank if not configured": "Để trống cả hai nếu không cấu hình",
+  "Min (CNY / 1M)": "Tối thiểu (CNY / 1M)",
+  "Max (CNY / 1M)": "Tối đa (CNY / 1M)",
+  "Save model bounds": "Lưu giới hạn mô hình"
 }

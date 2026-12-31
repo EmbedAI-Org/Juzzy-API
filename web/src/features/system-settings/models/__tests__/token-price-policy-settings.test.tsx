@@ -42,7 +42,7 @@ afterEach(() => {
 })
 
 describe('TokenPricePolicySettings', () => {
-  it('loads policies, filters by model, saves a bound, and deletes it', async () => {
+  it('loads policies, saves unified model bounds via batch endpoint, filters, and deletes', async () => {
     const user = userEvent.setup()
     const getSpy = vi.spyOn(api, 'get').mockResolvedValue({
       data: {
@@ -58,6 +58,24 @@ describe('TokenPricePolicySettings', () => {
               status: 'active',
               row_version: 2,
             },
+            {
+              id: 2,
+              model_name: 'gpt-4o',
+              price_item: 'c',
+              min_price: '2.000000',
+              max_price: '80.000000',
+              status: 'active',
+              row_version: 1,
+            },
+            {
+              id: 3,
+              model_name: 'gpt-4o',
+              price_item: 'cr',
+              min_price: '0.500000',
+              max_price: '10.000000',
+              status: 'active',
+              row_version: 1,
+            },
           ],
           token_price_policy_version: 'abcdef1234567890',
         },
@@ -67,15 +85,26 @@ describe('TokenPricePolicySettings', () => {
       data: {
         success: true,
         data: {
-          item: {
-            id: 2,
-            model_name: 'gpt-4o',
-            price_item: 'c',
-            min_price: '2.000000',
-            max_price: '80.000000',
-            status: 'active',
-            row_version: 1,
-          },
+          items: [
+            {
+              id: 1,
+              model_name: 'gpt-4o',
+              price_item: 'p',
+              min_price: '1.000000',
+              max_price: '50.000000',
+              status: 'active',
+              row_version: 3,
+            },
+            {
+              id: 2,
+              model_name: 'gpt-4o',
+              price_item: 'c',
+              min_price: '2.000000',
+              max_price: '80.000000',
+              status: 'active',
+              row_version: 2,
+            },
+          ],
           token_price_policy_version: 'fedcba9876543210',
         },
       },
@@ -94,28 +123,39 @@ describe('TokenPricePolicySettings', () => {
     expect(screen.getByText('¥50')).toBeVisible()
     expect(screen.getByText(/abcdef123456/)).toBeVisible()
 
-    // Save a new bound
-    await user.type(screen.getByLabelText('Model name'), 'gpt-4o')
-    await user.clear(screen.getByLabelText('Price item'))
-    await user.type(screen.getByLabelText('Price item'), 'c')
-    await user.type(
-      screen.getByLabelText('Min price (CNY / 1M tokens)'),
-      '2.000000'
-    )
-    await user.type(
-      screen.getByLabelText('Max price (CNY / 1M tokens)'),
-      '80.000000'
-    )
-    await user.click(screen.getByRole('button', { name: 'Save bound' }))
+    // Click Edit on model group, clear optional cr bound, and save unified snapshot
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    await user.clear(screen.getByLabelText('Cache read (cr) Min (CNY / 1M)'))
+    await user.clear(screen.getByLabelText('Cache read (cr) Max (CNY / 1M)'))
+    await user.click(screen.getByRole('button', { name: 'Save model bounds' }))
 
     await waitFor(() =>
-      expect(putSpy).toHaveBeenCalledWith('/api/option/model_price_policies', {
-        model_name: 'gpt-4o',
-        price_item: 'c',
-        min_price: '2.000000',
-        max_price: '80.000000',
-        status: 'active',
-      })
+      expect(putSpy).toHaveBeenCalledWith(
+        '/api/option/model_price_policies/batch',
+        expect.objectContaining({
+          model_name: 'gpt-4o',
+          items: expect.arrayContaining([
+            {
+              price_item: 'p',
+              min_price: '1.000000',
+              max_price: '50.000000',
+              status: 'active',
+            },
+            {
+              price_item: 'c',
+              min_price: '2.000000',
+              max_price: '80.000000',
+              status: 'active',
+            },
+            {
+              price_item: 'cr',
+              min_price: '',
+              max_price: '',
+              status: 'active',
+            },
+          ]),
+        })
+      )
     )
 
     // Filter by model
@@ -127,8 +167,9 @@ describe('TokenPricePolicySettings', () => {
       })
     )
 
-    // Delete existing policy
-    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    // Delete first existing policy row
+    const deleteButtons = screen.getAllByRole('button', { name: 'Delete' })
+    await user.click(deleteButtons[0])
     await waitFor(() =>
       expect(deleteSpy).toHaveBeenCalledWith(
         '/api/option/model_price_policies',
@@ -139,7 +180,7 @@ describe('TokenPricePolicySettings', () => {
     )
   })
 
-  it('surfaces backend validation errors when saving invalid or out-of-bounds values', async () => {
+  it('requires both p and c before submitting and surfaces backend validation errors', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockResolvedValue({
       data: {
@@ -147,7 +188,7 @@ describe('TokenPricePolicySettings', () => {
         data: { items: [], token_price_policy_version: '' },
       },
     })
-    vi.spyOn(api, 'put').mockRejectedValue({
+    const putSpy = vi.spyOn(api, 'put').mockRejectedValue({
       response: {
         data: {
           success: false,
@@ -162,10 +203,32 @@ describe('TokenPricePolicySettings', () => {
       await screen.findByText('No token price bounds configured')
     ).toBeVisible()
 
+    // Missing c should be blocked locally
     await user.type(screen.getByLabelText('Model name'), 'gpt-4o')
-    await user.type(screen.getByLabelText('Min price (CNY / 1M tokens)'), '-1')
-    await user.type(screen.getByLabelText('Max price (CNY / 1M tokens)'), '10')
-    await user.click(screen.getByRole('button', { name: 'Save bound' }))
+    await user.type(
+      screen.getByLabelText('Prompt token (p) Min (CNY / 1M)'),
+      '-1'
+    )
+    await user.type(
+      screen.getByLabelText('Prompt token (p) Max (CNY / 1M)'),
+      '10'
+    )
+    await user.click(screen.getByRole('button', { name: 'Save model bounds' }))
+    expect(putSpy).not.toHaveBeenCalled()
+    expect(
+      screen.getByText(/Both minimum and maximum CNY prices are required/)
+    ).toBeVisible()
+
+    // Fill c and submit to hit backend error
+    await user.type(
+      screen.getByLabelText('Completion token (c) Min (CNY / 1M)'),
+      '2'
+    )
+    await user.type(
+      screen.getByLabelText('Completion token (c) Max (CNY / 1M)'),
+      '20'
+    )
+    await user.click(screen.getByRole('button', { name: 'Save model bounds' }))
 
     expect(
       await screen.findByText(

@@ -8237,5 +8237,19 @@
     "{{item}} must be a non-negative decimal with at most 6 decimal places": "{{item}} doit être un décimal non négatif avec au plus 6 décimales",
     "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens": "{{item}} doit être compris entre {{min}} et {{max}} CNY / 1 M de jetons",
     "All sources": "Toutes les sources"
-  }
+  },
+  "Token price bounds saved": "Bornes de prix des jetons enregistrées",
+  "Failed to save token price bounds": "Échec de l’enregistrement des bornes de prix des jetons",
+  "Model name is required": "Le nom du modèle est requis",
+  "Both minimum and maximum CNY prices are required for {{item}}": "Les prix minimum et maximum en CNY sont requis pour {{item}}",
+  "Optional item {{item}} must have both minimum and maximum prices, or leave both blank": "L’élément optionnel {{item}} doit avoir les deux prix ou rester vide",
+  "Configure CNY per million tokens minimum and maximum price bounds per model in one save (up to 6 decimal places, 0 <= min <= max).": "Configurez les bornes min/max en CNY par million de jetons par modèle en une seule sauvegarde (jusqu’à 6 décimales, 0 <= min <= max).",
+  "Prompt (p) and Completion (c) are required. Optional items left blank are not configured (existing bounds for cleared optional items are removed on save).": "Entrée (p) et sortie (c) sont obligatoires. Les éléments optionnels laissés vides ne sont pas configurés (les bornes existantes vidées sont supprimées).",
+  "Configure model token price bounds": "Configurer les bornes de prix du modèle",
+  "Required price items": "Éléments obligatoires",
+  "Optional price items": "Éléments optionnels",
+  "Leave both blank if not configured": "Laissez les deux vides si non configuré",
+  "Min (CNY / 1M)": "Min (CNY / 1M)",
+  "Max (CNY / 1M)": "Max (CNY / 1M)",
+  "Save model bounds": "Enregistrer les bornes du modèle"
 }

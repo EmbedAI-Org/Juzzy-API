@@ -41,6 +41,18 @@ export interface UpsertModelPricePolicyPayload {
   status: ModelPricePolicyStatus
 }
 
+export interface ReplaceModelPricePoliciesItem {
+  price_item: string
+  min_price: string
+  max_price: string
+  status: ModelPricePolicyStatus
+}
+
+export interface ReplaceModelPricePoliciesPayload {
+  model_name: string
+  items: ReplaceModelPricePoliciesItem[]
+}
+
 interface Envelope<T> {
   success: boolean
   message?: string
@@ -86,6 +98,25 @@ export async function upsertModelPricePolicy(
     }>
   >('/api/option/model_price_policies', payload)
   return unwrap(res.data, 'Failed to save token price bound')
+}
+
+export async function replaceModelPricePolicies(
+  payload: ReplaceModelPricePoliciesPayload
+): Promise<{
+  items: ModelTokenPricePolicy[]
+  token_price_policy_version: string
+}> {
+  const res = await api.put<
+    Envelope<{
+      items: ModelTokenPricePolicy[]
+      token_price_policy_version: string
+    }>
+  >('/api/option/model_price_policies/batch', payload)
+  const data = unwrap(res.data, 'Failed to save model token price bounds')
+  return {
+    items: data.items ?? [],
+    token_price_policy_version: data.token_price_policy_version ?? '',
+  }
 }
 
 export async function deleteModelPricePolicy(

@@ -8237,5 +8237,19 @@
     "{{item}} must be a non-negative decimal with at most 6 decimal places": "{{item}} は小数点以下最大 6 桁の非負小数である必要があります",
     "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens": "{{item}} は {{min}} から {{max}} 元 / 100万トークンの間である必要があります",
     "All sources": "すべてのソース"
-  }
+  },
+  "Token price bounds saved": "トークン価格境界を保存しました",
+  "Failed to save token price bounds": "トークン価格境界の保存に失敗しました",
+  "Model name is required": "モデル名は必須です",
+  "Both minimum and maximum CNY prices are required for {{item}}": "{{item}} には最低価格と最高価格（CNY）の両方が必要です",
+  "Optional item {{item}} must have both minimum and maximum prices, or leave both blank": "任意項目 {{item}} は最低・最高価格を両方入力するか、両方空欄にしてください",
+  "Configure CNY per million tokens minimum and maximum price bounds per model in one save (up to 6 decimal places, 0 <= min <= max).": "モデルごとに各課金項目の最小・最大価格（CNY / 100万トークン、小数点以下6桁まで、0 <= 最小 <= 最大）を一括設定して保存します。",
+  "Prompt (p) and Completion (c) are required. Optional items left blank are not configured (existing bounds for cleared optional items are removed on save).": "入力 (p) と出力 (c) は必須です。空欄の任意項目は未設定扱いとなります（既存の任意項目を空にして保存すると削除されます）。",
+  "Configure model token price bounds": "モデルのトークン価格境界を設定",
+  "Required price items": "必須の課金項目",
+  "Optional price items": "任意の課金項目",
+  "Leave both blank if not configured": "未設定の場合は両方空欄にしてください",
+  "Min (CNY / 1M)": "最低 (CNY / 100万)",
+  "Max (CNY / 1M)": "最高 (CNY / 100万)",
+  "Save model bounds": "モデル境界を保存"
 }
