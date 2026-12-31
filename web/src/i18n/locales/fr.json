@@ -8145,9 +8145,9 @@
     "This confirmation unlocks payment features. Please read the statements carefully.": "Cette confirmation débloque les fonctionnalités de paiement. Veuillez lire attentivement les déclarations.",
     "Beneficiary": "Bénéficiaire",
     "Beneficiary ID": "ID du bénéficiaire",
-    "Commissionable": "Commissionnable",
+    "Commissionable": "Commissionnable (CNY)",
     "Compensation Cost": "Coût de compensation",
-    "Consumption": "Consommation",
+    "Consumption": "Frais de consommation (CNY)",
     "Customer Tenant": "Locataire client",
     "Debt Recovery": "Recouvrement de créance",
     "Entry Type": "Type d'écriture",
@@ -8158,7 +8158,7 @@
     "Failed to load revenue report": "Échec du chargement du rapport de revenus",
     "Final": "Final",
     "Adjustment": "Ajustement",
-    "Payable": "À payer",
+    "Payable": "Frais à payer (CNY)",
     "Provider Entries": "Écritures fournisseur",
     "Provider Tenant": "Locataire fournisseur",
     "Revenue Reports": "Rapports de revenus",
@@ -8283,6 +8283,13 @@
     "Billing expression is required": "L’expression de facturation est requise",
     "All branches are preserved and validated against Root token price bounds on save.": "Toutes les branches sont conservées et validées selon les bornes Root lors de l’enregistrement.",
     "Per-request price (CNY)": "Prix par requête (CNY)",
-    "This model is unpriced and cannot be edited here.": "Ce modèle n’a pas de tarification et ne peut pas être modifié ici."
+    "This model is unpriced and cannot be edited here.": "Ce modèle n’a pas de tarification et ne peut pas être modifié ici.",
+    "Quota (quota)": "Quota (quota)",
+    "Fee (CNY)": "Frais (CNY)",
+    "Consumption Fee (CNY)": "Frais de consommation (CNY)",
+    "Commissionable Fee (CNY)": "Commissionnable (CNY)",
+    "Payable Fee (CNY)": "Frais à payer (CNY)",
+    "Remaining Quota (quota)": "Quota restant (quota)",
+    "Used Quota (quota)": "Quota utilisé (quota)"
   }
 }

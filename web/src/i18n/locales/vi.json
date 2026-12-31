@@ -8145,9 +8145,9 @@
     "This confirmation unlocks payment features. Please read the statements carefully.": "Xác nhận này sẽ mở khóa tính năng thanh toán. Vui lòng đọc kỹ các tuyên bố sau.",
     "Beneficiary": "Người thụ hưởng",
     "Beneficiary ID": "ID người thụ hưởng",
-    "Commissionable": "Có thể chia",
+    "Commissionable": "Có thể chia (CNY)",
     "Compensation Cost": "Chi phí bù",
-    "Consumption": "Tiêu thụ",
+    "Consumption": "Phí tiêu thụ (CNY)",
     "Customer Tenant": "Tenant khách hàng",
     "Debt Recovery": "Thu hồi nợ",
     "Entry Type": "Loại bút toán",
@@ -8158,7 +8158,7 @@
     "Failed to load revenue report": "Không thể tải báo cáo doanh thu",
     "Final": "Chốt lần đầu",
     "Adjustment": "Điều chỉnh",
-    "Payable": "Phải trả",
+    "Payable": "Phí phải trả (CNY)",
     "Provider Entries": "Bút toán nhà cung cấp",
     "Provider Tenant": "Tenant nhà cung cấp",
     "Revenue Reports": "Báo cáo doanh thu",
@@ -8283,6 +8283,13 @@
     "Billing expression is required": "Vui lòng nhập biểu thức tính phí",
     "All branches are preserved and validated against Root token price bounds on save.": "Mọi nhánh đều được giữ nguyên và kiểm tra theo giới hạn giá token Root khi lưu.",
     "Per-request price (CNY)": "Giá mỗi lượt gọi (CNY)",
-    "This model is unpriced and cannot be edited here.": "Mô hình này chưa có cấu hình giá và không thể chỉnh sửa tại đây."
+    "This model is unpriced and cannot be edited here.": "Mô hình này chưa có cấu hình giá và không thể chỉnh sửa tại đây.",
+    "Quota (quota)": "Hạn ngạch (quota)",
+    "Fee (CNY)": "Phí (CNY)",
+    "Consumption Fee (CNY)": "Phí tiêu thụ (CNY)",
+    "Commissionable Fee (CNY)": "Có thể chia (CNY)",
+    "Payable Fee (CNY)": "Phí phải trả (CNY)",
+    "Remaining Quota (quota)": "Hạn ngạch còn lại (quota)",
+    "Used Quota (quota)": "Hạn ngạch đã dùng (quota)"
   }
 }

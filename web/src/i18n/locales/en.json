@@ -8145,9 +8145,9 @@
     "This confirmation unlocks payment features. Please read the statements carefully.": "This confirmation unlocks payment features. Please read the statements carefully.",
     "Beneficiary": "Beneficiary",
     "Beneficiary ID": "Beneficiary ID",
-    "Commissionable": "Commissionable",
+    "Commissionable": "Commissionable Fee (CNY)",
     "Compensation Cost": "Compensation Cost",
-    "Consumption": "Consumption",
+    "Consumption": "Consumption Fee (CNY)",
     "Customer Tenant": "Customer Tenant",
     "Debt Recovery": "Debt Recovery",
     "Entry Type": "Entry Type",
@@ -8158,7 +8158,7 @@
     "Failed to load revenue report": "Failed to load revenue report",
     "Final": "Final",
     "Adjustment": "Adjustment",
-    "Payable": "Payable",
+    "Payable": "Payable Fee (CNY)",
     "Provider Entries": "Provider Entries",
     "Provider Tenant": "Provider Tenant",
     "Revenue Reports": "Revenue Reports",
@@ -8283,6 +8283,13 @@
     "Billing expression is required": "Billing expression is required",
     "All branches are preserved and validated against Root token price bounds on save.": "All branches are preserved and validated against Root token price bounds on save.",
     "Per-request price (CNY)": "Per-request price (CNY)",
-    "This model is unpriced and cannot be edited here.": "This model is unpriced and cannot be edited here."
+    "This model is unpriced and cannot be edited here.": "This model is unpriced and cannot be edited here.",
+    "Quota (quota)": "Quota (quota)",
+    "Fee (CNY)": "Fee (CNY)",
+    "Consumption Fee (CNY)": "Consumption Fee (CNY)",
+    "Commissionable Fee (CNY)": "Commissionable Fee (CNY)",
+    "Payable Fee (CNY)": "Payable Fee (CNY)",
+    "Remaining Quota (quota)": "Remaining Quota (quota)",
+    "Used Quota (quota)": "Used Quota (quota)"
   }
 }

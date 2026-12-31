@@ -8145,9 +8145,9 @@
     "This confirmation unlocks payment features. Please read the statements carefully.": "この確認により、決済機能が有効になります。以下の声明をよくお読みください。",
     "Beneficiary": "受益者",
     "Beneficiary ID": "受益者 ID",
-    "Commissionable": "分成年額",
+    "Commissionable": "分成年額（CNY）",
     "Compensation Cost": "補償コスト",
-    "Consumption": "消費額",
+    "Consumption": "消費費用（CNY）",
     "Customer Tenant": "顧客テナント",
     "Debt Recovery": "未回収額回収",
     "Entry Type": "仕訳タイプ",
@@ -8158,7 +8158,7 @@
     "Failed to load revenue report": "収益レポートの読み込みに失敗しました",
     "Final": "初回確定",
     "Adjustment": "調整",
-    "Payable": "支払額",
+    "Payable": "支払額（CNY）",
     "Provider Entries": "プロバイダー仕訳",
     "Provider Tenant": "プロバイダーテナント",
     "Revenue Reports": "収益レポート",
@@ -8283,6 +8283,13 @@
     "Billing expression is required": "課金式は必須です",
     "All branches are preserved and validated against Root token price bounds on save.": "保存時にすべての分岐が保持され、Root のトークン価格境界に対して検証されます。",
     "Per-request price (CNY)": "リクエスト単価 (CNY)",
-    "This model is unpriced and cannot be edited here.": "このモデルは課金設定がないため、ここでは編集できません。"
+    "This model is unpriced and cannot be edited here.": "このモデルは課金設定がないため、ここでは編集できません。",
+    "Quota (quota)": "クォータ（quota）",
+    "Fee (CNY)": "費用（CNY）",
+    "Consumption Fee (CNY)": "消費費用（CNY）",
+    "Commissionable Fee (CNY)": "分成年額（CNY）",
+    "Payable Fee (CNY)": "支払額（CNY）",
+    "Remaining Quota (quota)": "残りクォータ（quota）",
+    "Used Quota (quota)": "使用済みクォータ（quota）"
   }
 }

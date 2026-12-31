@@ -159,6 +159,17 @@ describe('RevenueReportPanel', () => {
     expect(await screen.findByText('op-1')).toBeInTheDocument()
     expect(screen.getByText('gpt-4o')).toBeInTheDocument()
     expect(screen.getByText('2026-12-30')).toBeInTheDocument()
+    const eventsTable = screen.getByRole('table')
+    expect(within(eventsTable).getByText('Quota (quota)')).toBeInTheDocument()
+    expect(
+      within(eventsTable).getByText('Consumption Fee (CNY)')
+    ).toBeInTheDocument()
+    expect(
+      within(eventsTable).getByText('Commissionable Fee (CNY)')
+    ).toBeInTheDocument()
+    expect(
+      within(eventsTable).queryByText('Amount')
+    ).not.toBeInTheDocument()
     expect(getTenantRevenueReport).toHaveBeenCalledWith(
       expect.objectContaining({ view: 'events', page: 1, page_size: 20 })
     )
@@ -196,11 +207,50 @@ describe('RevenueReportPanel', () => {
     expect(headerRow).not.toBeNull()
     const table = settlementHeader.closest('table')
     expect(table).not.toBeNull()
+    expect(
+      within(table as HTMLTableElement).getByText('Payable Fee (CNY)')
+    ).toBeInTheDocument()
     const firstRow = within(table as HTMLTableElement).getAllByRole('row')[1]
     const cells = within(firstRow).getAllByRole('cell')
     expect(cells.at(-1)?.textContent).toBe('—')
     expect(document.body.textContent).not.toContain('Settled')
     expect(document.body.textContent).not.toContain('Paid')
+  })
+
+  it('labels provider entry amounts with the CNY currency', async () => {
+    const user = userEvent.setup()
+    getTenantRevenueReport.mockImplementation(async (params: unknown) => {
+      const view = (params as { view?: string }).view
+      if (view !== 'provider_entries') return eventReport
+      return {
+        ...eventReport,
+        filters: { view: 'provider_entries', page: 1, page_size: 20 },
+        items: [
+          {
+            id: 11,
+            operation_id: 'op-entry',
+            event_type: 'final',
+            model_name: 'gpt-4o',
+            beneficiary_id: 7,
+            beneficiary_type: 'compute_center',
+            beneficiary_code: 'center-a',
+            beneficiary_tenant_id: 5,
+            entry_type: 'compensation_cost',
+            ratio_bps: 10000,
+            amount_micro_minor: '1000',
+            usage_period: '2026-12-30',
+            settlement_period: null,
+          },
+        ],
+        total: 1,
+      }
+    })
+    renderPanel('tenant')
+    await screen.findByText('op-1')
+    await user.click(screen.getByRole('button', { name: 'Provider Entries' }))
+    expect(await screen.findByText('op-entry')).toBeInTheDocument()
+    const providerTable = screen.getByRole('table')
+    expect(within(providerTable).getByText('Fee (CNY)')).toBeInTheDocument()
   })
 
   it('sends tenant filters on search and exports the current view', async () => {

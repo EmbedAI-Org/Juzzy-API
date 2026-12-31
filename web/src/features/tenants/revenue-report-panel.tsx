@@ -191,11 +191,15 @@ function EventsTable(props: { rows: RevenueEventReportRow[] }) {
           <th className='py-2 pr-3 font-medium'>{t('Type')}</th>
           <th className='py-2 pr-3 font-medium'>{t('Model')}</th>
           <th className='py-2 pr-3 font-medium'>{t('Usage Period')}</th>
-          <th className='py-2 pr-3 text-right font-medium'>{t('Amount')}</th>
           <th className='py-2 pr-3 text-right font-medium'>
-            {t('Consumption')}
+            {t('Quota (quota)')}
           </th>
-          <th className='py-2 text-right font-medium'>{t('Commissionable')}</th>
+          <th className='py-2 pr-3 text-right font-medium'>
+            {t('Consumption Fee (CNY)')}
+          </th>
+          <th className='py-2 text-right font-medium'>
+            {t('Commissionable Fee (CNY)')}
+          </th>
         </tr>
       </thead>
       <tbody>
@@ -235,7 +239,9 @@ function SharesTable(props: { rows: RevenueShareReportRow[] }) {
           <th className='py-2 pr-3 font-medium'>{t('Type')}</th>
           <th className='py-2 pr-3 font-medium'>{t('Beneficiary')}</th>
           <th className='py-2 pr-3 text-right font-medium'>{t('Ratio')}</th>
-          <th className='py-2 pr-3 text-right font-medium'>{t('Payable')}</th>
+          <th className='py-2 pr-3 text-right font-medium'>
+            {t('Payable Fee (CNY)')}
+          </th>
           <th className='py-2 pr-3 font-medium'>{t('Usage Period')}</th>
           <th className='py-2 font-medium'>{t('Settlement Period')}</th>
         </tr>
@@ -275,7 +281,9 @@ function ProviderEntriesTable(props: {
           <th className='py-2 pr-3 font-medium'>{t('Type')}</th>
           <th className='py-2 pr-3 font-medium'>{t('Beneficiary')}</th>
           <th className='py-2 pr-3 text-right font-medium'>{t('Ratio')}</th>
-          <th className='py-2 pr-3 text-right font-medium'>{t('Amount')}</th>
+          <th className='py-2 pr-3 text-right font-medium'>
+            {t('Fee (CNY)')}
+          </th>
           <th className='py-2 pr-3 font-medium'>{t('Usage Period')}</th>
           <th className='py-2 font-medium'>{t('Settlement Period')}</th>
         </tr>
@@ -580,23 +588,23 @@ export function RevenueReportPanel(props: { mode: 'tenant' | 'root' }) {
               value={String(summary.event_count)}
             />
             <SummaryCard
-              label={t('Amount')}
+              label={t('Quota (quota)')}
               value={summary.total_amount_quota.toLocaleString()}
             />
             <SummaryCard
-              label={t('Consumption')}
+              label={t('Consumption Fee (CNY)')}
               value={formatMicroMinorAmount(
                 summary.total_consumption_micro_minor
               )}
             />
             <SummaryCard
-              label={t('Commissionable')}
+              label={t('Commissionable Fee (CNY)')}
               value={formatMicroMinorAmount(
                 summary.total_commissionable_micro_minor
               )}
             />
             <SummaryCard
-              label={t('Payable')}
+              label={t('Payable Fee (CNY)')}
               value={formatMicroMinorAmount(
                 summary.total_share_payable_micro_minor
               )}

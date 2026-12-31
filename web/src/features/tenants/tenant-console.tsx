@@ -273,10 +273,10 @@ function UsersSection() {
         <span className='font-medium'>{user.username}</span>
         <span className='text-muted-foreground'>{user.email}</span>
         <span>
-          {t('Balance')}: {user.quota}
+          {t('Remaining Quota (quota)')}: {user.quota}
         </span>
         <span>
-          {t('Used')}: {user.used_quota}
+          {t('Used Quota (quota)')}: {user.used_quota}
         </span>
       </div>
     ))
@@ -319,7 +319,7 @@ function ReportsSection() {
               </div>
               <div className='rounded-md border p-3'>
                 <div className='text-muted-foreground text-xs'>
-                  {t('Balance')}
+                  {t('Remaining Quota (quota)')}
                 </div>
                 <div className='text-lg font-medium'>
                   {reportsQuery.data?.quota_sum ?? 0}
@@ -327,7 +327,7 @@ function ReportsSection() {
               </div>
               <div className='rounded-md border p-3'>
                 <div className='text-muted-foreground text-xs'>
-                  {t('Used')}
+                  {t('Used Quota (quota)')}
                 </div>
                 <div className='text-lg font-medium'>
                   {reportsQuery.data?.used_quota_sum ?? 0}

@@ -8145,9 +8145,9 @@
     "This confirmation unlocks payment features. Please read the statements carefully.": "确认后将解锁支付功能，请仔细阅读以下声明。",
     "Beneficiary": "受益人",
     "Beneficiary ID": "受益人 ID",
-    "Commissionable": "可分成金额",
+    "Commissionable": "可分成费用（CNY）",
     "Compensation Cost": "补偿成本",
-    "Consumption": "消费金额",
+    "Consumption": "消费费用（CNY）",
     "Customer Tenant": "客户租户",
     "Debt Recovery": "欠款回收",
     "Entry Type": "分录类型",
@@ -8158,7 +8158,7 @@
     "Failed to load revenue report": "加载收入报表失败",
     "Final": "首次结算",
     "Adjustment": "调整",
-    "Payable": "应付份额",
+    "Payable": "应付费用（CNY）",
     "Provider Entries": "中心分录",
     "Provider Tenant": "供应租户",
     "Revenue Reports": "收入报表",
@@ -8283,6 +8283,13 @@
     "Billing expression is required": "请填写计费表达式",
     "All branches are preserved and validated against Root token price bounds on save.": "保存时将保留全部分支，并按 Root Token 售价边界全量校验。",
     "Per-request price (CNY)": "按次单价（元）",
-    "This model is unpriced and cannot be edited here.": "该模型尚未配置计费方式，暂不可在此编辑。"
+    "This model is unpriced and cannot be edited here.": "该模型尚未配置计费方式，暂不可在此编辑。",
+    "Quota (quota)": "额度（quota）",
+    "Fee (CNY)": "费用（CNY）",
+    "Consumption Fee (CNY)": "消费费用（CNY）",
+    "Commissionable Fee (CNY)": "可分成费用（CNY）",
+    "Payable Fee (CNY)": "应付费用（CNY）",
+    "Remaining Quota (quota)": "剩余额度（quota）",
+    "Used Quota (quota)": "已用额度（quota）"
   }
 }

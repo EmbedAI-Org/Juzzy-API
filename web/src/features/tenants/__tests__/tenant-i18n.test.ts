@@ -99,6 +99,13 @@ describe('tenant page i18n coverage', () => {
     expect(zh['Compute Center']).toBe('算力中心')
     expect(zh['Platform']).toBe('平台')
     expect(zh['Tenant Owner']).toBe('租户负责人')
+    expect(zh['Quota (quota)']).toBe('额度（quota）')
+    expect(zh['Fee (CNY)']).toBe('费用（CNY）')
+    expect(zh['Consumption Fee (CNY)']).toBe('消费费用（CNY）')
+    expect(zh['Commissionable Fee (CNY)']).toBe('可分成费用（CNY）')
+    expect(zh['Payable Fee (CNY)']).toBe('应付费用（CNY）')
+    expect(zh['Remaining Quota (quota)']).toBe('剩余额度（quota）')
+    expect(zh['Used Quota (quota)']).toBe('已用额度（quota）')
   })
 
   it('translates validation issues including their params', () => {

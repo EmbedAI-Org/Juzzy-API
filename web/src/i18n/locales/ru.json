@@ -8145,9 +8145,9 @@
     "This confirmation unlocks payment features. Please read the statements carefully.": "Это подтверждение разблокирует функции оплаты. Пожалуйста, внимательно прочитайте положения.",
     "Beneficiary": "Получатель",
     "Beneficiary ID": "ID получателя",
-    "Commissionable": "Комиссионная база",
+    "Commissionable": "Комиссионная база (CNY)",
     "Compensation Cost": "Стоимость компенсации",
-    "Consumption": "Потребление",
+    "Consumption": "Стоимость потребления (CNY)",
     "Customer Tenant": "Клиентский арендатор",
     "Debt Recovery": "Взыскание долга",
     "Entry Type": "Тип проводки",
@@ -8158,7 +8158,7 @@
     "Failed to load revenue report": "Не удалось загрузить отчёт по доходам",
     "Final": "Первоначальный расчёт",
     "Adjustment": "Корректировка",
-    "Payable": "К выплате",
+    "Payable": "К выплате (CNY)",
     "Provider Entries": "Проводки провайдера",
     "Provider Tenant": "Арендатор-провайдер",
     "Revenue Reports": "Отчёты по доходам",
@@ -8283,6 +8283,13 @@
     "Billing expression is required": "Укажите выражение биллинга",
     "All branches are preserved and validated against Root token price bounds on save.": "При сохранении все ветви сохраняются и проверяются по границам цен Root.",
     "Per-request price (CNY)": "Цена за запрос (CNY)",
-    "This model is unpriced and cannot be edited here.": "Для этой модели не настроена тарификация, редактирование здесь недоступно."
+    "This model is unpriced and cannot be edited here.": "Для этой модели не настроена тарификация, редактирование здесь недоступно.",
+    "Quota (quota)": "Квота (quota)",
+    "Fee (CNY)": "Плата (CNY)",
+    "Consumption Fee (CNY)": "Стоимость потребления (CNY)",
+    "Commissionable Fee (CNY)": "Комиссионная база (CNY)",
+    "Payable Fee (CNY)": "К выплате (CNY)",
+    "Remaining Quota (quota)": "Остаток квоты (quota)",
+    "Used Quota (quota)": "Использовано квоты (quota)"
   }
 }
