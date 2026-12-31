@@ -68,6 +68,28 @@ describe('ModelsFilter client_source filter', () => {
     })
   })
 
+  it('hides client_source selector when showClientSource is false (Flow tab)', async () => {
+    const user = userEvent.setup()
+    const initial = buildDefaultDashboardFilters(
+      DEFAULT_DASHBOARD_CHART_PREFERENCES
+    )
+
+    render(
+      <ModelsFilter
+        preferences={DEFAULT_DASHBOARD_CHART_PREFERENCES}
+        currentFilters={initial}
+        onFilterChange={vi.fn()}
+        onReset={vi.fn()}
+        showClientSource={false}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(
+      screen.queryByRole('combobox', { name: 'Client Source' })
+    ).not.toBeInTheDocument()
+  })
+
   it('includes client_source in buildQueryParams only when non-empty', () => {
     const range = { start_timestamp: 1000, end_timestamp: 2000 }
     expect(
