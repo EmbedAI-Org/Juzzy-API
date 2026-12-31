@@ -81,6 +81,7 @@ export function Wallet(props: WalletProps) {
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false)
   const [billingDialogOpen, setBillingDialogOpen] = useState(false)
+  const [billingHistoryRefreshKey, setBillingHistoryRefreshKey] = useState(0)
   const [refundDialogOpen, setRefundDialogOpen] = useState(false)
   const [redemptionCode, setRedemptionCode] = useState('')
   const [creemDialogOpen, setCreemDialogOpen] = useState(false)
@@ -160,6 +161,7 @@ export function Wallet(props: WalletProps) {
           event.data.type === 'wechat-payment-success')
       ) {
         void fetchUser()
+        setBillingHistoryRefreshKey((key) => key + 1)
       }
     }
     window.addEventListener('message', handlePaymentSuccess)
@@ -439,6 +441,7 @@ export function Wallet(props: WalletProps) {
       <BillingHistoryDialog
         open={billingDialogOpen}
         onOpenChange={setBillingDialogOpen}
+        refreshKey={billingHistoryRefreshKey}
       />
 
       {isAdmin && (

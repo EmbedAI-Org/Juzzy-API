@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
@@ -45,7 +45,20 @@ beforeEach(async () => {
   })
 })
 
-afterEach(() => vi.restoreAllMocks())
+function setDocumentHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', {
+    configurable: true,
+    value: hidden,
+  })
+}
+
+afterEach(() => {
+  cleanup()
+  Reflect.deleteProperty(document, 'hidden')
+  vi.useRealTimers()
+  vi.clearAllMocks()
+  vi.restoreAllMocks()
+})
 
 function makeRefundRequest(
   overrides: Partial<RefundRequestRecord>
@@ -267,4 +280,197 @@ it('displays WeChat provider, refund number, failure reason and pending badge', 
   expect(screen.getByText('WeChat Pay')).toBeVisible()
   expect(screen.getByText(/WXR123456/)).toBeVisible()
   expect(screen.getByText(/ABNORMAL: WeChat refund is abnormal/)).toBeVisible()
+})
+
+it('polls every 5 seconds while refunding and stops after all become terminal', async () => {
+  vi.useFakeTimers()
+  let calls = 0
+  const get = vi.spyOn(api, 'get').mockImplementation(async () => {
+    calls += 1
+    const record = makeRefundRequest({
+      id: 11,
+      trade_no: 'refund-poll',
+      refund_status: calls === 1 ? 'refunding' : 'refunded',
+      refund_time: calls === 1 ? 0 : 2,
+    })
+    return {
+      data: {
+        success: true,
+        data: { total: 1, items: [record] },
+      },
+    } as never
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RefundManagementDialog open onOpenChange={vi.fn()} />
+    </I18nextProvider>
+  )
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(screen.getByText('Refund processing')).toBeVisible()
+  expect(get).toHaveBeenCalledTimes(1)
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(4999)
+  })
+  expect(get).toHaveBeenCalledTimes(1)
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(screen.getByText('Refunded')).toBeVisible()
+  expect(screen.queryByText('Refund processing')).not.toBeInTheDocument()
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10000)
+  })
+  expect(get).toHaveBeenCalledTimes(2)
+})
+
+it('does not poll when there are no refunding records', async () => {
+  vi.useFakeTimers()
+  const get = mockRefundApi([
+    makeRefundRequest({
+      id: 11,
+      trade_no: 'refund-terminal',
+      refund_status: 'pending',
+    }),
+  ])
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RefundManagementDialog open onOpenChange={vi.fn()} />
+    </I18nextProvider>
+  )
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(screen.getByText('refund-terminal')).toBeVisible()
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15000)
+  })
+  expect(get).toHaveBeenCalledTimes(1)
+})
+
+it('stops polling after the dialog closes or unmounts', async () => {
+  vi.useFakeTimers()
+  const get = mockRefundApi([
+    makeRefundRequest({
+      id: 11,
+      trade_no: 'refund-close-poll',
+      refund_status: 'refunding',
+    }),
+  ])
+  const { rerender } = render(
+    <I18nextProvider i18n={i18n}>
+      <RefundManagementDialog open onOpenChange={vi.fn()} />
+    </I18nextProvider>
+  )
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(get).toHaveBeenCalledTimes(1)
+
+  rerender(
+    <I18nextProvider i18n={i18n}>
+      <RefundManagementDialog open={false} onOpenChange={vi.fn()} />
+    </I18nextProvider>
+  )
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10000)
+  })
+  expect(get).toHaveBeenCalledTimes(1)
+})
+
+it('keeps records and retries silently when polling fails', async () => {
+  vi.useFakeTimers()
+  let calls = 0
+  const get = vi.spyOn(api, 'get').mockImplementation(async () => {
+    calls += 1
+    if (calls === 2) {
+      throw new Error('network unavailable')
+    }
+    const record = makeRefundRequest({
+      id: 11,
+      trade_no: 'refund-silent-fail',
+      refund_status: calls === 1 ? 'refunding' : 'refunded',
+      refund_time: calls === 1 ? 0 : 2,
+    })
+    return {
+      data: {
+        success: true,
+        data: { total: 1, items: [record] },
+      },
+    } as never
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RefundManagementDialog open onOpenChange={vi.fn()} />
+    </I18nextProvider>
+  )
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(screen.getByText('Refund processing')).toBeVisible()
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000)
+  })
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(toast.error).not.toHaveBeenCalled()
+  expect(screen.getByText('refund-silent-fail')).toBeVisible()
+  expect(screen.getByText('Refund processing')).toBeVisible()
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000)
+  })
+  expect(get).toHaveBeenCalledTimes(3)
+  expect(screen.getByText('Refunded')).toBeVisible()
+})
+
+it('skips hidden-tab polling and refreshes immediately when visible again', async () => {
+  vi.useFakeTimers()
+  let calls = 0
+  const get = vi.spyOn(api, 'get').mockImplementation(async () => {
+    calls += 1
+    const record = makeRefundRequest({
+      id: 11,
+      trade_no: 'refund-visibility',
+      refund_status: calls === 1 ? 'refunding' : 'refunded',
+      refund_time: calls === 1 ? 0 : 2,
+    })
+    return {
+      data: {
+        success: true,
+        data: { total: 1, items: [record] },
+      },
+    } as never
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RefundManagementDialog open onOpenChange={vi.fn()} />
+    </I18nextProvider>
+  )
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(get).toHaveBeenCalledTimes(1)
+
+  setDocumentHidden(true)
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(5000)
+  })
+  expect(get).toHaveBeenCalledTimes(1)
+
+  setDocumentHidden(false)
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(screen.getByText('Refunded')).toBeVisible()
 })

@@ -43,10 +43,19 @@ interface UseBillingHistoryOptions {
   initialPage?: number
   /** Initial page size */
   initialPageSize?: number
+  /** Only fetch while the history view is open; reopening fetches a fresh page. */
+  open?: boolean
+  /** Changing this value refreshes the list while open. */
+  refreshKey?: number
 }
 
 export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
-  const { initialPage = 1, initialPageSize = 10 } = options
+  const {
+    initialPage = 1,
+    initialPageSize = 10,
+    open = true,
+    refreshKey = 0,
+  } = options
   const isAdmin = useIsAdmin()
 
   const [records, setRecords] = useState<TopupRecord[]>([])
@@ -199,12 +208,12 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     []
   )
 
-  // Fetch data after the search draft has settled.
+  // Fetch data after the search draft has settled, and on every re-open.
   useEffect(() => {
-    if (keyword !== debouncedKeyword) return
+    if (!open || keyword !== debouncedKeyword) return
 
     fetchBillingHistory()
-  }, [debouncedKeyword, fetchBillingHistory, keyword])
+  }, [open, refreshKey, debouncedKeyword, fetchBillingHistory, keyword])
 
   return {
     records,

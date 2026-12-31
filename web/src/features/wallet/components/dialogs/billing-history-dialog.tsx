@@ -74,11 +74,13 @@ import type { TopupRecord } from '../../types'
 interface BillingHistoryDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  refreshKey?: number
 }
 
 export function BillingHistoryDialog({
   open,
   onOpenChange,
+  refreshKey = 0,
 }: BillingHistoryDialogProps) {
   const { t } = useTranslation()
   const {
@@ -98,7 +100,7 @@ export function BillingHistoryDialog({
     handleRefundStatusFilterChange,
     handleCompleteOrder,
     handleApplyRefund,
-  } = useBillingHistory()
+  } = useBillingHistory({ open, refreshKey })
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
   const [forceConfirmTradeNo, setForceConfirmTradeNo] = useState<string | null>(

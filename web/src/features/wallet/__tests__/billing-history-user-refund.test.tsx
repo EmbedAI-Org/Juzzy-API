@@ -193,6 +193,68 @@ it('shows unified statuses, rejection reason, and apply button only for eligible
   ).toHaveLength(2)
 })
 
+it('fetches history only when open and shows new orders after reopening', async () => {
+  let historyCalls = 0
+  vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+    if (url === '/api/user/self') {
+      return { data: { success: true, data: { quota: 100 } } } as never
+    }
+    historyCalls += 1
+    const items =
+      historyCalls === 1
+        ? [
+            makeRecord({
+              id: 1,
+              trade_no: 'order-before-pay',
+              status: 'pending',
+            }),
+          ]
+        : [
+            makeRecord({
+              id: 2,
+              trade_no: 'order-new-paid',
+              status: 'success',
+            }),
+          ]
+    return {
+      data: { success: true, data: { total: items.length, items } },
+    } as never
+  })
+
+  const { rerender } = render(
+    <I18nextProvider i18n={i18n}>
+      <BillingHistoryDialog open={false} onOpenChange={vi.fn()} />
+    </I18nextProvider>
+  )
+  await waitFor(() => expect(historyCalls).toBe(0))
+
+  rerender(
+    <I18nextProvider i18n={i18n}>
+      <BillingHistoryDialog open onOpenChange={vi.fn()} />
+    </I18nextProvider>
+  )
+  expect(await screen.findByText('order-before-pay')).toBeVisible()
+  expect(screen.getByText('Status: Pending payment')).toBeVisible()
+  expect(historyCalls).toBe(1)
+
+  rerender(
+    <I18nextProvider i18n={i18n}>
+      <BillingHistoryDialog open={false} onOpenChange={vi.fn()} />
+    </I18nextProvider>
+  )
+  await waitFor(() => expect(historyCalls).toBe(1))
+
+  rerender(
+    <I18nextProvider i18n={i18n}>
+      <BillingHistoryDialog open onOpenChange={vi.fn()} />
+    </I18nextProvider>
+  )
+  expect(await screen.findByText('order-new-paid')).toBeVisible()
+  expect(screen.getByText('Status: Payment successful')).toBeVisible()
+  expect(screen.queryByText('order-before-pay')).not.toBeInTheDocument()
+  expect(historyCalls).toBe(2)
+})
+
 it('filters refund orders, combines with keyword and resets page to one', async () => {
   const records = [makeRecord({ trade_no: 'order-filter' })]
   const get = mockApi(records, 100, { total: 25 })
