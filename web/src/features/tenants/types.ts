@@ -165,6 +165,64 @@ export interface SettlementRulePayload {
   items: SettlementRuleItemPayload[]
 }
 
+export interface SettlementRuleProviderOption {
+  id: number
+  code: string
+  name: string
+  type: string
+}
+
+export interface SettlementRuleOptions {
+  providers: SettlementRuleProviderOption[]
+  models: string[]
+  beneficiaries: SettlementBeneficiary[]
+}
+
+export interface SettlementRuleVersionDetail {
+  rule: SettlementRule
+  items: SettlementRuleItem[]
+  beneficiaries: SettlementBeneficiary[]
+}
+
+export interface SettlementScopeDetail {
+  id: number
+  tenant_id: number
+  rule_type: string
+  scope_key: string
+  model_name?: string
+  provider_tenant_id?: number | null
+  priority?: number
+  status: string
+}
+
+export interface DefaultSettlementRuleAdminView {
+  scope?: SettlementScopeDetail | null
+  current_rule?: SettlementRuleVersionDetail | null
+  history: SettlementRuleVersionDetail[]
+}
+
+export interface ExclusiveSettlementRuleView {
+  scope: SettlementScopeDetail
+  provider_code?: string
+  provider_name?: string
+  provider_type?: string
+  current_rule?: SettlementRuleVersionDetail | null
+  history: SettlementRuleVersionDetail[]
+}
+
+export interface TenantSettlementRulesResponse {
+  tenant_id: number
+  default_rule?: DefaultSettlementRuleAdminView | null
+  exclusive_rules: ExclusiveSettlementRuleView[]
+  options: SettlementRuleOptions
+}
+
+export interface PublishExclusiveSettlementRulePayload {
+  provider_tenant_id: number
+  model_name: string
+  items: Array<{ beneficiary_id: number; ratio_bps: number }>
+}
+
 export interface TransferDomainPayload {
   from_tenant_id: number
   domain_id: number
