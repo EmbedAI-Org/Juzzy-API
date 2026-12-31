@@ -142,6 +142,12 @@ func ensureTenantBeneficiariesTx(tx *gorm.DB) error {
 			}
 		} else if err != nil {
 			return err
+		} else if existing.TenantId == nil {
+			if updateErr := tx.Model(&TenantSettlementBeneficiary{}).
+				Where("id = ? AND tenant_id IS NULL", existing.Id).
+				Update("tenant_id", t.Id).Error; updateErr != nil {
+				return updateErr
+			}
 		}
 	}
 	return nil

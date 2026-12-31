@@ -149,3 +149,48 @@ func TestExclusiveSettlementRulePublishVersionAndDisableCoverage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "disabled", disabled.Scope.Status)
 }
+
+func TestEnsureTenantBeneficiariesBackfillsNullTenantOnly(t *testing.T) {
+	db, platform, dist, center := setupSettlementAdminTestDB(t)
+
+	nullOwner := &TenantSettlementBeneficiary{
+		Type:   TenantTypeDistributor,
+		Code:   dist.Code,
+		Status: TenantSettlementBeneficiaryActive,
+	}
+	require.NoError(t, db.Create(nullOwner).Error)
+	require.Nil(t, nullOwner.TenantId)
+
+	preservedTenantID := platform.Id
+	preserved := &TenantSettlementBeneficiary{
+		Type:     TenantTypeComputeCenter,
+		Code:     center.Code,
+		TenantId: &preservedTenantID,
+		Status:   TenantSettlementBeneficiaryActive,
+	}
+	require.NoError(t, db.Create(preserved).Error)
+
+	require.NoError(t, EnsureTenantBeneficiaries())
+	require.NoError(t, EnsureTenantBeneficiaries())
+
+	var backfilled TenantSettlementBeneficiary
+	require.NoError(t, db.First(&backfilled, "id = ?", nullOwner.Id).Error)
+	require.NotNil(t, backfilled.TenantId)
+	assert.EqualValues(t, dist.Id, *backfilled.TenantId)
+	assert.Equal(t, TenantSettlementBeneficiaryActive, backfilled.Status)
+
+	var preservedAfter TenantSettlementBeneficiary
+	require.NoError(t, db.First(&preservedAfter, "id = ?", preserved.Id).Error)
+	require.NotNil(t, preservedAfter.TenantId)
+	assert.EqualValues(t, platform.Id, *preservedAfter.TenantId, "existing non-null tenant ownership must not be overwritten")
+
+	var created TenantSettlementBeneficiary
+	require.NoError(t, db.First(&created, "code = ?", "platform").Error)
+	require.NotNil(t, created.TenantId)
+	assert.EqualValues(t, platform.Id, *created.TenantId)
+	assert.Equal(t, TenantSettlementBeneficiaryActive, created.Status)
+
+	var count int64
+	require.NoError(t, db.Model(&TenantSettlementBeneficiary{}).Count(&count).Error)
+	assert.EqualValues(t, 3, count, "repeated ensure must be idempotent")
+}
