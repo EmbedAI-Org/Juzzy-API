@@ -438,6 +438,23 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		}
 	}
 
+	if !tieredBillingApplied && !relayInfo.PriceData.UsePrice {
+		if err := ValidateLegacyCacheWriteSummary(relayInfo, billingUsage, summary); err != nil {
+			logger.LogError(ctx, common.LogText("legacy cache-write price bound rejected at settlement: model=%s err=%s", summary.ModelName, err.Error()))
+			common.SetContextKey(ctx, constant.ContextKeyAdminRejectReason, err.Error())
+			if relayInfo.OperationId != "" {
+				if _, cancelErr := CancelBillingOperation(relayInfo.OperationId, err.Error()); cancelErr != nil {
+					logger.LogError(ctx, common.LogText("error canceling billing operation after cache-write bound rejection: %s", cancelErr.Error()))
+				}
+			} else if relayInfo.Billing != nil {
+				relayInfo.Billing.Refund(ctx)
+			} else if relayInfo.FinalPreConsumedQuota > 0 {
+				_ = PostConsumeQuota(relayInfo, -relayInfo.FinalPreConsumedQuota, relayInfo.FinalPreConsumedQuota, false)
+			}
+			return
+		}
+	}
+
 	for _, item := range summary.ToolSurchargeItems {
 		q := decimal.NewFromFloat(item.Price).
 			Mul(decimal.NewFromInt(int64(item.Count))).
