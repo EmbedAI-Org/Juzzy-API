@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
@@ -368,4 +370,209 @@ func TestRefundQuotaCacheDeltaSupportsNegativeBalance(t *testing.T) {
 	cached, err := GetUserCache(user.Id)
 	require.NoError(t, err)
 	assert.Equal(t, -50, cached.Quota)
+}
+
+func insertWechatRefundTestTopUp(t *testing.T, tradeNo string, userID int, amount int64, money float64, payMoneyFen int64, refundStatus string) *TopUp {
+	t.Helper()
+	topUp := &TopUp{
+		UserId:          userID,
+		Amount:          amount,
+		Money:           money,
+		PayMoneyFen:     payMoneyFen,
+		TradeNo:         tradeNo,
+		PaymentMethod:   PaymentMethodWechat,
+		PaymentProvider: PaymentProviderWechat,
+		Status:          common.TopUpStatusSuccess,
+		CompleteTime:    common.GetTimestamp(),
+		CreateTime:      common.GetTimestamp(),
+		RefundStatus:    refundStatus,
+	}
+	require.NoError(t, DB.Create(topUp).Error)
+	return topUp
+}
+
+func TestWechatRefundStateMachineFailureAbnormalAndReapply(t *testing.T) {
+	truncateTables(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 1
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+
+	insertAlipayRefundTestUser(t, 531, 100, "wechat_refund_user", "wechat_refund@example.com")
+	insertWechatRefundTestTopUp(t, "wechat-refund-order", 531, 50, 50, 5000, "")
+
+	updated, refundQuota, err := ApplyTopUpRefund(531, "wechat-refund-order")
+	require.NoError(t, err)
+	assert.Equal(t, 50, refundQuota)
+	assert.Equal(t, RefundStatusPending, updated.RefundStatus)
+
+	start, err := StartTopUpRefund("wechat-refund-order", false)
+	require.NoError(t, err)
+	assert.Equal(t, RefundStatusRefunding, start.TopUp.RefundStatus)
+	assert.Equal(t, 50, start.UserQuotaAfter)
+	assert.NotEmpty(t, start.RefundNo)
+	assert.LessOrEqual(t, len(start.RefundNo), 64)
+	assert.Regexp(t, `^WXR[0-9A-Za-z]+$`, start.RefundNo)
+	firstRefundNo := start.RefundNo
+	assert.Equal(t, 50, getUserQuotaForPaymentGuardTest(t, 531))
+
+	abnormal, changed, err := RecordWechatTopUpRefundAbnormal("wechat-refund-order", firstRefundNo, "ABNORMAL: test")
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, RefundStatusRefunding, abnormal.RefundStatus)
+	assert.Equal(t, "ABNORMAL: test", abnormal.RefundFailReason)
+	assert.Equal(t, 50, getUserQuotaForPaymentGuardTest(t, 531))
+	_, changed, err = RecordWechatTopUpRefundAbnormal("wechat-refund-order", firstRefundNo, "ABNORMAL: test")
+	require.NoError(t, err)
+	assert.False(t, changed)
+
+	_, _, _, err = FailWechatTopUpRefund("wechat-refund-order", "wrong-refund-no", "CLOSED: test")
+	require.ErrorIs(t, err, ErrTopUpRefundNoMismatch)
+	assert.Equal(t, RefundStatusRefunding, GetTopUpByTradeNo("wechat-refund-order").RefundStatus)
+
+	failed, restored, changed, err := FailWechatTopUpRefund("wechat-refund-order", firstRefundNo, "CLOSED: test")
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, 50, restored)
+	assert.Equal(t, RefundStatusRejected, failed.RefundStatus)
+	assert.Equal(t, "CLOSED: test", failed.RefundFailReason)
+	assert.Equal(t, 100, getUserQuotaForPaymentGuardTest(t, 531))
+	_, restored, changed, err = FailWechatTopUpRefund("wechat-refund-order", firstRefundNo, "CLOSED: test")
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Zero(t, restored)
+	assert.Equal(t, 100, getUserQuotaForPaymentGuardTest(t, 531))
+
+	reapplied, _, err := ApplyTopUpRefund(531, "wechat-refund-order")
+	require.NoError(t, err)
+	assert.Equal(t, RefundStatusPending, reapplied.RefundStatus)
+	assert.Empty(t, reapplied.RefundFailReason)
+	assert.Empty(t, reapplied.RefundNo)
+
+	secondStart, err := StartTopUpRefund("wechat-refund-order", false)
+	require.NoError(t, err)
+	assert.NotEqual(t, firstRefundNo, secondStart.RefundNo)
+	assert.Equal(t, RefundStatusRefunding, secondStart.TopUp.RefundStatus)
+	assert.Equal(t, 50, getUserQuotaForPaymentGuardTest(t, 531))
+
+	_, _, err = MarkTopUpRefundedWithRefundNo("wechat-refund-order", firstRefundNo)
+	require.ErrorIs(t, err, ErrTopUpRefundNoMismatch)
+	marked, changed, err := MarkTopUpRefundedWithRefundNo("wechat-refund-order", secondStart.RefundNo)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, RefundStatusRefunded, marked.RefundStatus)
+	assert.NotZero(t, marked.RefundTime)
+	_, changed, err = MarkTopUpRefundedWithRefundNo("wechat-refund-order", secondStart.RefundNo)
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Equal(t, 50, getUserQuotaForPaymentGuardTest(t, 531))
+}
+
+func TestTopUpRefundRequestsIncludeBothProviders(t *testing.T) {
+	truncateTables(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 1
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+
+	insertAlipayRefundTestUser(t, 541, 100, "both_alipay", "both_alipay@example.com")
+	insertAlipayRefundTestUser(t, 542, 100, "both_wechat", "both_wechat@example.com")
+	insertAlipayRefundTopUp(t, "refund-mixed-alipay", 541, 20, 20, RefundStatusPending, "")
+	insertWechatRefundTestTopUp(t, "refund-mixed-wechat", 542, 30, 30, 3000, RefundStatusPending)
+	insertWechatRefundTestTopUp(t, "refund-mixed-wechat-refunding", 542, 40, 40, 4000, RefundStatusRefunding)
+
+	page := &common.PageInfo{Page: 1, PageSize: 10}
+	rows, total, err := GetAlipayTopUpRefundRequests("", "", page)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, total)
+	require.Len(t, rows, 3)
+	seen := map[string]bool{}
+	for _, row := range rows {
+		seen[row.TradeNo] = true
+	}
+	assert.True(t, seen["refund-mixed-alipay"])
+	assert.True(t, seen["refund-mixed-wechat"])
+	assert.True(t, seen["refund-mixed-wechat-refunding"])
+
+	rows, total, err = GetTopUpRefundRequests("both_wechat", "", page)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, total)
+	require.Len(t, rows, 2)
+
+	count, err := GetAlipayTopUpRefundPendingCount()
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, count)
+}
+
+func TestUserTopUpHistoryIncludesOldWechatSuccessOnly(t *testing.T) {
+	truncateTables(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 1
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+
+	oldTime := time.Now().Add(-40 * 24 * time.Hour).Unix()
+	insertAlipayRefundTestUser(t, 711, 100, "wechat_history_user", "wechat_history@example.com")
+	create := func(tradeNo, provider, status string) {
+		t.Helper()
+		require.NoError(t, DB.Create(&TopUp{
+			UserId: 711, Amount: 10, Money: 10, TradeNo: tradeNo,
+			PaymentMethod: provider, PaymentProvider: provider,
+			CreateTime: oldTime, CompleteTime: oldTime, Status: status,
+		}).Error)
+	}
+	create("old-wechat-success", PaymentProviderWechat, common.TopUpStatusSuccess)
+	create("old-wechat-pending", PaymentProviderWechat, common.TopUpStatusPending)
+	create("old-wechat-expired", PaymentProviderWechat, common.TopUpStatusExpired)
+	create("old-alipay-success", PaymentProviderAlipay, common.TopUpStatusSuccess)
+
+	page := &common.PageInfo{Page: 1, PageSize: 10}
+	rows, total, err := GetUserTopUps(711, page)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, total)
+	assert.Equal(t, []string{"old-alipay-success", "old-wechat-success"}, topUpTradeNos(rows))
+	searched, searchedTotal, err := SearchUserTopUps(711, "old-wechat-success", page)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, searchedTotal)
+	assert.Equal(t, []string{"old-wechat-success"}, topUpTradeNos(searched))
+}
+
+func TestWechatRefundFailureConcurrentRestoresQuotaOnce(t *testing.T) {
+	truncateTables(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 1
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+
+	insertAlipayRefundTestUser(t, 551, 100, "wechat_conc_user", "wechat_conc@example.com")
+	insertWechatRefundTestTopUp(t, "wechat-refund-concurrent", 551, 50, 50, 5000, "")
+	_, _, err := ApplyTopUpRefund(551, "wechat-refund-concurrent")
+	require.NoError(t, err)
+	start, err := StartTopUpRefund("wechat-refund-concurrent", false)
+	require.NoError(t, err)
+	assert.Equal(t, 50, getUserQuotaForPaymentGuardTest(t, 551))
+
+	type result struct {
+		restored int
+		changed  bool
+		err      error
+	}
+	results := make(chan result, 4)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			_, restored, changed, failErr := FailWechatTopUpRefund("wechat-refund-concurrent", start.RefundNo, "CLOSED: concurrent")
+			results <- result{restored: restored, changed: changed, err: failErr}
+		})
+	}
+	wg.Wait()
+	close(results)
+	restoredTotal, changedCount := 0, 0
+	for res := range results {
+		require.NoError(t, res.err)
+		restoredTotal += res.restored
+		if res.changed {
+			changedCount++
+		}
+	}
+	assert.Equal(t, 50, restoredTotal)
+	assert.Equal(t, 1, changedCount)
+	assert.Equal(t, 100, getUserQuotaForPaymentGuardTest(t, 551))
+	assert.Equal(t, RefundStatusRejected, GetTopUpByTradeNo("wechat-refund-concurrent").RefundStatus)
 }

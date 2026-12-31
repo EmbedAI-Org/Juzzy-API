@@ -103,3 +103,10 @@ channel.notify_scheduled_subject: "渠道“{{.Name}}” (#{{.Id}}) 插件通知
 # Alipay refund request notices sent to administrators
 topup.refund_request_subject: "新的支付宝退款申请"
 topup.refund_request_content: "用户 {{.Username}}（ID：{{.UserId}}）申请退款支付宝订单 {{.TradeNo}}。实付金额：{{.Amount}}；应扣额度：{{.Quota}}。"
+topup.wechat_refund_request_subject: "新的微信支付退款申请"
+topup.wechat_refund_request_content: "用户 {{.Username}}（ID：{{.UserId}}）申请退款微信支付订单 {{.TradeNo}}。实付金额：{{.Amount}}；应扣额度：{{.Quota}}。"
+topup.wechat_refund_abnormal_subject: "微信支付退款异常"
+topup.wechat_refund_abnormal_content: "微信支付订单 {{.TradeNo}}（用户 ID：{{.UserId}}，退款单号：{{.RefundNo}}，金额：{{.Amount}}）退款异常：{{.Reason}}。用户额度未恢复，请在微信支付商户平台处理。"
+topup.wechat_refund_failed_subject: "微信支付退款失败"
+topup.wechat_refund_failed_content: "微信支付订单 {{.TradeNo}}（用户 ID：{{.UserId}}，退款单号：{{.RefundNo}}，金额：{{.Amount}}）退款失败：{{.Reason}}。用户额度已恢复。"
+topup.wechat_pay_config_incomplete: "无法启用微信支付，必填配置缺失或无效：{{.Fields}}"

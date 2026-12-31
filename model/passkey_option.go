@@ -102,6 +102,11 @@ func UpdatePasskeyDomainOptions(values map[string]string, preview bool, confirma
 			return nil, err
 		}
 	}
+	// 批量或单项更新 ServerAddress 时会走 passkey 专用事务，这里补上微信支付生效配置校验，
+	// 避免首次写入完整凭据时绕过启用配置校验。
+	if err := validateWechatConfigTransition(values); err != nil {
+		return nil, err
+	}
 	var change *PasskeyDomainChange
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		settings, serverAddress, err := lockPasskeyDomainSettings(tx)

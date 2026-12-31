@@ -206,3 +206,38 @@ it('requires the force completion acknowledgement and sends force=true', async (
     })
   )
 })
+
+it('shows Complete Order but not Force Complete for expired WeChat direct orders', async () => {
+  await renderBillingHistory([
+    makeRecord({
+      id: 31,
+      status: 'expired',
+      payment_method: 'wechat_direct',
+      trade_no: 'order-expired-wechat',
+    }),
+  ])
+
+  expect(
+    screen.getAllByRole('button', { name: 'Complete Order' })
+  ).toHaveLength(1)
+  expect(
+    screen.queryByRole('button', { name: 'Force Complete' })
+  ).not.toBeInTheDocument()
+})
+
+it('shows internal refund failure reasons to administrators in billing history', async () => {
+  await renderBillingHistory([
+    makeRecord({
+      id: 41,
+      status: 'success',
+      payment_method: 'wechat_direct',
+      trade_no: 'order-admin-refund-failed',
+      refund_status: 'rejected',
+      refund_fail_reason:
+        'ABNORMAL: WeChat refund is abnormal, please handle it in the WeChat Pay merchant platform',
+    }),
+  ])
+
+  expect(screen.getByText(/Refund failure reason/)).toBeVisible()
+  expect(screen.getByText(/ABNORMAL: WeChat refund is abnormal/)).toBeVisible()
+})

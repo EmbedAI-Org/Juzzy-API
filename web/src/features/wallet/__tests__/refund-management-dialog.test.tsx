@@ -251,3 +251,20 @@ it('shows backend approval errors and retries refunding queries', async () => {
     })
   )
 })
+
+it('displays WeChat provider, refund number, failure reason and pending badge', async () => {
+  await renderRefundDialog([
+    makeRefundRequest({
+      id: 21,
+      trade_no: 'refund-wechat-abnormal',
+      payment_method: 'wechat_direct',
+      refund_status: 'refunding',
+      refund_no: 'WXR123456',
+      refund_fail_reason: 'ABNORMAL: WeChat refund is abnormal',
+    }),
+  ])
+
+  expect(screen.getByText('WeChat Pay')).toBeVisible()
+  expect(screen.getByText(/WXR123456/)).toBeVisible()
+  expect(screen.getByText(/ABNORMAL: WeChat refund is abnormal/)).toBeVisible()
+})

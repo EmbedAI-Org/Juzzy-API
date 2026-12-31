@@ -58,7 +58,8 @@ function parseJsonArray(data: unknown): unknown[] {
 function parsePaymentMethods(
   data: unknown,
   stripeMinTopup: number,
-  alipayMinTopup: number
+  alipayMinTopup: number,
+  wechatMinTopup: number
 ): PaymentMethod[] {
   return parseJsonArray(data)
     .filter(
@@ -75,6 +76,8 @@ function parsePaymentMethods(
         minTopup = stripeMinTopup
       } else if (minTopup <= 0 && type === 'alipay_direct') {
         minTopup = alipayMinTopup
+      } else if (minTopup <= 0 && type === 'wechat_direct') {
+        minTopup = wechatMinTopup
       }
 
       return {
@@ -191,7 +194,8 @@ export function useTopupInfo() {
         pay_methods: parsePaymentMethods(
           response.data.pay_methods,
           response.data.stripe_min_topup,
-          response.data.alipay_min_topup || 1
+          response.data.alipay_min_topup || 1,
+          response.data.wechat_min_topup || 1
         ),
         amount_options: parseAmountOptions(response.data.amount_options),
         discount: parseDiscountMap(response.data.discount),

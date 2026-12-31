@@ -3,6 +3,7 @@ package controller
 import (
 	"strings"
 
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
@@ -29,6 +30,45 @@ func isAlipayTopUpEnabled() bool {
 
 func isAlipayWebhookEnabled() bool {
 	return isAlipayTopUpEnabled()
+}
+
+func wechatNotifyURLs() (string, string) {
+	callbackBase := service.GetCallbackAddress()
+	return setting.ResolveWechatNotifyURL(setting.WechatNotifyURL, callbackBase),
+		setting.ResolveWechatRefundNotifyURL(setting.WechatRefundNotifyURL, callbackBase)
+}
+
+func isWechatWebhookConfigured() bool {
+	return strings.TrimSpace(setting.WechatPayMchID) != "" &&
+		strings.TrimSpace(setting.WechatPayAppID) != "" &&
+		len(strings.TrimSpace(setting.WechatPayAPIv3Key)) == 32 &&
+		strings.TrimSpace(setting.WechatPayPublicKeyPEM) != "" &&
+		strings.TrimSpace(setting.WechatPayPublicKeyID) != ""
+}
+
+func isWechatWebhookEnabled() bool {
+	if !isPaymentComplianceConfirmed() {
+		return false
+	}
+	return isWechatWebhookConfigured()
+}
+
+func isWechatTopUpEnabled() bool {
+	if !setting.WechatPayEnabled {
+		return false
+	}
+	if !isPaymentComplianceConfirmed() {
+		return false
+	}
+	if !isWechatWebhookConfigured() ||
+		strings.TrimSpace(setting.WechatPaySerialNo) == "" ||
+		strings.TrimSpace(setting.WechatPayPrivateKey) == "" {
+		return false
+	}
+	// 支付下单只依赖支付成功回调地址；退款回调地址在退款申请时使用，
+	// 未配置时仍可通过主动查询对账收敛，因此不阻止支付方式展示。
+	notifyURL, _ := wechatNotifyURLs()
+	return setting.ValidateWechatNotifyURL(notifyURL) == nil
 }
 
 func isStripeTopUpEnabled() bool {

@@ -31,10 +31,18 @@ type TopUp struct {
 	RefundRejectReason string `json:"refund_reject_reason" gorm:"type:varchar(255);default:''"`
 	RefundApplyTime    int64  `json:"refund_apply_time"`
 	RefundTime         int64  `json:"refund_time"`
+	// 微信支付专用字段：微信支付订单号、实付金额（分）、Native 二维码链接、
+	// 当前商户退款单号以及退款失败/异常原因。
+	ProviderTradeNo  string `json:"provider_trade_no" gorm:"type:varchar(64);default:''"`
+	PayMoneyFen      int64  `json:"pay_money_fen" gorm:"default:0"`
+	PayURL           string `json:"-" gorm:"type:varchar(512);default:''"`
+	RefundNo         string `json:"refund_no" gorm:"type:varchar(64);default:''"`
+	RefundFailReason string `json:"refund_fail_reason" gorm:"type:varchar(255);default:''"`
 }
 
 const (
 	PaymentMethodAlipay       = "alipay_direct"
+	PaymentMethodWechat       = "wechat_direct"
 	PaymentMethodStripe       = "stripe"
 	PaymentMethodCreem        = "creem"
 	PaymentMethodWaffo        = "waffo"
@@ -45,6 +53,7 @@ const (
 const (
 	PaymentProviderEpay         = "epay"
 	PaymentProviderAlipay       = "alipay"
+	PaymentProviderWechat       = "wechat"
 	PaymentProviderStripe       = "stripe"
 	PaymentProviderCreem        = "creem"
 	PaymentProviderWaffo        = "waffo"
@@ -57,6 +66,8 @@ var (
 	ErrTopUpNotFound         = errors.New("topup not found")
 	ErrTopUpStatusInvalid    = errors.New("topup status invalid")
 	ErrTopUpAmountMismatch   = errors.New("top-up amount mismatch")
+	// ErrTopUpTransactionMismatch 表示微信支付交易号与已保存订单不一致。
+	ErrTopUpTransactionMismatch = errors.New("payment transaction id mismatch")
 	// ErrTopUpLatePaymentRejected 表示迟到支付超出宽限期或宽限期已关闭，不能自动入账。
 	ErrTopUpLatePaymentRejected = errors.New("late payment outside grace period")
 	// The quota errors reach the web console, so they carry message keys.
@@ -159,12 +170,12 @@ func GetTopUpByTradeNo(tradeNo string) *TopUp {
 // GetPendingAlipayTopUpsBefore returns a batch of pending Alipay direct orders
 // created no later than createdBefore, for background reconciliation. Passing
 // afterID advances the scan past previously processed orders.
-func GetPendingAlipayTopUpsBefore(createdBefore int64, afterID int, limit int) ([]*TopUp, error) {
+func getPendingTopUpsBefore(provider string, createdBefore int64, afterID int, limit int) ([]*TopUp, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 	query := DB.Where("payment_provider = ? AND status = ? AND create_time <= ?",
-		PaymentProviderAlipay, common.TopUpStatusPending, createdBefore)
+		provider, common.TopUpStatusPending, createdBefore)
 	if afterID > 0 {
 		query = query.Where("id > ?", afterID)
 	}
@@ -173,21 +184,39 @@ func GetPendingAlipayTopUpsBefore(createdBefore int64, afterID int, limit int) (
 	return topUps, err
 }
 
+func GetPendingAlipayTopUpsBefore(createdBefore int64, afterID int, limit int) ([]*TopUp, error) {
+	return getPendingTopUpsBefore(PaymentProviderAlipay, createdBefore, afterID, limit)
+}
+
+// GetPendingWechatTopUpsBefore 返回一批待支付的微信直连订单，供后台对账任务查单/关单。
+func GetPendingWechatTopUpsBefore(createdBefore int64, afterID int, limit int) ([]*TopUp, error) {
+	return getPendingTopUpsBefore(PaymentProviderWechat, createdBefore, afterID, limit)
+}
+
 // GetExpiredAlipayTopUpsForLateCheck returns expired Alipay direct orders created
 // within [createdAfter, createdBefore], used to re-check orders that expired
 // recently for a possible late payment. Passing afterID advances the scan.
-func GetExpiredAlipayTopUpsForLateCheck(createdAfter, createdBefore int64, afterID int, limit int) ([]*TopUp, error) {
+func getExpiredTopUpsForLateCheck(provider string, createdAfter, createdBefore int64, afterID int, limit int) ([]*TopUp, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 	query := DB.Where("payment_provider = ? AND status = ? AND create_time >= ? AND create_time <= ?",
-		PaymentProviderAlipay, common.TopUpStatusExpired, createdAfter, createdBefore)
+		provider, common.TopUpStatusExpired, createdAfter, createdBefore)
 	if afterID > 0 {
 		query = query.Where("id > ?", afterID)
 	}
 	var topUps []*TopUp
 	err := query.Order("id asc").Limit(limit).Find(&topUps).Error
 	return topUps, err
+}
+
+func GetExpiredAlipayTopUpsForLateCheck(createdAfter, createdBefore int64, afterID int, limit int) ([]*TopUp, error) {
+	return getExpiredTopUpsForLateCheck(PaymentProviderAlipay, createdAfter, createdBefore, afterID, limit)
+}
+
+// GetExpiredWechatTopUpsForLateCheck 返回宽限期内需要复查是否迟到支付的微信直连订单。
+func GetExpiredWechatTopUpsForLateCheck(createdAfter, createdBefore int64, afterID int, limit int) ([]*TopUp, error) {
+	return getExpiredTopUpsForLateCheck(PaymentProviderWechat, createdAfter, createdBefore, afterID, limit)
 }
 
 // IsAlipayLateSettlementAllowed reports whether an expired Alipay order is still
@@ -198,6 +227,17 @@ func IsAlipayLateSettlementAllowed(topUp *TopUp) bool {
 	}
 	deadline := time.Unix(topUp.CreateTime, 0).Add(
 		time.Duration(setting.AlipayLatePaymentGraceHours) * time.Hour,
+	)
+	return !time.Now().After(deadline)
+}
+
+// IsWechatLateSettlementAllowed 报告超时微信订单是否仍在迟到支付宽限期内。
+func IsWechatLateSettlementAllowed(topUp *TopUp) bool {
+	if topUp == nil || topUp.CreateTime <= 0 || setting.WechatLatePaymentGraceHours <= 0 {
+		return false
+	}
+	deadline := time.Unix(topUp.CreateTime, 0).Add(
+		time.Duration(setting.WechatLatePaymentGraceHours) * time.Hour,
 	)
 	return !time.Now().After(deadline)
 }
@@ -373,6 +413,98 @@ func RechargeAlipay(tradeNo string, paidAmount string, callerIp string) (already
 	return false, late, nil
 }
 
+// RechargeWechat 原子完成微信直连订单：订单行锁、订单归属/金额/币种校验、
+// 成功状态更新与用户额度增加在同一事务内完成。重复回调与查单并发时最多入账一次；
+// expired 订单在宽限期内收到成功结果允许自动补入账（late=true）。
+func RechargeWechat(tradeNo string, transactionId string, totalFen int64, currency string, callerIp string) (alreadyDone bool, late bool, err error) {
+	tradeNo = strings.TrimSpace(tradeNo)
+	transactionId = strings.TrimSpace(transactionId)
+	if tradeNo == "" {
+		return false, false, errors.New("payment order number not provided")
+	}
+	if transactionId == "" || totalFen <= 0 || currency != "CNY" {
+		return false, false, ErrTopUpAmountMismatch
+	}
+
+	refCol := "`trade_no`"
+	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		refCol = `"trade_no"`
+	}
+
+	var quotaToAdd int
+	topUp := &TopUp{}
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(topUp).Error; err != nil {
+			return ErrTopUpNotFound
+		}
+		if topUp.PaymentProvider != PaymentProviderWechat {
+			return ErrPaymentMethodMismatch
+		}
+		if topUp.PayMoneyFen <= 0 || topUp.PayMoneyFen != totalFen || currency != "CNY" {
+			return ErrTopUpAmountMismatch
+		}
+		if topUp.ProviderTradeNo != "" && topUp.ProviderTradeNo != transactionId {
+			return ErrTopUpTransactionMismatch
+		}
+		if topUp.Status == common.TopUpStatusSuccess {
+			alreadyDone = true
+			if topUp.ProviderTradeNo == "" {
+				if err := tx.Model(&TopUp{}).
+					Where("id = ? AND provider_trade_no = ''", topUp.Id).
+					UpdateColumn("provider_trade_no", transactionId).Error; err != nil {
+					return err
+				}
+				topUp.ProviderTradeNo = transactionId
+			}
+			return nil
+		}
+		switch topUp.Status {
+		case common.TopUpStatusPending:
+		case common.TopUpStatusExpired:
+			if !IsWechatLateSettlementAllowed(topUp) {
+				return ErrTopUpLatePaymentRejected
+			}
+			late = true
+		default:
+			return ErrTopUpStatusInvalid
+		}
+		var quotaErr error
+		quotaToAdd, quotaErr = common.WalletQuotaFromDecimalStrict(
+			decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
+		)
+		if quotaErr != nil || quotaToAdd <= 0 {
+			return ErrInvalidTopUpQuota
+		}
+		topUp.CompleteTime = common.GetTimestamp()
+		topUp.Status = common.TopUpStatusSuccess
+		topUp.ProviderTradeNo = transactionId
+		if err := tx.Save(topUp).Error; err != nil {
+			return err
+		}
+		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
+	})
+	if err != nil {
+		if !errors.Is(err, ErrTopUpNotFound) && !errors.Is(err, ErrPaymentMethodMismatch) &&
+			!errors.Is(err, ErrTopUpStatusInvalid) && !errors.Is(err, ErrTopUpAmountMismatch) &&
+			!errors.Is(err, ErrTopUpTransactionMismatch) && !errors.Is(err, ErrTopUpLatePaymentRejected) {
+			common.SysError(common.LogText("wechat topup failed: %s", err.Error()))
+		}
+		return false, false, err
+	}
+	if alreadyDone {
+		return true, false, nil
+	}
+	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("wechat topup"))
+
+	if late {
+		common.SysLog(common.LogText("WeChat LATE top-up succeeded trade_no=%s user_id=%d quota_to_add=%d money=%.2f created_at=%d", topUp.TradeNo, topUp.UserId, quotaToAdd, topUp.Money, topUp.CreateTime))
+	} else {
+		common.SysLog(common.LogText("WeChat top-up succeeded trade_no=%s user_id=%d quota_to_add=%d money=%.2f", topUp.TradeNo, topUp.UserId, quotaToAdd, topUp.Money))
+	}
+	RecordTopupLog(topUp.UserId, common.NewMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%.2f", topUp.Money)}), callerIp, topUp.PaymentMethod, PaymentProviderWechat)
+	return false, late, nil
+}
+
 func Recharge(referenceId string, customerId string, callerIp string) (err error) {
 	if referenceId == "" {
 		return errors.New("payment order number not provided")
@@ -446,10 +578,10 @@ func topUpQueryCutoff() int64 {
 }
 
 // userTopUpQueryCondition 返回用户历史订单可见条件：普通记录限制最近 30 天，
-// 支付宝直连的成功订单不受时间窗口限制，便于查看和申请退款。
+// 支付宝直连与微信直连的成功订单不受时间窗口限制，便于查看和申请退款。
 func userTopUpQueryCondition(userId int) (string, []any) {
-	return "user_id = ? AND (create_time >= ? OR (payment_provider = ? AND status = ?))",
-		[]any{userId, topUpQueryCutoff(), PaymentProviderAlipay, common.TopUpStatusSuccess}
+	return "user_id = ? AND (create_time >= ? OR (payment_provider = ? AND status = ?) OR (payment_provider = ? AND status = ?))",
+		[]any{userId, topUpQueryCutoff(), PaymentProviderAlipay, common.TopUpStatusSuccess, PaymentProviderWechat, common.TopUpStatusSuccess}
 }
 
 func GetUserTopUps(userId int, pageInfo *common.PageInfo, refundStatus ...string) (topups []*TopUp, total int64, err error) {
@@ -611,11 +743,20 @@ func SearchAllTopUps(keyword string, pageInfo *common.PageInfo) (topups []*TopUp
 
 // ManualCompleteTopUp 管理员手动完成订单并给用户充值。
 //
-// 本函数信任调用方已完成必要的支付核验：对于支付宝的 expired 订单，调用方
-// 必须先向支付宝查单确认已支付且金额一致（当前由 controller.AdminCompleteTopUp
-// 通过 verifyAlipayOrderPaidForManualComplete 完成后再调用本函数）。其他入口
-// 直接调用本函数会绕过该核验，导致未付款的 expired 支付宝订单也能被入账。
+// 本函数信任调用方已完成必要的支付核验：对于支付宝/微信直连的 expired 订单，
+// 调用方必须先向对应渠道查单确认已支付且金额一致（当前由 controller.AdminCompleteTopUp
+// 完成核验后再调用本函数）。其他入口直接调用本函数会绕过该核验，导致未付款的
+// expired 直连订单也能被入账。
 func ManualCompleteTopUp(tradeNo string, callerIp string) error {
+	return manualCompleteTopUp(tradeNo, "", callerIp)
+}
+
+// ManualCompleteWechatTopUp 管理员补单微信订单时同时保存微信支付订单号。
+func ManualCompleteWechatTopUp(tradeNo string, providerTradeNo string, callerIp string) error {
+	return manualCompleteTopUp(tradeNo, strings.TrimSpace(providerTradeNo), callerIp)
+}
+
+func manualCompleteTopUp(tradeNo string, providerTradeNo string, callerIp string) error {
 	if tradeNo == "" {
 		return common.NewMessage("Order number not provided")
 	}
@@ -637,16 +778,25 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 			return common.NewMessage("Top-up order does not exist")
 		}
 
+		if providerTradeNo != "" {
+			if topUp.PaymentProvider != PaymentProviderWechat {
+				return common.NewMessage("Order is not pending payment and cannot be completed")
+			}
+			if topUp.ProviderTradeNo != "" && topUp.ProviderTradeNo != providerTradeNo {
+				return ErrTopUpTransactionMismatch
+			}
+		}
+
 		// 幂等处理：已成功直接返回
 		if topUp.Status == common.TopUpStatusSuccess {
 			return nil
 		}
 
 		// 管理员补单允许 pending，以及超出迟到支付宽限期后需要人工处理的
-		// 支付宝 expired 订单（例如用户已付款但自动补入账被宽限期拒绝）。
-		allowExpiredAlipay := topUp.Status == common.TopUpStatusExpired &&
-			topUp.PaymentProvider == PaymentProviderAlipay
-		if topUp.Status != common.TopUpStatusPending && !allowExpiredAlipay {
+		// 支付宝/微信 expired 订单（例如用户已付款但自动补入账被宽限期拒绝）。
+		allowExpiredDirect := topUp.Status == common.TopUpStatusExpired &&
+			(topUp.PaymentProvider == PaymentProviderAlipay || topUp.PaymentProvider == PaymentProviderWechat)
+		if topUp.Status != common.TopUpStatusPending && !allowExpiredDirect {
 			return common.NewMessage("Order is not pending payment and cannot be completed")
 		}
 
@@ -665,6 +815,10 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		}
 		if quotaErr != nil || quotaToAdd <= 0 {
 			return ErrInvalidTopUpQuota
+		}
+
+		if providerTradeNo != "" {
+			topUp.ProviderTradeNo = providerTradeNo
 		}
 
 		// 标记完成

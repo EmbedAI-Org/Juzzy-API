@@ -360,3 +360,33 @@ it('shows an error when the latest balance cannot be loaded', async () => {
   await waitFor(() => expect(toast.error).toHaveBeenCalled())
   expect(screen.queryByText('Confirm Refund Request')).not.toBeInTheDocument()
 })
+
+it('allows WeChat direct refund applications without exposing internal failure reasons', async () => {
+  const records = [
+    makeRecord({
+      id: 21,
+      trade_no: 'order-wechat-apply',
+      payment_method: 'wechat_direct',
+    }),
+    makeRecord({
+      id: 22,
+      trade_no: 'order-wechat-refunding',
+      payment_method: 'wechat_direct',
+      refund_status: 'refunding',
+      refund_fail_reason:
+        'ABNORMAL: WeChat refund is abnormal, please handle it in the WeChat Pay merchant platform',
+    }),
+  ]
+  mockApi(records, 100)
+  await renderDialog(records)
+
+  expect(screen.getAllByText('WeChat Pay').length).toBeGreaterThan(0)
+  expect(screen.getByText('Status: Refunding')).toBeVisible()
+  expect(
+    screen.queryByText(/ABNORMAL: WeChat refund is abnormal/)
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText(/Refund failure reason/)).not.toBeInTheDocument()
+  expect(
+    screen.getAllByRole('button', { name: 'Apply for refund' })
+  ).toHaveLength(1)
+})

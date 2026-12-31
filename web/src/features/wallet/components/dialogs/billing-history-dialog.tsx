@@ -403,6 +403,18 @@ export function BillingHistoryDialog({
                           </div>
                         )}
 
+                      {isAdmin &&
+                        record.refund_fail_reason &&
+                        (record.refund_status === 'refunding' ||
+                          record.refund_status === 'rejected') && (
+                          <div className='border-destructive/30 bg-destructive/5 mt-3 rounded-md border p-3 text-sm'>
+                            <span className='text-muted-foreground'>
+                              {t('Refund failure reason')}:{' '}
+                            </span>
+                            <span>{record.refund_fail_reason}</span>
+                          </div>
+                        )}
+
                       {!isAdmin && isAlipayRefundable(record) && (
                         <div className='mt-4 flex justify-end'>
                           <Button
@@ -426,7 +438,8 @@ export function BillingHistoryDialog({
                       {isAdmin &&
                         (record.status === 'pending' ||
                           (record.status === 'expired' &&
-                            record.payment_method === 'alipay_direct')) && (
+                            (record.payment_method === 'alipay_direct' ||
+                              record.payment_method === 'wechat_direct'))) && (
                           <div className='mt-4 flex justify-end gap-2'>
                             <Button
                               size='sm'
@@ -557,7 +570,7 @@ export function BillingHistoryDialog({
             <div className='space-y-2'>
               <p>
                 {t(
-                  'You will receive a refund to your Alipay account. The corresponding quota will be deducted from your balance.'
+                  'You will receive a refund to your original payment account. The corresponding quota will be deducted from your balance.'
                 )}
               </p>
               <div className='flex items-center justify-between gap-4'>

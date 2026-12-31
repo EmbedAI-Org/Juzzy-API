@@ -88,6 +88,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/pay":                           accessTokenScopeRule("wallet:write"),
 	"POST /api/user/alipay/pay":                    accessTokenScopeRule("wallet:write"),
 	"GET /api/user/alipay/status":                  accessTokenScopeRule("wallet:read"),
+	"POST /api/user/wechat/pay":                    accessTokenScopeRule("wallet:write"),
+	"GET /api/user/wechat/status":                  accessTokenScopeRule("wallet:read"),
 	"POST /api/user/amount":                        accessTokenScopeRule("wallet:read"),
 	"POST /api/user/stripe/pay":                    accessTokenScopeRule("wallet:write"),
 	"POST /api/user/stripe/amount":                 accessTokenScopeRule("wallet:read"),

@@ -26,6 +26,8 @@ import {
   isAlipayCheckoutUrl,
   isAlipayDirectPayment,
   isSafeHttpCheckoutUrl,
+  isWechatDirectPayment,
+  isWechatPayCodeUrl,
   isStripePayment,
   isWaffoPayment,
   isWaffoPancakePayment,
@@ -86,6 +88,32 @@ describe('payment type classification', () => {
       pay_methods: [],
     } as TopupInfo
     expect(getMinTopupAmount(info)).toBe(5)
+  })
+
+  test('recognizes WeChat direct and validates WeChat QR links', () => {
+    expect(isWechatDirectPayment(PAYMENT_TYPES.WECHAT_DIRECT)).toBe(true)
+    expect(isWechatDirectPayment(PAYMENT_TYPES.WECHAT)).toBe(false)
+    expect(isWechatPayCodeUrl('weixin://wxpay/bizpayurl?pr=test')).toBe(true)
+    expect(isWechatPayCodeUrl('https://wxpay.example.com/qr')).toBe(false)
+    expect(isWechatPayCodeUrl('weixin://wxpay/bizpayurl?pr=bad url')).toBe(
+      false
+    )
+    expect(isWechatPayCodeUrl('')).toBe(false)
+  })
+
+  test('uses the WeChat direct minimum when it is the only method', () => {
+    const info = {
+      enable_online_topup: false,
+      enable_wechat_topup: true,
+      wechat_min_topup: 3,
+      enable_stripe_topup: false,
+      min_topup: 1,
+      stripe_min_topup: 1,
+      amount_options: [],
+      discount: {},
+      pay_methods: [],
+    } as TopupInfo
+    expect(getMinTopupAmount(info)).toBe(3)
   })
 })
 

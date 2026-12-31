@@ -102,3 +102,10 @@ channel.notify_scheduled_subject: "Channel \"{{.Name}}\" (#{{.Id}}) plugin notif
 # Alipay refund request notices sent to administrators
 topup.refund_request_subject: "New Alipay refund request"
 topup.refund_request_content: "User {{.Username}} (ID: {{.UserId}}) requested a refund for Alipay order {{.TradeNo}}. Paid amount: {{.Amount}}; quota to deduct: {{.Quota}}."
+topup.wechat_refund_request_subject: "New WeChat Pay refund request"
+topup.wechat_refund_request_content: "User {{.Username}} (ID: {{.UserId}}) requested a refund for WeChat Pay order {{.TradeNo}}. Paid amount: {{.Amount}}; quota to deduct: {{.Quota}}."
+topup.wechat_refund_abnormal_subject: "WeChat Pay refund abnormal"
+topup.wechat_refund_abnormal_content: "WeChat Pay order {{.TradeNo}} (user ID: {{.UserId}}, refund number: {{.RefundNo}}, amount: {{.Amount}}) refund is abnormal: {{.Reason}}. User quota has not been restored; please handle it in the WeChat Pay merchant platform."
+topup.wechat_refund_failed_subject: "WeChat Pay refund failed"
+topup.wechat_refund_failed_content: "WeChat Pay order {{.TradeNo}} (user ID: {{.UserId}}, refund number: {{.RefundNo}}, amount: {{.Amount}}) refund failed: {{.Reason}}. User quota has been restored."
+topup.wechat_pay_config_incomplete: "WeChat Pay cannot be enabled. Missing or invalid required configuration: {{.Fields}}"

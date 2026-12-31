@@ -1,6 +1,11 @@
 package setting
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -92,6 +97,113 @@ func TestValidateAlipayOption(t *testing.T) {
 	for _, tc := range invalid {
 		if err := ValidateAlipayOption(tc.key, tc.value); err == nil {
 			t.Errorf("ValidateAlipayOption(%q, %q) expected error", tc.key, tc.value)
+		}
+	}
+}
+
+func generateWechatSettingTestKeys(t *testing.T) (string, string) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	privateDER, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	publicDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	require.NoError(t, err)
+	privatePEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER})
+	publicPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicDER})
+	require.NotNil(t, privatePEM)
+	require.NotNil(t, publicPEM)
+	return string(privatePEM), string(publicPEM)
+}
+
+func TestResolveWechatNotifyURLs(t *testing.T) {
+	assert.Equal(t, "https://pay.example.com/api/wechat/notify", ResolveWechatNotifyURL(" https://pay.example.com/api/wechat/notify ", "http://localhost:3000"))
+	assert.Equal(t, "https://api.example.com/api/wechat/notify", ResolveWechatNotifyURL("", "https://api.example.com/"))
+	assert.Equal(t, "https://pay.example.com/custom", ResolveWechatRefundNotifyURL(" https://pay.example.com/custom ", "https://api.example.com"))
+	assert.Equal(t, "https://api.example.com/api/wechat/refund-notify", ResolveWechatRefundNotifyURL("", "https://api.example.com/"))
+	assert.Equal(t, "", ResolveWechatNotifyURL("", "  /  "))
+}
+
+func TestValidateWechatNotifyURL(t *testing.T) {
+	for _, value := range []string{
+		"https://pay.example.com/api/wechat/notify",
+		"https://8.8.8.8/api/wechat/refund-notify",
+	} {
+		require.NoError(t, ValidateWechatNotifyURL(value), value)
+	}
+	for _, value := range []string{
+		"",
+		"not-a-url",
+		"http://pay.example.com/api/wechat/notify",
+		"ftp://pay.example.com/api/wechat/notify",
+		"https://localhost/api/wechat/notify",
+		"https://foo.localhost/api/wechat/notify",
+		"https://127.0.0.1/api/wechat/notify",
+		"https://10.0.0.8/api/wechat/notify",
+		"https://192.168.1.10/api/wechat/notify",
+		"https://[::1]/api/wechat/notify",
+		"https://pay.example.com/api/wechat/notify?x=1",
+		"https://pay.example.com/api/wechat/notify#frag",
+		"https://user:pass@pay.example.com/api/wechat/notify",
+	} {
+		require.Error(t, ValidateWechatNotifyURL(value), value)
+	}
+}
+
+func TestValidateWechatOption(t *testing.T) {
+	privateKeyPEM, publicKeyPEM := generateWechatSettingTestKeys(t)
+	validAPIv3Key := strings.Repeat("k", 32)
+	valid := []struct{ key, value string }{
+		{"WechatPayEnabled", "true"},
+		{"WechatPayEnabled", "false"},
+		{"WechatMinTopUp", "1"},
+		{"WechatLatePaymentGraceHours", "0"},
+		{"WechatLatePaymentGraceHours", "24"},
+		{"WechatLatePaymentGraceHours", "720"},
+		{"WechatNotifyURL", ""},
+		{"WechatNotifyURL", "https://pay.example.com/api/wechat/notify"},
+		{"WechatRefundNotifyURL", "https://pay.example.com/api/wechat/refund-notify"},
+		{"WechatPayMchID", "1900000109"},
+		{"WechatPayAppID", "wx0000000000000000"},
+		{"WechatPaySerialNo", "MCH_SERIAL_123"},
+		{"WechatPaySerialNo", "0123456789ABCDEF0123456789ABCDEF01234567"},
+		{"WechatPayPrivateKey", privateKeyPEM},
+		{"WechatPayPrivateKey", strings.Join(strings.Fields(privateKeyPEM), " ")},
+		{"WechatPayAPIv3Key", validAPIv3Key},
+		{"WechatPayPublicKeyPEM", publicKeyPEM},
+		{"WechatPayPublicKeyID", "PUB_KEY_ID_3000000001"},
+		{"WechatPayPublicKeyID", "PUB_KEY_ID_TEST"},
+		{"UnrelatedOption", "anything"},
+	}
+	for _, tc := range valid {
+		if err := ValidateWechatOption(tc.key, tc.value); err != nil {
+			t.Errorf("ValidateWechatOption(%q) unexpected error: %v", tc.key, err)
+		}
+	}
+	invalid := []struct{ key, value string }{
+		{"WechatPayEnabled", "1"},
+		{"WechatPayEnabled", "TRUE"},
+		{"WechatMinTopUp", "0"},
+		{"WechatMinTopUp", "-1"},
+		{"WechatMinTopUp", "abc"},
+		{"WechatLatePaymentGraceHours", "-1"},
+		{"WechatLatePaymentGraceHours", "721"},
+		{"WechatLatePaymentGraceHours", "1.5"},
+		{"WechatNotifyURL", "http://pay.example.com/api/wechat/notify"},
+		{"WechatNotifyURL", "https://pay.example.com/api/wechat/notify?x=1"},
+		{"WechatRefundNotifyURL", "https://localhost/api/wechat/refund-notify"},
+		{"WechatPaySerialNo", "bad serial!"},
+		{"WechatPaySerialNo", strings.Repeat("a", 65)},
+		{"WechatPayPrivateKey", "not-a-private-key"},
+		{"WechatPayAPIv3Key", "too-short"},
+		{"WechatPayPublicKeyPEM", "not-a-public-key"},
+		{"WechatPayPublicKeyID", "3000000001"},
+		{"WechatPayPublicKeyID", "PUB_KEY_ID_bad!"},
+		{"WechatPayMchID", strings.Repeat("1", 33)},
+	}
+	for _, tc := range invalid {
+		if err := ValidateWechatOption(tc.key, tc.value); err == nil {
+			t.Errorf("ValidateWechatOption(%q, %q) expected error", tc.key, tc.value)
 		}
 	}
 }

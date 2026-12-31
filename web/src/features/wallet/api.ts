@@ -31,6 +31,8 @@ import type {
   StripePaymentResponse,
   AlipayPaymentResponse,
   AlipayStatusResponse,
+  WechatPaymentResponse,
+  WechatStatusResponse,
   AffiliateCodeResponse,
   AffiliateTransferResponse,
   BillingHistoryResponse,
@@ -160,6 +162,32 @@ export async function getAlipayStatus(
   tradeNo: string
 ): Promise<AlipayStatusResponse> {
   const res = await api.get('/api/user/alipay/status', {
+    params: { trade_no: tradeNo },
+    skipBusinessError: true,
+    disableDuplicate: true,
+  } as Record<string, unknown>)
+  return res.data
+}
+
+/**
+ * 请求创建微信支付 Native 订单，返回二维码 code_url
+ */
+export async function requestWechatPayment(
+  request: PaymentRequest
+): Promise<WechatPaymentResponse> {
+  const res = await api.post('/api/user/wechat/pay', request, {
+    skipBusinessError: true,
+  } as Record<string, unknown>)
+  return res.data
+}
+
+/**
+ * 查询微信支付订单状态
+ */
+export async function getWechatStatus(
+  tradeNo: string
+): Promise<WechatStatusResponse> {
+  const res = await api.get('/api/user/wechat/status', {
     params: { trade_no: tradeNo },
     skipBusinessError: true,
     disableDuplicate: true,

@@ -73,7 +73,7 @@ func ApplyAlipayTopUpRefund(c *gin.Context) {
 		return
 	}
 
-	topUp, refundQuota, err := model.ApplyAlipayTopUpRefund(c.GetInt("id"), req.TradeNo)
+	topUp, refundQuota, err := model.ApplyTopUpRefund(c.GetInt("id"), req.TradeNo)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -82,9 +82,16 @@ func ApplyAlipayTopUpRefund(c *gin.Context) {
 	tradeNo := topUp.TradeNo
 	userId := topUp.UserId
 	money := topUp.Money
-	alipayRefundRequestNotifies.Go(func() {
-		notifyAlipayRefundRequested(tradeNo, userId, money, refundQuota)
-	})
+	provider := topUp.PaymentProvider
+	if provider == model.PaymentProviderWechat {
+		wechatRefundNotifies.Go(func() {
+			notifyWechatRefundRequested(tradeNo, userId, money, refundQuota)
+		})
+	} else {
+		alipayRefundRequestNotifies.Go(func() {
+			notifyAlipayRefundRequested(tradeNo, userId, money, refundQuota)
+		})
+	}
 	common.ApiSuccessT(c, "Refund request submitted", gin.H{
 		"trade_no":      topUp.TradeNo,
 		"refund_status": topUp.RefundStatus,
@@ -116,7 +123,7 @@ func GetAlipayTopUpRefundRequests(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	keyword := c.Query("keyword")
 	status := c.Query("status")
-	rows, total, err := model.GetAlipayTopUpRefundRequests(keyword, status, pageInfo)
+	rows, total, err := model.GetTopUpRefundRequests(keyword, status, pageInfo)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -127,7 +134,7 @@ func GetAlipayTopUpRefundRequests(c *gin.Context) {
 }
 
 func GetAlipayTopUpRefundPendingCount(c *gin.Context) {
-	count, err := model.GetAlipayTopUpRefundPendingCount()
+	count, err := model.GetTopUpRefundPendingCount()
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -150,12 +157,12 @@ func RejectAlipayTopUpRefund(c *gin.Context) {
 	LockOrder(req.TradeNo)
 	defer UnlockOrder(req.TradeNo)
 
-	topUp, err := model.RejectAlipayTopUpRefund(req.TradeNo, req.Reason)
+	topUp, err := model.RejectTopUpRefund(req.TradeNo, req.Reason)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	refundQuota, _ := model.CalculateAlipayTopUpRefundQuota(topUp)
+	refundQuota, _ := model.CalculateTopUpRefundQuota(topUp)
 	recordManageAudit(c, "user.topup_refund_reject", map[string]any{
 		"trade_no":       topUp.TradeNo,
 		"target_user_id": topUp.UserId,
@@ -185,7 +192,7 @@ func ApproveAlipayTopUpRefund(c *gin.Context) {
 	defer UnlockOrder(req.TradeNo)
 
 	topUp := model.GetTopUpByTradeNo(req.TradeNo)
-	if topUp == nil || topUp.PaymentProvider != model.PaymentProviderAlipay {
+	if topUp == nil || (topUp.PaymentProvider != model.PaymentProviderAlipay && topUp.PaymentProvider != model.PaymentProviderWechat) {
 		common.ApiErrorT(c, "Refund request not found")
 		return
 	}
@@ -199,6 +206,15 @@ func ApproveAlipayTopUpRefund(c *gin.Context) {
 		})
 		return
 	case model.RefundStatusRefunding:
+		if topUp.PaymentProvider == model.PaymentProviderWechat {
+			outcome, err := processWechatTopUpRefund(c.Request.Context(), topUp, c.ClientIP(), wechatClientProvider())
+			if err != nil {
+				common.ApiError(c, err)
+				return
+			}
+			respondWechatRefundOutcome(c, topUp.TradeNo, outcome)
+			return
+		}
 		outcome, err := processAlipayTopUpRefund(c.Request.Context(), topUp, c.ClientIP(), alipayClientProvider())
 		if err != nil {
 			common.ApiError(c, err)
@@ -212,13 +228,67 @@ func ApproveAlipayTopUpRefund(c *gin.Context) {
 		return
 	}
 
+	if topUp.PaymentProvider == model.PaymentProviderWechat {
+		client := wechatClientProvider()
+		if client == nil {
+			common.ApiErrorT(c, "WeChat Pay client is not configured")
+			return
+		}
+		start, err := model.StartTopUpRefund(req.TradeNo, req.Force)
+		if err != nil {
+			if errors.Is(err, model.ErrTopUpRefundAlreadyRefunded) {
+				common.ApiSuccessT(c, "Order has already been refunded", gin.H{
+					"trade_no":         req.TradeNo,
+					"refund_status":    model.RefundStatusRefunded,
+					"already_refunded": true,
+				})
+				return
+			}
+			if errors.Is(err, model.ErrTopUpRefundRefunding) {
+				latest := model.GetTopUpByTradeNo(req.TradeNo)
+				if latest != nil && latest.RefundStatus == model.RefundStatusRefunding {
+					outcome, processErr := processWechatTopUpRefund(c.Request.Context(), latest, c.ClientIP(), client)
+					if processErr != nil {
+						common.ApiError(c, processErr)
+						return
+					}
+					respondWechatRefundOutcome(c, latest.TradeNo, outcome)
+					return
+				}
+			}
+			common.ApiError(c, err)
+			return
+		}
+		outcome, err := processWechatTopUpRefund(c.Request.Context(), start.TopUp, c.ClientIP(), client)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if outcome.Status == model.RefundStatusRefunded || outcome.Status == model.RefundStatusRefunding {
+			action := "user.topup_refund_approve"
+			if req.Force {
+				action = "user.topup_refund_force_approve"
+			}
+			recordManageAudit(c, action, map[string]any{
+				"trade_no":       start.TopUp.TradeNo,
+				"target_user_id": start.TopUp.UserId,
+				"amount":         fmt.Sprintf("%.2f", start.TopUp.Money),
+				"quota":          start.RefundQuota,
+				"force":          req.Force,
+				"provider":       model.PaymentProviderWechat,
+			})
+		}
+		respondWechatRefundOutcome(c, start.TopUp.TradeNo, outcome)
+		return
+	}
+
 	client := alipayClientProvider()
 	if client == nil {
 		common.ApiError(c, common.NewMessage("Alipay client is not configured"))
 		return
 	}
 
-	start, err := model.StartAlipayTopUpRefund(req.TradeNo, req.Force)
+	start, err := model.StartTopUpRefund(req.TradeNo, req.Force)
 	if err != nil {
 		if errors.Is(err, model.ErrTopUpRefundAlreadyRefunded) {
 			common.ApiSuccessT(c, "Order has already been refunded", gin.H{
@@ -279,7 +349,7 @@ func respondAlipayRefundOutcome(c *gin.Context, tradeNo string, outcome *alipayR
 }
 
 func processAlipayTopUpRefund(ctx context.Context, topUp *model.TopUp, callerIp string, client *alipayv3.ClientV3) (*alipayRefundProcessResult, error) {
-	refundQuota, err := model.CalculateAlipayTopUpRefundQuota(topUp)
+	refundQuota, err := model.CalculateTopUpRefundQuota(topUp)
 	if err != nil {
 		return nil, err
 	}

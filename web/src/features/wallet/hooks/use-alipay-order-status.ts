@@ -16,55 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState } from 'react'
+import { getAlipayStatus } from '../api'
+import {
+  useDirectOrderStatus,
+  type DirectOrderStatus,
+} from './use-direct-order-status'
 
-import { getAlipayStatus, isApiSuccess } from '../api'
+export type AlipayOrderStatus = DirectOrderStatus
 
-const POLL_INTERVAL_MS = 2000
-
-export type AlipayOrderStatus = 'pending' | 'success' | 'expired' | 'failed'
-
-/**
- * 轮询支付宝订单状态，直到订单进入成功、过期或失败状态。
- */
+/** 轮询支付宝订单状态，直到订单进入成功、过期或失败状态。 */
 export function useAlipayOrderStatus(tradeNo: string): AlipayOrderStatus {
-  const [status, setStatus] = useState<AlipayOrderStatus>('pending')
-
-  useEffect(() => {
-    if (!tradeNo) return
-    let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    setStatus('pending')
-
-    const poll = async () => {
-      try {
-        const response = await getAlipayStatus(tradeNo)
-        if (cancelled) return
-        if (isApiSuccess(response)) {
-          const nextStatus = response.data?.status
-          if (
-            nextStatus === 'success' ||
-            nextStatus === 'expired' ||
-            nextStatus === 'failed'
-          ) {
-            setStatus(nextStatus)
-            return
-          }
-        }
-      } catch {
-        // 单次查询失败时忽略，下一轮继续重试。
-      }
-      if (!cancelled) {
-        timer = setTimeout(poll, POLL_INTERVAL_MS)
-      }
-    }
-
-    void poll()
-    return () => {
-      cancelled = true
-      if (timer) clearTimeout(timer)
-    }
-  }, [tradeNo])
-
-  return status
+  return useDirectOrderStatus(tradeNo, getAlipayStatus).status
 }

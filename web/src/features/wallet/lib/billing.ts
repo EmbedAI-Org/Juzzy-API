@@ -91,14 +91,20 @@ export function getRefundStatusConfig(
 }
 
 /**
- * Whether an order can be submitted for a full Alipay refund by its owner.
+ * Whether an order can be submitted for a full Alipay or WeChat direct refund by its owner.
  */
-export function isAlipayRefundable(record: TopupRecord): boolean {
+export function isDirectTopUpRefundable(record: TopupRecord): boolean {
   return (
     record.status === 'success' &&
-    record.payment_method === 'alipay_direct' &&
+    (record.payment_method === 'alipay_direct' ||
+      record.payment_method === 'wechat_direct') &&
     (!record.refund_status || record.refund_status === 'rejected')
   )
+}
+
+/** 保留原有导出名，供历史订单旧调用继续使用。 */
+export function isAlipayRefundable(record: TopupRecord): boolean {
+  return isDirectTopUpRefundable(record)
 }
 
 /**
@@ -132,6 +138,7 @@ export const PAYMENT_METHOD_NAMES: Record<string, string> = {
   alipay: 'Alipay',
   alipay_direct: 'Alipay',
   wxpay: 'WeChat Pay',
+  wechat_direct: 'WeChat Pay',
   waffo: 'Waffo',
 }
 

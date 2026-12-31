@@ -174,6 +174,26 @@ export function isAlipayDirectPayment(paymentType: string): boolean {
   return paymentType === PAYMENT_TYPES.ALIPAY_DIRECT
 }
 
+/** 判断支付方式是否为微信支付 Native 直连（扫码支付流程）。 */
+export function isWechatDirectPayment(paymentType: string): boolean {
+  return paymentType === PAYMENT_TYPES.WECHAT_DIRECT
+}
+
+/** 校验微信支付 Native 返回的 code_url，只允许微信支付二维码链接。 */
+export function isWechatPayCodeUrl(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 512) {
+    return false
+  }
+  for (const char of trimmed) {
+    const code = char.codePointAt(0) ?? 0
+    if (code <= 0x1f || code === 0x7f || /\s/.test(char)) {
+      return false
+    }
+  }
+  return trimmed.startsWith('weixin://')
+}
+
 export interface PaymentProcessors {
   regular: (topupAmount: number, paymentType: string) => Promise<boolean>
   waffo: (topupAmount: number, payMethodIndex: number) => Promise<boolean>
@@ -242,6 +262,10 @@ export function getMinTopupAmount(topupInfo: TopupInfo | null): number {
 
   if (topupInfo.enable_alipay_topup) {
     return topupInfo.alipay_min_topup || DEFAULT_MIN_TOPUP
+  }
+
+  if (topupInfo.enable_wechat_topup) {
+    return topupInfo.wechat_min_topup || DEFAULT_MIN_TOPUP
   }
 
   if (topupInfo.enable_stripe_topup) {

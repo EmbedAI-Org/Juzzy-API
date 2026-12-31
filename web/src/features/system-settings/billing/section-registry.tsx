@@ -159,6 +159,28 @@ const BILLING_SECTIONS = [
           AlipayMinTopUp: settings.AlipayMinTopUp ?? 1,
           AlipayLatePaymentGraceHours:
             settings.AlipayLatePaymentGraceHours ?? 24,
+          WechatPayEnabled: settings.WechatPayEnabled ?? false,
+          WechatPayMchID: settings.WechatPayMchID ?? '',
+          WechatPayAppID: settings.WechatPayAppID ?? '',
+          WechatPaySerialNo: settings.WechatPaySerialNo ?? '',
+          WechatPayPrivateKey: settings.WechatPayPrivateKey ?? '',
+          WechatPayAPIv3Key: settings.WechatPayAPIv3Key ?? '',
+          WechatPayPublicKeyPEM: settings.WechatPayPublicKeyPEM ?? '',
+          WechatPayPublicKeyID: settings.WechatPayPublicKeyID ?? '',
+          WechatNotifyURL: settings.WechatNotifyURL ?? '',
+          WechatRefundNotifyURL: settings.WechatRefundNotifyURL ?? '',
+          WechatMinTopUp: settings.WechatMinTopUp ?? 1,
+          WechatLatePaymentGraceHours:
+            settings.WechatLatePaymentGraceHours ?? 24,
+          WechatPayPrivateKeyConfigured:
+            settings.WechatPayPrivateKeyConfigured ?? false,
+          WechatPayAPIv3KeyConfigured:
+            settings.WechatPayAPIv3KeyConfigured ?? false,
+          WechatPayPublicKeyPEMConfigured:
+            settings.WechatPayPublicKeyPEMConfigured ?? false,
+          WechatNotifyURLValid: settings.WechatNotifyURLValid ?? false,
+          WechatServerAddressNotifyURLValid:
+            settings.WechatServerAddressNotifyURLValid ?? false,
           StripeApiSecret: settings.StripeApiSecret,
           StripeWebhookSecret: settings.StripeWebhookSecret,
           StripePriceId: settings.StripePriceId,

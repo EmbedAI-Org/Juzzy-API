@@ -44,6 +44,7 @@ import {
   useWaffoPayment,
   useWaffoPancakePayment,
   useAlipayPayment,
+  useWechatPayment,
 } from './hooks'
 import { useRefundPendingCount } from './hooks/use-refund-pending-count'
 import {
@@ -51,6 +52,7 @@ import {
   getMinTopupAmount,
   dispatchSelectedPayment,
   isAlipayDirectPayment,
+  isWechatDirectPayment,
 } from './lib'
 import type {
   UserWalletData,
@@ -124,6 +126,8 @@ export function Wallet(props: WalletProps) {
     useWaffoPancakePayment()
   const { processing: alipayProcessing, startAlipayPayment } =
     useAlipayPayment()
+  const { processing: wechatProcessing, startWechatPayment } =
+    useWechatPayment()
 
   // Fetch and refresh user data
   const fetchUser = useCallback(async () => {
@@ -152,7 +156,8 @@ export function Wallet(props: WalletProps) {
       if (
         event.data &&
         typeof event.data === 'object' &&
-        event.data.type === 'alipay-payment-success'
+        (event.data.type === 'alipay-payment-success' ||
+          event.data.type === 'wechat-payment-success')
       ) {
         void fetchUser()
       }
@@ -228,6 +233,14 @@ export function Wallet(props: WalletProps) {
 
     if (isAlipayDirectPayment(selectedPaymentMethod.type)) {
       const started = await startAlipayPayment(topupAmount)
+      if (started) {
+        setConfirmDialogOpen(false)
+      }
+      return
+    }
+
+    if (isWechatDirectPayment(selectedPaymentMethod.type)) {
+      const started = await startWechatPayment(topupAmount)
       if (started) {
         setConfirmDialogOpen(false)
       }
@@ -405,7 +418,11 @@ export function Wallet(props: WalletProps) {
         paymentMethod={selectedPaymentMethod}
         calculating={calculating}
         processing={
-          processing || waffoProcessing || pancakeProcessing || alipayProcessing
+          processing ||
+          waffoProcessing ||
+          pancakeProcessing ||
+          alipayProcessing ||
+          wechatProcessing
         }
         discountRate={getDiscountRate()}
         usdExchangeRate={effectiveUsdExchangeRate}

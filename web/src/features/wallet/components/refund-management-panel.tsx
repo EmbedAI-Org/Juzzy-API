@@ -318,6 +318,23 @@ export function RefundManagementPanel(props: RefundManagementPanelProps) {
                       </div>
                     )}
 
+                  {record.refund_fail_reason &&
+                    (record.refund_status === 'refunding' ||
+                      record.refund_status === 'rejected') && (
+                      <div className='border-destructive/30 bg-destructive/5 mt-3 rounded-md border p-3 text-sm'>
+                        <span className='text-muted-foreground'>
+                          {t('Refund failure reason')}:{' '}
+                        </span>
+                        <span>{record.refund_fail_reason}</span>
+                      </div>
+                    )}
+
+                  {record.refund_no && (
+                    <div className='text-muted-foreground mt-2 text-xs break-all'>
+                      {t('Refund number')}: {record.refund_no}
+                    </div>
+                  )}
+
                   {record.refund_status === 'pending' && (
                     <div className='mt-4 flex flex-wrap justify-end gap-2'>
                       <Button
@@ -417,7 +434,7 @@ export function RefundManagementPanel(props: RefundManagementPanelProps) {
           <div className='space-y-2'>
             <p>
               {t(
-                'Approve this refund request? The corresponding quota will be deducted from the user balance and refunded through Alipay.'
+                'Approve this refund request? The corresponding quota will be deducted from the user balance and refunded through the original payment channel.'
               )}
             </p>
             <p className='font-mono text-xs'>{approveTradeNo}</p>
@@ -436,7 +453,7 @@ export function RefundManagementPanel(props: RefundManagementPanelProps) {
         }}
         title={t('Force Refund Confirmation')}
         description={t(
-          'Force refund skips the balance threshold check. The user quota will be deducted in full and may become negative.'
+          'Force refund skips the balance check. The user quota will be deducted in full and may become negative.'
         )}
         checklist={[
           t(

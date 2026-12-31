@@ -76,6 +76,26 @@ func GetTopUpInfo(c *gin.Context) {
 		}
 	}
 
+	// 微信支付 Native 直连（普通商户 APIv3）支付方式。
+	enableWechat := isWechatTopUpEnabled()
+	if enableWechat {
+		hasWechat := false
+		for _, method := range payMethods {
+			if method["type"] == model.PaymentMethodWechat {
+				hasWechat = true
+				break
+			}
+		}
+		if !hasWechat {
+			payMethods = append(payMethods, map[string]string{
+				"name":      "微信支付",
+				"type":      model.PaymentMethodWechat,
+				"color":     "#07C160",
+				"min_topup": strconv.FormatInt(getWechatMinTopup(), 10),
+			})
+		}
+	}
+
 	// Waffo Pancake is displayed above the standard Waffo gateway.
 	enableWaffoPancake := isWaffoPancakeTopUpEnabled()
 	if enableWaffoPancake {
@@ -123,6 +143,8 @@ func GetTopUpInfo(c *gin.Context) {
 		"enable_online_topup":              isEpayTopUpEnabled(),
 		"enable_alipay_topup":              enableAlipay,
 		"alipay_min_topup":                 getAlipayMinTopup(),
+		"enable_wechat_topup":              enableWechat,
+		"wechat_min_topup":                 getWechatMinTopup(),
 		"enable_stripe_topup":              isStripeTopUpEnabled(),
 		"enable_creem_topup":               isCreemTopUpEnabled(),
 		"enable_waffo_topup":               enableWaffo,
@@ -651,20 +673,36 @@ func AdminCompleteTopUp(c *gin.Context) {
 	defer UnlockOrder(req.TradeNo)
 
 	topUp := model.GetTopUpByTradeNo(req.TradeNo)
-	needsVerify := needsAlipayManualCompleteVerification(topUp)
-	forceBypass := req.Force && needsVerify
+	needsAlipayVerify := needsAlipayManualCompleteVerification(topUp)
+	needsWechatVerify := needsWechatManualCompleteVerification(topUp)
+	forceBypass := req.Force && needsAlipayVerify
 
-	// 支付宝直连的 pending/expired 订单默认必须先向支付宝查单确认已支付且金额一致；
-	// 只有在管理员显式传 force=true 强制补单时才跳过该校验。
-	if needsVerify && !req.Force {
+	wechatTransactionID := ""
+	if needsWechatVerify {
+		// 微信直连补单始终先向微信查单确认已支付、商户号/AppID/金额/币种一致，force 也不允许绕过。
+		transactionID, err := verifyWechatOrderPaidForManualComplete(c.Request.Context(), topUp)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		wechatTransactionID = transactionID
+	} else if needsAlipayVerify && !req.Force {
+		// 支付宝直连的 pending/expired 订单默认必须先向支付宝查单确认已支付且金额一致；
+		// 只有在管理员显式传 force=true 强制补单时才跳过该校验。
 		if err := verifyAlipayOrderPaidForManualComplete(c.Request.Context(), topUp); err != nil {
 			common.ApiError(c, err)
 			return
 		}
 	}
 
-	if err := model.ManualCompleteTopUp(req.TradeNo, c.ClientIP()); err != nil {
-		common.ApiError(c, err)
+	var completeErr error
+	if needsWechatVerify {
+		completeErr = model.ManualCompleteWechatTopUp(req.TradeNo, wechatTransactionID, c.ClientIP())
+	} else {
+		completeErr = model.ManualCompleteTopUp(req.TradeNo, c.ClientIP())
+	}
+	if completeErr != nil {
+		common.ApiError(c, completeErr)
 		return
 	}
 	if forceBypass {

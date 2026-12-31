@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -105,7 +106,10 @@ func TestTopUpReconcileIndexDatabaseMatrix(t *testing.T) {
 					}
 
 					require.True(t, migrator.HasIndex(&TopUp{}, indexName))
-					for _, column := range []string{"refund_status", "refund_reject_reason", "refund_apply_time", "refund_time"} {
+					for _, column := range []string{
+						"refund_status", "refund_reject_reason", "refund_apply_time", "refund_time",
+						"provider_trade_no", "pay_money_fen", "pay_url", "refund_no", "refund_fail_reason",
+					} {
 						require.True(t, migrator.HasColumn(&TopUp{}, column), "missing column %s", column)
 					}
 					var columns []string
@@ -156,6 +160,11 @@ ORDER BY index_column.ordinal_position
 						assert.Empty(t, row.RefundRejectReason)
 						assert.Zero(t, row.RefundApplyTime)
 						assert.Zero(t, row.RefundTime)
+						assert.Empty(t, row.ProviderTradeNo)
+						assert.Zero(t, row.PayMoneyFen)
+						assert.Empty(t, row.PayURL)
+						assert.Empty(t, row.RefundNo)
+						assert.Empty(t, row.RefundFailReason)
 
 						duplicate := row
 						duplicate.Id = 0
@@ -319,4 +328,145 @@ func TestManualCompleteTopUpAllowsExpiredAlipayOrder(t *testing.T) {
 	insertAlipayTopUpForTest(t, "stripe-manual-expired", 206, 2, 7.30, PaymentProviderStripe)
 	require.NoError(t, UpdatePendingTopUpStatus("stripe-manual-expired", PaymentProviderStripe, common.TopUpStatusExpired))
 	require.Error(t, ManualCompleteTopUp("stripe-manual-expired", "127.0.0.1"))
+}
+
+func insertWechatTopUpForTest(t *testing.T, tradeNo string, userID int, amount int64, money float64, payMoneyFen int64, status string) *TopUp {
+	t.Helper()
+	topUp := &TopUp{
+		UserId:          userID,
+		Amount:          amount,
+		Money:           money,
+		PayMoneyFen:     payMoneyFen,
+		TradeNo:         tradeNo,
+		PaymentMethod:   PaymentMethodWechat,
+		PaymentProvider: PaymentProviderWechat,
+		Status:          status,
+		CreateTime:      common.GetTimestamp(),
+	}
+	require.NoError(t, DB.Create(topUp).Error)
+	return topUp
+}
+
+func insertWechatPaymentGuardUser(t *testing.T, id int, quota int) *User {
+	t.Helper()
+	user := &User{
+		Id:       id,
+		Username: fmt.Sprintf("wechat_payment_guard_user_%d", id),
+		Email:    fmt.Sprintf("wechat_payment_guard_%d@example.com", id),
+		Status:   common.UserStatusEnabled,
+		Quota:    quota,
+		AffCode:  fmt.Sprintf("wechat-payment-aff-%d", id),
+	}
+	require.NoError(t, DB.Create(user).Error)
+	return user
+}
+
+func TestRechargeWechatSuccessIdempotentAndLatePayment(t *testing.T) {
+	truncateTables(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	oldGrace := setting.WechatLatePaymentGraceHours
+	common.QuotaPerUnit = 500000
+	setting.WechatLatePaymentGraceHours = 24
+	t.Cleanup(func() {
+		common.QuotaPerUnit = oldQuotaPerUnit
+		setting.WechatLatePaymentGraceHours = oldGrace
+	})
+
+	insertWechatPaymentGuardUser(t, 1201, 0)
+	insertWechatTopUpForTest(t, "wechat-success", 1201, 2, 7.30, 730, common.TopUpStatusPending)
+
+	alreadyDone, late, err := RechargeWechat("wechat-success", "4200000001", 730, "CNY", "127.0.0.1")
+	require.NoError(t, err)
+	assert.False(t, alreadyDone)
+	assert.False(t, late)
+	topUp := GetTopUpByTradeNo("wechat-success")
+	require.NotNil(t, topUp)
+	assert.Equal(t, common.TopUpStatusSuccess, topUp.Status)
+	assert.Equal(t, "4200000001", topUp.ProviderTradeNo)
+	assert.Positive(t, topUp.CompleteTime)
+	assert.Equal(t, 1000000, getUserQuotaForPaymentGuardTest(t, 1201))
+
+	alreadyDone, _, err = RechargeWechat("wechat-success", "4200000001", 730, "CNY", "127.0.0.1")
+	require.NoError(t, err)
+	assert.True(t, alreadyDone)
+	assert.Equal(t, 1000000, getUserQuotaForPaymentGuardTest(t, 1201))
+
+	_, _, err = RechargeWechat("wechat-success", "4200000002", 730, "CNY", "127.0.0.1")
+	require.ErrorIs(t, err, ErrTopUpTransactionMismatch)
+	_, _, err = RechargeWechat("wechat-success", "4200000001", 729, "CNY", "127.0.0.1")
+	require.ErrorIs(t, err, ErrTopUpAmountMismatch)
+	_, _, err = RechargeWechat("wechat-success", "4200000001", 730, "USD", "127.0.0.1")
+	require.ErrorIs(t, err, ErrTopUpAmountMismatch)
+	assert.Equal(t, 1000000, getUserQuotaForPaymentGuardTest(t, 1201))
+
+	insertWechatPaymentGuardUser(t, 1202, 0)
+	insertWechatTopUpForTest(t, "wechat-late", 1202, 1, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, UpdatePendingTopUpStatus("wechat-late", PaymentProviderWechat, common.TopUpStatusExpired))
+	alreadyDone, late, err = RechargeWechat("wechat-late", "4200000003", 730, "CNY", "127.0.0.1")
+	require.NoError(t, err)
+	assert.False(t, alreadyDone)
+	assert.True(t, late)
+	assert.Equal(t, 500000, getUserQuotaForPaymentGuardTest(t, 1202))
+
+	insertWechatPaymentGuardUser(t, 1203, 0)
+	insertWechatTopUpForTest(t, "wechat-late-old", 1203, 1, 7.30, 730, common.TopUpStatusPending)
+	require.NoError(t, UpdatePendingTopUpStatus("wechat-late-old", PaymentProviderWechat, common.TopUpStatusExpired))
+	require.NoError(t, DB.Model(&TopUp{}).Where("trade_no = ?", "wechat-late-old").
+		Update("create_time", time.Now().Add(-25*time.Hour).Unix()).Error)
+	_, _, err = RechargeWechat("wechat-late-old", "4200000004", 730, "CNY", "127.0.0.1")
+	require.ErrorIs(t, err, ErrTopUpLatePaymentRejected)
+	assert.Equal(t, 0, getUserQuotaForPaymentGuardTest(t, 1203))
+}
+
+func TestManualCompleteWechatTopUpVerifiesOrderStateAndSavesTransaction(t *testing.T) {
+	truncateTables(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 1
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+
+	insertWechatPaymentGuardUser(t, 1211, 0)
+	insertWechatTopUpForTest(t, "wechat-manual", 1211, 10, 10, 1000, common.TopUpStatusExpired)
+	require.NoError(t, ManualCompleteWechatTopUp("wechat-manual", "wx-tx-manual", "127.0.0.1"))
+	topUp := GetTopUpByTradeNo("wechat-manual")
+	assert.Equal(t, common.TopUpStatusSuccess, topUp.Status)
+	assert.Equal(t, "wx-tx-manual", topUp.ProviderTradeNo)
+	assert.Equal(t, 10, getUserQuotaForPaymentGuardTest(t, 1211))
+	require.NoError(t, ManualCompleteWechatTopUp("wechat-manual", "wx-tx-manual", "127.0.0.1"))
+	assert.Equal(t, 10, getUserQuotaForPaymentGuardTest(t, 1211))
+	require.ErrorIs(t, ManualCompleteWechatTopUp("wechat-manual", "wx-tx-other", "127.0.0.1"), ErrTopUpTransactionMismatch)
+}
+
+func TestRechargeWechatConcurrentIdempotent(t *testing.T) {
+	truncateTables(t)
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 500000
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+
+	insertWechatPaymentGuardUser(t, 1221, 0)
+	insertWechatTopUpForTest(t, "wechat-concurrent", 1221, 2, 7.30, 730, common.TopUpStatusPending)
+
+	type result struct {
+		alreadyDone bool
+		err         error
+	}
+	results := make(chan result, 4)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			alreadyDone, _, err := RechargeWechat("wechat-concurrent", "4200000009", 730, "CNY", "127.0.0.1")
+			results <- result{alreadyDone: alreadyDone, err: err}
+		})
+	}
+	wg.Wait()
+	close(results)
+	falseCount := 0
+	for res := range results {
+		require.NoError(t, res.err)
+		if !res.alreadyDone {
+			falseCount++
+		}
+	}
+	assert.Equal(t, 1, falseCount)
+	assert.Equal(t, 1000000, getUserQuotaForPaymentGuardTest(t, 1221))
+	assert.Equal(t, common.TopUpStatusSuccess, GetTopUpByTradeNo("wechat-concurrent").Status)
 }

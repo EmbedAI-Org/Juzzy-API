@@ -48,6 +48,18 @@ export type AlipayStatusResponse = ApiResponse<{
   trade_no: string
   status: TopupStatus | 'failed'
 }>
+export type WechatPaymentResponse = ApiResponse<{
+  trade_no: string
+  code_url: string
+  pay_money: string
+  pay_money_fen?: number
+  expires_at?: number
+}>
+export type WechatStatusResponse = ApiResponse<{
+  trade_no: string
+  status: TopupStatus | 'failed'
+  expires_at?: number
+}>
 export type AffiliateCodeResponse = ApiResponse<string>
 export type AffiliateTransferResponse = ApiResponse
 export type CreemPaymentResponse = ApiResponse<{ checkout_url: string }>
@@ -135,6 +147,10 @@ export interface TopupInfo {
   enable_alipay_topup?: boolean
   /** Minimum topup amount for Alipay direct */
   alipay_min_topup?: number
+  /** Whether WeChat Pay direct topup is enabled */
+  enable_wechat_topup?: boolean
+  /** Minimum topup amount for WeChat Pay direct */
+  wechat_min_topup?: number
   /** Whether Stripe topup is enabled */
   enable_stripe_topup: boolean
   /** Available payment methods */
@@ -263,7 +279,7 @@ export interface UserWalletData {
 export type TopupStatus = 'success' | 'pending' | 'expired' | 'failed'
 
 /**
- * Alipay top-up refund status
+ * 直连充值订单退款状态（支付宝 / 微信支付）
  */
 export type RefundStatus =
   | ''
@@ -302,6 +318,14 @@ export interface TopupRecord {
   refund_apply_time: number
   /** Refund completion timestamp */
   refund_time: number
+  /** WeChat Pay transaction id */
+  provider_trade_no?: string
+  /** WeChat Pay amount in fen */
+  pay_money_fen?: number
+  /** Current merchant refund number */
+  refund_no?: string
+  /** Refund failure or abnormal reason */
+  refund_fail_reason?: string
 }
 
 /**

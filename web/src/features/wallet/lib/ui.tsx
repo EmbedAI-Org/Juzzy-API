@@ -119,6 +119,13 @@ export function getPaymentIcon(
           style={{ color: PAYMENT_ICON_COLORS[PAYMENT_TYPES.WECHAT] }}
         />
       )
+    case PAYMENT_TYPES.WECHAT_DIRECT:
+      return (
+        <IconWeChat
+          className={className}
+          style={{ color: PAYMENT_ICON_COLORS[PAYMENT_TYPES.WECHAT_DIRECT] }}
+        />
+      )
     case PAYMENT_TYPES.STRIPE:
       return (
         <IconStripe

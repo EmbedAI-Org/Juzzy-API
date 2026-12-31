@@ -333,6 +333,23 @@ export type BillingSettings = {
   AlipayNotifyURL: string
   AlipayMinTopUp: number
   AlipayLatePaymentGraceHours: number
+  WechatPayEnabled: boolean
+  WechatPayMchID: string
+  WechatPayAppID: string
+  WechatPaySerialNo: string
+  WechatPayPrivateKey: string
+  WechatPayAPIv3Key: string
+  WechatPayPublicKeyPEM: string
+  WechatPayPublicKeyID: string
+  WechatNotifyURL: string
+  WechatRefundNotifyURL: string
+  WechatMinTopUp: number
+  WechatLatePaymentGraceHours: number
+  WechatPayPrivateKeyConfigured: boolean
+  WechatPayAPIv3KeyConfigured: boolean
+  WechatPayPublicKeyPEMConfigured: boolean
+  WechatNotifyURLValid: boolean
+  WechatServerAddressNotifyURLValid: boolean
   StripeApiSecret: string
   StripeWebhookSecret: string
   StripePriceId: string
