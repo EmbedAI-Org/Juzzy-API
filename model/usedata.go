@@ -294,3 +294,51 @@ func GetAllQuotaDates(startTime int64, endTime int64, username string) (quotaDat
 	err = DB.Table("quota_data").Select("model_name, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens, created_at").Where("created_at >= ? and created_at <= ?", startTime, endTime).Group("model_name, created_at").Find(&quotaDatas).Error
 	return quotaDatas, err
 }
+
+// GetQuotaDataFromLogsByClientSource aggregates consumption logs filtered by
+// client_source (e.g. "playground") into UTC hourly QuotaData buckets without
+// altering the quota_data table unique key.
+func GetQuotaDataFromLogsByClientSource(customerTenantID int64, userID int, username string, clientSource string, startTime int64, endTime int64) ([]*QuotaData, error) {
+	logDB := LOG_DB
+	if logDB == nil {
+		logDB = DB
+	}
+	if logDB == nil {
+		return []*QuotaData{}, nil
+	}
+	const hourBucket = "created_at - (created_at % 3600)"
+	query := logDB.Table("logs").
+		Where("type = ? AND client_source = ?", LogTypeConsume, clientSource)
+	if customerTenantID > 0 {
+		query = query.Where("customer_tenant_id = ?", customerTenantID)
+	}
+	if userID > 0 {
+		query = query.Where("user_id = ?", userID)
+	}
+	if username != "" {
+		query = query.Where("username = ?", username)
+	}
+	if startTime > 0 {
+		query = query.Where("created_at >= ?", startTime)
+	}
+	if endTime > 0 {
+		query = query.Where("created_at <= ?", endTime)
+	}
+
+	var quotaDatas []*QuotaData
+	var err error
+	if userID > 0 || username != "" {
+		err = query.
+			Select("customer_tenant_id, provider_tenant_id, user_id, username, model_name, " + hourBucket + " AS created_at, COUNT(*) AS count, COALESCE(SUM(quota), 0) AS quota, COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS token_used").
+			Group("customer_tenant_id, provider_tenant_id, user_id, username, model_name, " + hourBucket).
+			Order("created_at ASC").
+			Find(&quotaDatas).Error
+	} else {
+		err = query.
+			Select("customer_tenant_id, provider_tenant_id, model_name, " + hourBucket + " AS created_at, COUNT(*) AS count, COALESCE(SUM(quota), 0) AS quota, COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS token_used").
+			Group("customer_tenant_id, provider_tenant_id, model_name, " + hourBucket).
+			Order("created_at ASC").
+			Find(&quotaDatas).Error
+	}
+	return quotaDatas, err
+}
