@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -27,10 +28,14 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { formatTimestampToDate } from '@/lib/format'
+
 import { RevenueReportPanel } from '../revenue-report-panel'
 
 const getTenantRevenueReport = vi.fn()
 const getAdminRevenueReport = vi.fn()
+const getTenantModels = vi.fn()
+const getModels = vi.fn()
 const downloadTenantRevenueReport = vi.fn()
 const downloadAdminRevenueReport = vi.fn()
 
@@ -38,11 +43,19 @@ vi.mock('../api', () => ({
   getTenantRevenueReport: (...args: unknown[]) =>
     getTenantRevenueReport(...args),
   getAdminRevenueReport: (...args: unknown[]) => getAdminRevenueReport(...args),
+  getTenantModels: (...args: unknown[]) => getTenantModels(...args),
   downloadTenantRevenueReport: (...args: unknown[]) =>
     downloadTenantRevenueReport(...args),
   downloadAdminRevenueReport: (...args: unknown[]) =>
     downloadAdminRevenueReport(...args),
 }))
+
+vi.mock('@/features/models/api', () => ({
+  getModels: (...args: unknown[]) => getModels(...args),
+}))
+
+const OPERATION_TIME = 1798689600
+const LEDGER_TIME = 1767100000
 
 const eventReport = {
   scope: { is_root: false, tenant_id: 2, tenant_type: 'distributor' },
@@ -85,7 +98,9 @@ const eventReport = {
       price_rule_snapshot: '',
       original_event_id: null,
       adjustment_reason: '',
-      created_at: 1767100000,
+      created_at: LEDGER_TIME,
+      username: 'dist_user',
+      operation_created_at: OPERATION_TIME,
     },
   ],
   total: 1,
@@ -118,7 +133,10 @@ const shareReport = {
       settlement_period: null,
       original_share_id: null,
       rule_snapshot: '',
-      created_at: 1767100000,
+      user_id: 7,
+      username: 'share_user',
+      created_at: LEDGER_TIME,
+      operation_created_at: OPERATION_TIME,
     },
   ],
 }
@@ -134,6 +152,19 @@ beforeEach(() => {
     ...eventReport,
     scope: { is_root: true, tenant_id: 0, tenant_type: 'platform' },
     total: 25,
+  })
+  getTenantModels.mockResolvedValue([
+    { model_name: 'gpt-4o' },
+    { model_name: 'claude-x' },
+  ])
+  getModels.mockResolvedValue({
+    success: true,
+    data: {
+      items: [{ model_name: 'gpt-4o' }, { model_name: 'claude-x' }],
+      total: 2,
+      page: 1,
+      page_size: 200,
+    },
   })
   downloadTenantRevenueReport.mockResolvedValue(undefined)
   downloadAdminRevenueReport.mockResolvedValue(undefined)
@@ -159,6 +190,10 @@ describe('RevenueReportPanel', () => {
     expect(await screen.findByText('op-1')).toBeInTheDocument()
     expect(screen.getByText('gpt-4o')).toBeInTheDocument()
     expect(screen.getByText('2026-12-30')).toBeInTheDocument()
+    expect(screen.getByText('dist_user')).toBeInTheDocument()
+    expect(
+      screen.getByText(formatTimestampToDate(OPERATION_TIME))
+    ).toBeInTheDocument()
     const eventsTable = screen.getByRole('table')
     expect(within(eventsTable).getByText('Quota (quota)')).toBeInTheDocument()
     expect(
@@ -190,9 +225,14 @@ describe('RevenueReportPanel', () => {
     })
     renderPanel('tenant')
     await screen.findByText('op-1')
-    await user.click(screen.getByRole('button', { name: 'Shares' }))
+    await user.click(screen.getByRole('combobox', { name: 'Report View' }))
+    await user.click(await screen.findByRole('option', { name: 'Shares' }))
 
     expect(await screen.findByText('op-share')).toBeInTheDocument()
+    expect(screen.getByText('share_user')).toBeInTheDocument()
+    expect(
+      screen.getByText(formatTimestampToDate(OPERATION_TIME))
+    ).toBeInTheDocument()
     expect(
       screen.getByText('compute_center · center-a · #5')
     ).toBeInTheDocument()
@@ -240,6 +280,9 @@ describe('RevenueReportPanel', () => {
             amount_micro_minor: '1000',
             usage_period: '2026-12-30',
             settlement_period: null,
+            user_id: 8,
+            username: 'entry_user',
+            operation_created_at: OPERATION_TIME,
           },
         ],
         total: 1,
@@ -247,8 +290,12 @@ describe('RevenueReportPanel', () => {
     })
     renderPanel('tenant')
     await screen.findByText('op-1')
-    await user.click(screen.getByRole('button', { name: 'Provider Entries' }))
+    await user.click(screen.getByRole('combobox', { name: 'Report View' }))
+    await user.click(
+      await screen.findByRole('option', { name: 'Provider Entries' })
+    )
     expect(await screen.findByText('op-entry')).toBeInTheDocument()
+    expect(screen.getByText('entry_user')).toBeInTheDocument()
     const providerTable = screen.getByRole('table')
     expect(within(providerTable).getByText('Fee (CNY)')).toBeInTheDocument()
   })
@@ -258,15 +305,30 @@ describe('RevenueReportPanel', () => {
     renderPanel('tenant')
     await screen.findByText('op-1')
 
-    await user.type(screen.getByLabelText('Usage Period'), '2026-12-30')
-    await user.type(screen.getByLabelText('Model'), 'gpt-4o')
+    await user.click(screen.getByRole('button', { name: 'Date Range' }))
+    fireEvent.change(screen.getByLabelText('Start Time'), {
+      target: { value: '2026-12-30T00:00:00' },
+    })
+    fireEvent.change(screen.getByLabelText('End Time'), {
+      target: { value: '2026-12-30T23:59:59' },
+    })
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+    await user.click(screen.getByRole('combobox', { name: 'Model' }))
+    await user.click(await screen.findByRole('option', { name: 'gpt-4o' }))
     await user.click(screen.getByRole('button', { name: 'Search' }))
 
+    const startTimestamp = Math.floor(
+      new Date('2026-12-30T00:00:00').getTime() / 1000
+    )
+    const endTimestamp = Math.floor(
+      new Date('2026-12-30T23:59:59').getTime() / 1000
+    )
     await waitFor(() =>
       expect(getTenantRevenueReport).toHaveBeenLastCalledWith(
         expect.objectContaining({
           view: 'events',
-          usage_period: '2026-12-30',
+          start_timestamp: startTimestamp,
+          end_timestamp: endTimestamp,
           model_name: 'gpt-4o',
           page: 1,
         })
@@ -281,7 +343,8 @@ describe('RevenueReportPanel', () => {
       expect(downloadTenantRevenueReport).toHaveBeenCalledWith(
         expect.objectContaining({
           view: 'events',
-          usage_period: '2026-12-30',
+          start_timestamp: startTimestamp,
+          end_timestamp: endTimestamp,
           model_name: 'gpt-4o',
         })
       )

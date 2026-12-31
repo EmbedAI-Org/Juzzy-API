@@ -44,6 +44,8 @@ type RevenueReportFilter struct {
 	EventType        string `json:"event_type,omitempty"`
 	EntryType        string `json:"entry_type,omitempty"`
 	OperationId      string `json:"operation_id,omitempty"`
+	StartTimestamp   int64  `json:"start_timestamp,omitempty"`
+	EndTimestamp     int64  `json:"end_timestamp,omitempty"`
 	CreatedFrom      int64  `json:"created_from,omitempty"`
 	CreatedTo        int64  `json:"created_to,omitempty"`
 	Page             int    `json:"page"`
@@ -75,6 +77,8 @@ type RevenueEventReportRow struct {
 	OriginalEventId          *int64 `json:"original_event_id"`
 	AdjustmentReason         string `json:"adjustment_reason"`
 	CreatedAt                int64  `json:"created_at"`
+	Username                 string `json:"username"`
+	OperationCreatedAt       int64  `json:"operation_created_at"`
 }
 
 type RevenueShareReportRow struct {
@@ -86,6 +90,8 @@ type RevenueShareReportRow struct {
 	EventType           string  `json:"event_type"`
 	CustomerTenantId    int64   `json:"customer_tenant_id"`
 	ProviderTenantId    int64   `json:"provider_tenant_id"`
+	UserId              int     `json:"user_id"`
+	Username            string  `json:"username"`
 	ModelName           string  `json:"model_name"`
 	BeneficiaryId       int64   `json:"beneficiary_id"`
 	BeneficiaryType     string  `json:"beneficiary_type"`
@@ -99,6 +105,7 @@ type RevenueShareReportRow struct {
 	OriginalShareId     *int64  `json:"original_share_id"`
 	RuleSnapshot        string  `json:"rule_snapshot"`
 	CreatedAt           int64   `json:"created_at"`
+	OperationCreatedAt  int64   `json:"operation_created_at"`
 }
 
 type RevenueProviderEntryReportRow struct {
@@ -108,6 +115,8 @@ type RevenueProviderEntryReportRow struct {
 	ProjectionSeq      int64   `json:"projection_seq"`
 	CustomerTenantId   int64   `json:"customer_tenant_id"`
 	ProviderTenantId   int64   `json:"provider_tenant_id"`
+	UserId             int     `json:"user_id"`
+	Username           string  `json:"username"`
 	BeneficiaryId      int64   `json:"beneficiary_id"`
 	BeneficiaryType    string  `json:"beneficiary_type"`
 	BeneficiaryCode    string  `json:"beneficiary_code"`
@@ -120,7 +129,7 @@ type RevenueProviderEntryReportRow struct {
 	SettlementPeriod   *string `json:"settlement_period"`
 	UsagePeriod        string  `json:"usage_period"`
 	ModelName          string  `json:"model_name"`
-	OperationCreatedAt int64   `json:"-" gorm:"column:operation_created_at"`
+	OperationCreatedAt int64   `json:"operation_created_at" gorm:"column:operation_created_at"`
 	CreatedAt          int64   `json:"created_at"`
 }
 
@@ -185,6 +194,22 @@ func usagePeriodRange(period string) (int64, int64, bool) {
 	return start.Unix(), end.Unix(), true
 }
 
+// validateRevenueReportTimeRanges rejects inverted or negative time windows.
+// StartTimestamp/EndTimestamp filter billing_operations.created_at; CreatedFrom
+// and CreatedTo retain their existing ledger-row semantics.
+func validateRevenueReportTimeRanges(filter RevenueReportFilter) error {
+	if filter.StartTimestamp < 0 || filter.EndTimestamp < 0 {
+		return ErrRevenueReportInvalid
+	}
+	if filter.StartTimestamp > 0 && filter.EndTimestamp > 0 && filter.StartTimestamp > filter.EndTimestamp {
+		return ErrRevenueReportInvalid
+	}
+	if filter.CreatedFrom > 0 && filter.CreatedTo > 0 && filter.CreatedFrom > filter.CreatedTo {
+		return ErrRevenueReportInvalid
+	}
+	return nil
+}
+
 func applyRevenueEventScope(q *gorm.DB, scope RevenueReportScope) *gorm.DB {
 	if scope.IsRoot {
 		return q
@@ -225,6 +250,12 @@ func applyRevenueEventFilters(q *gorm.DB, filter RevenueReportFilter) *gorm.DB {
 	if filter.OperationId != "" {
 		q = q.Where("re.operation_id = ?", filter.OperationId)
 	}
+	if filter.StartTimestamp > 0 {
+		q = q.Where("bo.created_at >= ?", filter.StartTimestamp)
+	}
+	if filter.EndTimestamp > 0 {
+		q = q.Where("bo.created_at <= ?", filter.EndTimestamp)
+	}
 	if filter.CreatedFrom > 0 {
 		q = q.Where("re.created_at >= ?", filter.CreatedFrom)
 	}
@@ -235,7 +266,8 @@ func applyRevenueEventFilters(q *gorm.DB, filter RevenueReportFilter) *gorm.DB {
 }
 
 func revenueEventsReportQuery(scope RevenueReportScope, filter RevenueReportFilter) *gorm.DB {
-	q := DB.Table("revenue_events AS re")
+	q := DB.Table("revenue_events AS re").
+		Joins("LEFT JOIN billing_operations AS bo ON bo.operation_id = re.operation_id")
 	q = applyRevenueEventScope(q, scope)
 	return applyRevenueEventFilters(q, filter)
 }
@@ -243,6 +275,7 @@ func revenueEventsReportQuery(scope RevenueReportScope, filter RevenueReportFilt
 func revenueSharesReportQuery(scope RevenueReportScope, filter RevenueReportFilter) *gorm.DB {
 	q := DB.Table("revenue_shares AS rs").
 		Joins("JOIN revenue_events AS re ON re.id = rs.event_id").
+		Joins("LEFT JOIN billing_operations AS bo ON bo.operation_id = re.operation_id").
 		Joins("LEFT JOIN tenant_settlement_beneficiaries AS sb ON sb.id = rs.beneficiary_id")
 	if !scope.IsRoot {
 		switch scope.TenantType {
@@ -272,6 +305,12 @@ func revenueSharesReportQuery(scope RevenueReportScope, filter RevenueReportFilt
 	}
 	if filter.OperationId != "" {
 		q = q.Where("re.operation_id = ?", filter.OperationId)
+	}
+	if filter.StartTimestamp > 0 {
+		q = q.Where("bo.created_at >= ?", filter.StartTimestamp)
+	}
+	if filter.EndTimestamp > 0 {
+		q = q.Where("bo.created_at <= ?", filter.EndTimestamp)
 	}
 	if filter.CreatedFrom > 0 {
 		q = q.Where("rs.created_at >= ?", filter.CreatedFrom)
@@ -313,6 +352,12 @@ func revenueProviderEntriesReportQuery(scope RevenueReportScope, filter RevenueR
 	if filter.OperationId != "" {
 		q = q.Where("pe.operation_id = ?", filter.OperationId)
 	}
+	if filter.StartTimestamp > 0 {
+		q = q.Where("bo.created_at >= ?", filter.StartTimestamp)
+	}
+	if filter.EndTimestamp > 0 {
+		q = q.Where("bo.created_at <= ?", filter.EndTimestamp)
+	}
 	if filter.ModelName != "" {
 		q = q.Where("bo.model_name = ?", filter.ModelName)
 	}
@@ -336,6 +381,9 @@ func QueryRevenueReport(scope RevenueReportScope, filter RevenueReportFilter) (*
 	}
 	normalized, err := normalizeRevenueReportScope(scope)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateRevenueReportTimeRanges(filter); err != nil {
 		return nil, err
 	}
 	filter.View = strings.TrimSpace(filter.View)
@@ -390,14 +438,17 @@ func QueryRevenueReport(scope RevenueReportScope, filter RevenueReportFilter) (*
 			return nil, err
 		}
 		rows := make([]RevenueEventReportRow, 0)
-		if err := revenueEventsReportQuery(normalized, filter).Select(
-			"re.id, re.operation_id, re.settlement_sequence, re.projection_seq, re.event_type, " +
-				"re.customer_tenant_id, re.provider_tenant_id, re.user_id, re.token_id, re.channel_id, " +
-				"re.model_name, re.usage_period, re.pre_consumed_quota, re.final_quota, re.amount, " +
-				"re.consumption_micro_minor, re.commissionable_amount, re.commissionable_micro_minor, " +
-				"re.currency, re.funding_source_detail, re.price_rule_snapshot, re.original_event_id, " +
-				"re.adjustment_reason, re.created_at",
-		).Order("re.projection_seq DESC, re.id DESC").Limit(filter.PageSize).Offset(offset).Scan(&rows).Error; err != nil {
+		if err := revenueEventsReportQuery(normalized, filter).
+			Joins("LEFT JOIN users AS u ON u.id = re.user_id").
+			Select(
+				"re.id, re.operation_id, re.settlement_sequence, re.projection_seq, re.event_type, " +
+					"re.customer_tenant_id, re.provider_tenant_id, re.user_id, re.token_id, re.channel_id, " +
+					"re.model_name, re.usage_period, re.pre_consumed_quota, re.final_quota, re.amount, " +
+					"re.consumption_micro_minor, re.commissionable_amount, re.commissionable_micro_minor, " +
+					"re.currency, re.funding_source_detail, re.price_rule_snapshot, re.original_event_id, " +
+					"re.adjustment_reason, re.created_at, COALESCE(u.username, '') AS username, " +
+					"COALESCE(bo.created_at, 0) AS operation_created_at",
+			).Order("re.projection_seq DESC, re.id DESC").Limit(filter.PageSize).Offset(offset).Scan(&rows).Error; err != nil {
 			return nil, err
 		}
 		result.Items = rows
@@ -406,13 +457,17 @@ func QueryRevenueReport(scope RevenueReportScope, filter RevenueReportFilter) (*
 			return nil, err
 		}
 		rows := make([]RevenueShareReportRow, 0)
-		if err := revenueSharesReportQuery(normalized, filter).Select(
-			"rs.id, rs.event_id, re.operation_id, re.settlement_sequence, rs.projection_seq, re.event_type, " +
-				"re.customer_tenant_id, re.provider_tenant_id, re.model_name, rs.beneficiary_id, " +
-				"COALESCE(sb.type, '') AS beneficiary_type, COALESCE(sb.code, '') AS beneficiary_code, " +
-				"sb.tenant_id AS beneficiary_tenant_id, rs.rule_item_id, rs.ratio_bps, rs.payable_micro_minor, " +
-				"rs.usage_period, rs.settlement_period, rs.original_share_id, rs.rule_snapshot, rs.created_at",
-		).Order("rs.projection_seq DESC, rs.id DESC").Limit(filter.PageSize).Offset(offset).Scan(&rows).Error; err != nil {
+		if err := revenueSharesReportQuery(normalized, filter).
+			Joins("LEFT JOIN users AS u ON u.id = COALESCE(bo.user_id, re.user_id)").
+			Select(
+				"rs.id, rs.event_id, re.operation_id, re.settlement_sequence, rs.projection_seq, re.event_type, " +
+					"re.customer_tenant_id, re.provider_tenant_id, COALESCE(bo.user_id, re.user_id) AS user_id, " +
+					"COALESCE(u.username, '') AS username, re.model_name, rs.beneficiary_id, " +
+					"COALESCE(sb.type, '') AS beneficiary_type, COALESCE(sb.code, '') AS beneficiary_code, " +
+					"sb.tenant_id AS beneficiary_tenant_id, rs.rule_item_id, rs.ratio_bps, rs.payable_micro_minor, " +
+					"rs.usage_period, rs.settlement_period, rs.original_share_id, rs.rule_snapshot, rs.created_at, " +
+					"COALESCE(bo.created_at, 0) AS operation_created_at",
+			).Order("rs.projection_seq DESC, rs.id DESC").Limit(filter.PageSize).Offset(offset).Scan(&rows).Error; err != nil {
 			return nil, err
 		}
 		result.Items = rows
@@ -429,13 +484,16 @@ func QueryRevenueReport(scope RevenueReportScope, filter RevenueReportFilter) (*
 			return nil, err
 		}
 		rows := make([]RevenueProviderEntryReportRow, 0)
-		if err := entryQuery.Select(
-			"pe.id, pe.operation_id, pe.settlement_sequence, pe.projection_seq, pe.customer_tenant_id, " +
-				"pe.provider_tenant_id, pe.beneficiary_id, COALESCE(sb.type, '') AS beneficiary_type, " +
-				"COALESCE(sb.code, '') AS beneficiary_code, pe.entry_type, pe.rule_item_id, pe.ratio_bps, " +
-				"pe.amount_micro_minor, pe.source_action_key, pe.original_entry_id, pe.settlement_period, " +
-				"COALESCE(bo.model_name, '') AS model_name, COALESCE(bo.created_at, 0) AS operation_created_at, pe.created_at",
-		).Order("pe.projection_seq DESC, pe.id DESC").Limit(filter.PageSize).Offset(offset).Scan(&rows).Error; err != nil {
+		if err := entryQuery.
+			Joins("LEFT JOIN users AS u ON u.id = bo.user_id").
+			Select(
+				"pe.id, pe.operation_id, pe.settlement_sequence, pe.projection_seq, pe.customer_tenant_id, " +
+					"pe.provider_tenant_id, COALESCE(bo.user_id, 0) AS user_id, COALESCE(u.username, '') AS username, " +
+					"pe.beneficiary_id, COALESCE(sb.type, '') AS beneficiary_type, " +
+					"COALESCE(sb.code, '') AS beneficiary_code, pe.entry_type, pe.rule_item_id, pe.ratio_bps, " +
+					"pe.amount_micro_minor, pe.source_action_key, pe.original_entry_id, pe.settlement_period, " +
+					"COALESCE(bo.model_name, '') AS model_name, COALESCE(bo.created_at, 0) AS operation_created_at, pe.created_at",
+			).Order("pe.projection_seq DESC, pe.id DESC").Limit(filter.PageSize).Offset(offset).Scan(&rows).Error; err != nil {
 			return nil, err
 		}
 		for i := range rows {
@@ -519,6 +577,9 @@ func ListRevenueReportExportRows(scope RevenueReportScope, filter RevenueReportF
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if err := validateRevenueReportTimeRanges(filter); err != nil {
+		return nil, nil, nil, err
+	}
 	if strings.TrimSpace(filter.UsagePeriod) != "" {
 		if _, _, ok := usagePeriodRange(filter.UsagePeriod); !ok {
 			return nil, nil, nil, ErrRevenueReportInvalid
@@ -549,14 +610,17 @@ func ListRevenueReportExportRows(scope RevenueReportScope, filter RevenueReportF
 	var entries []RevenueProviderEntryReportRow
 	if view == "all" || view == RevenueReportViewEvents {
 		events = make([]RevenueEventReportRow, 0)
-		if err := revenueEventsReportQuery(normalized, filter).Select(
-			"re.id, re.operation_id, re.settlement_sequence, re.projection_seq, re.event_type, " +
-				"re.customer_tenant_id, re.provider_tenant_id, re.user_id, re.token_id, re.channel_id, " +
-				"re.model_name, re.usage_period, re.pre_consumed_quota, re.final_quota, re.amount, " +
-				"re.consumption_micro_minor, re.commissionable_amount, re.commissionable_micro_minor, " +
-				"re.currency, re.funding_source_detail, re.price_rule_snapshot, re.original_event_id, " +
-				"re.adjustment_reason, re.created_at",
-		).Order("re.projection_seq ASC, re.id ASC").Limit(exportLimit + 1).Scan(&events).Error; err != nil {
+		if err := revenueEventsReportQuery(normalized, filter).
+			Joins("LEFT JOIN users AS u ON u.id = re.user_id").
+			Select(
+				"re.id, re.operation_id, re.settlement_sequence, re.projection_seq, re.event_type, " +
+					"re.customer_tenant_id, re.provider_tenant_id, re.user_id, re.token_id, re.channel_id, " +
+					"re.model_name, re.usage_period, re.pre_consumed_quota, re.final_quota, re.amount, " +
+					"re.consumption_micro_minor, re.commissionable_amount, re.commissionable_micro_minor, " +
+					"re.currency, re.funding_source_detail, re.price_rule_snapshot, re.original_event_id, " +
+					"re.adjustment_reason, re.created_at, COALESCE(u.username, '') AS username, " +
+					"COALESCE(bo.created_at, 0) AS operation_created_at",
+			).Order("re.projection_seq ASC, re.id ASC").Limit(exportLimit + 1).Scan(&events).Error; err != nil {
 			return nil, nil, nil, err
 		}
 		if len(events) > exportLimit {
@@ -565,13 +629,17 @@ func ListRevenueReportExportRows(scope RevenueReportScope, filter RevenueReportF
 	}
 	if view == "all" || view == RevenueReportViewShares {
 		shares = make([]RevenueShareReportRow, 0)
-		if err := revenueSharesReportQuery(normalized, filter).Select(
-			"rs.id, rs.event_id, re.operation_id, re.settlement_sequence, rs.projection_seq, re.event_type, " +
-				"re.customer_tenant_id, re.provider_tenant_id, re.model_name, rs.beneficiary_id, " +
-				"COALESCE(sb.type, '') AS beneficiary_type, COALESCE(sb.code, '') AS beneficiary_code, " +
-				"sb.tenant_id AS beneficiary_tenant_id, rs.rule_item_id, rs.ratio_bps, rs.payable_micro_minor, " +
-				"rs.usage_period, rs.settlement_period, rs.original_share_id, rs.rule_snapshot, rs.created_at",
-		).Order("rs.projection_seq ASC, rs.id ASC").Limit(exportLimit + 1).Scan(&shares).Error; err != nil {
+		if err := revenueSharesReportQuery(normalized, filter).
+			Joins("LEFT JOIN users AS u ON u.id = COALESCE(bo.user_id, re.user_id)").
+			Select(
+				"rs.id, rs.event_id, re.operation_id, re.settlement_sequence, rs.projection_seq, re.event_type, " +
+					"re.customer_tenant_id, re.provider_tenant_id, COALESCE(bo.user_id, re.user_id) AS user_id, " +
+					"COALESCE(u.username, '') AS username, re.model_name, rs.beneficiary_id, " +
+					"COALESCE(sb.type, '') AS beneficiary_type, COALESCE(sb.code, '') AS beneficiary_code, " +
+					"sb.tenant_id AS beneficiary_tenant_id, rs.rule_item_id, rs.ratio_bps, rs.payable_micro_minor, " +
+					"rs.usage_period, rs.settlement_period, rs.original_share_id, rs.rule_snapshot, rs.created_at, " +
+					"COALESCE(bo.created_at, 0) AS operation_created_at",
+			).Order("rs.projection_seq ASC, rs.id ASC").Limit(exportLimit + 1).Scan(&shares).Error; err != nil {
 			return nil, nil, nil, err
 		}
 		if len(shares) > exportLimit {
@@ -584,9 +652,10 @@ func ListRevenueReportExportRows(scope RevenueReportScope, filter RevenueReportF
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if err := q.Select(
+		if err := q.Joins("LEFT JOIN users AS u ON u.id = bo.user_id").Select(
 			"pe.id, pe.operation_id, pe.settlement_sequence, pe.projection_seq, pe.customer_tenant_id, " +
-				"pe.provider_tenant_id, pe.beneficiary_id, COALESCE(sb.type, '') AS beneficiary_type, " +
+				"pe.provider_tenant_id, COALESCE(bo.user_id, 0) AS user_id, COALESCE(u.username, '') AS username, " +
+				"pe.beneficiary_id, COALESCE(sb.type, '') AS beneficiary_type, " +
 				"COALESCE(sb.code, '') AS beneficiary_code, pe.entry_type, pe.rule_item_id, pe.ratio_bps, " +
 				"pe.amount_micro_minor, pe.source_action_key, pe.original_entry_id, pe.settlement_period, " +
 				"COALESCE(bo.model_name, '') AS model_name, COALESCE(bo.created_at, 0) AS operation_created_at, pe.created_at",

@@ -24,6 +24,7 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -33,13 +34,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { getModels } from '@/features/models/api'
+import { CompactDateTimeRangePicker } from '@/features/usage-logs/components/compact-date-time-range-picker'
 import { formatMicroMinorAmount } from '@/lib/currency'
+import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
   downloadAdminRevenueReport,
   downloadTenantRevenueReport,
   getAdminRevenueReport,
+  getTenantModels,
   getTenantRevenueReport,
 } from './api'
 import type {
@@ -96,7 +101,8 @@ const ENTRY_TYPE_OPTIONS: { value: string; label: string }[] = [
 ]
 
 interface FilterDraft {
-  usagePeriod: string
+  startTime?: Date
+  endTime?: Date
   modelName: string
   operationId: string
   eventType: string
@@ -108,7 +114,6 @@ interface FilterDraft {
 
 function emptyDraft(): FilterDraft {
   return {
-    usagePeriod: '',
     modelName: '',
     operationId: '',
     eventType: 'all',
@@ -132,8 +137,12 @@ function buildReportFilter(
   mode: 'tenant' | 'root'
 ): RevenueReportQuery {
   const filter: RevenueReportQuery = { view }
-  const usagePeriod = draft.usagePeriod.trim()
-  if (usagePeriod) filter.usage_period = usagePeriod
+  if (draft.startTime) {
+    filter.start_timestamp = Math.floor(draft.startTime.getTime() / 1000)
+  }
+  if (draft.endTime) {
+    filter.end_timestamp = Math.floor(draft.endTime.getTime() / 1000)
+  }
   const modelName = draft.modelName.trim()
   if (modelName) filter.model_name = modelName
   const operationId = draft.operationId.trim()
@@ -170,6 +179,19 @@ function beneficiaryLabel(row: {
   return parts.length > 0 ? parts.join(' · ') : '—'
 }
 
+function userLabel(row: { username?: string; user_id?: number }): string {
+  const username = (row.username ?? '').trim()
+  if (username) return username
+  const userId = Number(row.user_id ?? 0)
+  if (userId > 0) return `#${userId}`
+  return '—'
+}
+
+function operationTimeLabel(timestamp?: number): string {
+  if (!timestamp || timestamp <= 0) return '—'
+  return formatTimestampToDate(timestamp)
+}
+
 function SummaryCard(props: { label: string; value: string }) {
   return (
     <div className='rounded-md border p-3'>
@@ -188,6 +210,8 @@ function EventsTable(props: { rows: RevenueEventReportRow[] }) {
       <thead className='text-muted-foreground'>
         <tr>
           <th className='py-2 pr-3 font-medium'>{t('Operation ID')}</th>
+          <th className='py-2 pr-3 font-medium'>{t('User')}</th>
+          <th className='py-2 pr-3 font-medium'>{t('Time')}</th>
           <th className='py-2 pr-3 font-medium'>{t('Type')}</th>
           <th className='py-2 pr-3 font-medium'>{t('Model')}</th>
           <th className='py-2 pr-3 font-medium'>{t('Usage Period')}</th>
@@ -206,6 +230,10 @@ function EventsTable(props: { rows: RevenueEventReportRow[] }) {
         {props.rows.map((row) => (
           <tr key={row.id} className='border-t'>
             <td className='py-2 pr-3 font-mono'>{row.operation_id}</td>
+            <td className='py-2 pr-3'>{userLabel(row)}</td>
+            <td className='py-2 pr-3 whitespace-nowrap tabular-nums'>
+              {operationTimeLabel(row.operation_created_at)}
+            </td>
             <td className='py-2 pr-3'>
               <Badge variant='outline'>
                 {eventTypeLabel(t, row.event_type)}
@@ -236,6 +264,8 @@ function SharesTable(props: { rows: RevenueShareReportRow[] }) {
       <thead className='text-muted-foreground'>
         <tr>
           <th className='py-2 pr-3 font-medium'>{t('Operation ID')}</th>
+          <th className='py-2 pr-3 font-medium'>{t('User')}</th>
+          <th className='py-2 pr-3 font-medium'>{t('Time')}</th>
           <th className='py-2 pr-3 font-medium'>{t('Type')}</th>
           <th className='py-2 pr-3 font-medium'>{t('Beneficiary')}</th>
           <th className='py-2 pr-3 text-right font-medium'>{t('Ratio')}</th>
@@ -250,6 +280,10 @@ function SharesTable(props: { rows: RevenueShareReportRow[] }) {
         {props.rows.map((row) => (
           <tr key={row.id} className='border-t'>
             <td className='py-2 pr-3 font-mono'>{row.operation_id}</td>
+            <td className='py-2 pr-3'>{userLabel(row)}</td>
+            <td className='py-2 pr-3 whitespace-nowrap tabular-nums'>
+              {operationTimeLabel(row.operation_created_at)}
+            </td>
             <td className='py-2 pr-3'>
               <Badge variant='outline'>
                 {eventTypeLabel(t, row.event_type)}
@@ -278,6 +312,8 @@ function ProviderEntriesTable(props: {
       <thead className='text-muted-foreground'>
         <tr>
           <th className='py-2 pr-3 font-medium'>{t('Operation ID')}</th>
+          <th className='py-2 pr-3 font-medium'>{t('User')}</th>
+          <th className='py-2 pr-3 font-medium'>{t('Time')}</th>
           <th className='py-2 pr-3 font-medium'>{t('Type')}</th>
           <th className='py-2 pr-3 font-medium'>{t('Beneficiary')}</th>
           <th className='py-2 pr-3 text-right font-medium'>{t('Ratio')}</th>
@@ -292,6 +328,10 @@ function ProviderEntriesTable(props: {
         {props.rows.map((row) => (
           <tr key={row.id} className='border-t'>
             <td className='py-2 pr-3 font-mono'>{row.operation_id}</td>
+            <td className='py-2 pr-3'>{userLabel(row)}</td>
+            <td className='py-2 pr-3 whitespace-nowrap tabular-nums'>
+              {operationTimeLabel(row.operation_created_at)}
+            </td>
             <td className='py-2 pr-3'>
               <Badge variant='outline'>
                 {entryTypeLabel(t, row.entry_type)}
@@ -332,6 +372,29 @@ export function RevenueReportPanel(props: { mode: 'tenant' | 'root' }) {
         : getTenantRevenueReport(queryParams),
     retry: false,
   })
+
+  const modelsQuery = useQuery({
+    queryKey: ['revenue-report-models', props.mode],
+    queryFn: async () => {
+      if (props.mode === 'tenant') {
+        const rows = (await getTenantModels()) ?? []
+        return rows
+          .map((row) => row.model_name)
+          .filter((name): name is string => Boolean(name))
+      }
+      const response = await getModels({ p: 1, page_size: 200 })
+      return (response?.data?.items ?? [])
+        .map((item) => item.model_name)
+        .filter((name): name is string => Boolean(name))
+    },
+    retry: false,
+    staleTime: 60_000,
+  })
+
+  const modelOptions = useMemo(
+    () => (modelsQuery.data ?? []).map((name) => ({ value: name, label: name })),
+    [modelsQuery.data]
+  )
 
   const result = reportQuery.data
   const summary = result?.summary
@@ -420,38 +483,63 @@ export function RevenueReportPanel(props: { mode: 'tenant' | 'root' }) {
             )}
           </p>
         </div>
-        <div className='flex flex-wrap gap-2'>
-          {VIEW_OPTIONS.map((option) => (
-            <Button
-              key={option.value}
-              size='sm'
-              variant={view === option.value ? 'default' : 'outline'}
-              onClick={() => switchView(option.value)}
-            >
-              {t(option.label)}
-            </Button>
-          ))}
-        </div>
       </CardHeader>
       <CardContent className='space-y-4'>
         <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
           <div className='space-y-1'>
-            <Label htmlFor='revenue-usage-period'>{t('Usage Period')}</Label>
-            <Input
-              id='revenue-usage-period'
-              placeholder='YYYY-MM-DD'
-              value={draft.usagePeriod}
-              onChange={(event) =>
-                updateDraft('usagePeriod', event.target.value)
-              }
+            <Label>{t('Report View')}</Label>
+            <Select
+              value={view}
+              onValueChange={(value) => {
+                if (value) switchView(value as RevenueReportView)
+              }}
+            >
+              <SelectTrigger
+                className='w-full'
+                aria-label={t('Report View')}
+              >
+                <SelectValue>
+                  {t(
+                    VIEW_OPTIONS.find((option) => option.value === view)
+                      ?.label ?? 'Events'
+                  )}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {VIEW_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {t(option.label)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className='space-y-1'>
+            <Label>{t('Operation Time')}</Label>
+            <CompactDateTimeRangePicker
+              start={draft.startTime}
+              end={draft.endTime}
+              onChange={({ start, end }) => {
+                setDraft((prev) => ({
+                  ...prev,
+                  startTime: start,
+                  endTime: end,
+                }))
+              }}
             />
           </div>
           <div className='space-y-1'>
             <Label htmlFor='revenue-model'>{t('Model')}</Label>
-            <Input
+            <Combobox
               id='revenue-model'
+              options={modelOptions}
+              allowCustomValue
               value={draft.modelName}
-              onChange={(event) => updateDraft('modelName', event.target.value)}
+              onValueChange={(value) => updateDraft('modelName', value ?? '')}
+              placeholder={t('Model')}
+              aria-label={t('Model')}
+              emptyText={t('No data')}
+              className='h-8 min-w-0 text-sm leading-5'
             />
           </div>
           <div className='space-y-1'>

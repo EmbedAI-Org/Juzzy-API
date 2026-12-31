@@ -286,6 +286,8 @@ export interface RevenueReportQuery {
   event_type?: string
   entry_type?: string
   operation_id?: string
+  start_timestamp?: number
+  end_timestamp?: number
   created_from?: number
   created_to?: number
   page?: number
@@ -317,6 +319,8 @@ export interface RevenueEventReportRow {
   original_event_id: number | null
   adjustment_reason: string
   created_at: number
+  username: string
+  operation_created_at: number
 }
 
 export interface RevenueShareReportRow {
@@ -328,6 +332,8 @@ export interface RevenueShareReportRow {
   event_type: string
   customer_tenant_id: number
   provider_tenant_id: number
+  user_id: number
+  username: string
   model_name: string
   beneficiary_id: number
   beneficiary_type: string
@@ -341,6 +347,7 @@ export interface RevenueShareReportRow {
   original_share_id: number | null
   rule_snapshot: string
   created_at: number
+  operation_created_at: number
 }
 
 export interface RevenueProviderEntryReportRow {
@@ -350,6 +357,8 @@ export interface RevenueProviderEntryReportRow {
   projection_seq: number
   customer_tenant_id: number
   provider_tenant_id: number
+  user_id: number
+  username: string
   beneficiary_id: number
   beneficiary_type: string
   beneficiary_code: string
@@ -363,6 +372,7 @@ export interface RevenueProviderEntryReportRow {
   usage_period: string
   model_name: string
   created_at: number
+  operation_created_at: number
 }
 
 export interface RevenueReportSummary {

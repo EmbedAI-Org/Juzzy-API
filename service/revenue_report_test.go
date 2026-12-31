@@ -609,3 +609,130 @@ func parseCSV(t *testing.T, data []byte) [][]string {
 	require.NoError(t, err)
 	return rows
 }
+
+func TestRevenueReportOperationTimeAndUserColumns(t *testing.T) {
+	fx := seedRevenueReportFixture(t)
+	day := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC).Unix()
+
+	userA := &model.User{Id: 101, TenantId: fx.sellerA.Id, Username: "report_user_a", Password: "hashed-password-1234", AffCode: "report-aff-a", Role: 1, Status: 1}
+	userB := &model.User{Id: 102, TenantId: fx.sellerB.Id, Username: "report_user_b", Password: "hashed-password-1234", AffCode: "report-aff-b", Role: 1, Status: 1}
+	require.NoError(t, fx.db.Create(userA).Error)
+	require.NoError(t, fx.db.Create(userB).Error)
+	require.NoError(t, fx.db.Create(&model.BillingOperation{
+		OperationId:      "report-op-c",
+		CustomerTenantId: fx.sellerA.Id,
+		UserId:           userA.Id,
+		ModelName:        "report-model-a",
+		AdmissionMode:    "prepaid",
+		Status:           model.BillingOperationStatusFinalized,
+		CreatedAt:        day,
+	}).Error)
+	require.NoError(t, fx.db.Model(&model.BillingOperation{}).Where("operation_id = ?", "report-op-a").Update("user_id", userA.Id).Error)
+	require.NoError(t, fx.db.Model(&model.BillingOperation{}).Where("operation_id = ?", "report-op-b").Update("user_id", userB.Id).Error)
+	require.NoError(t, fx.db.Model(&model.RevenueEvent{}).Where("operation_id IN ?", []string{"report-op-a", "report-op-c"}).Update("user_id", userA.Id).Error)
+	require.NoError(t, fx.db.Model(&model.RevenueEvent{}).Where("operation_id = ?", "report-op-b").Update("user_id", userB.Id).Error)
+
+	root := RootRevenueReportScope()
+
+	// Second-level boundary: >= start and <= end, filtered on billing_operations.created_at
+	// rather than revenue_events.created_at (eventC was projected 60s after the operation).
+	window, err := model.QueryRevenueReport(root, model.RevenueReportFilter{StartTimestamp: day, EndTimestamp: day})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), window.Total)
+	assert.Equal(t, int64(2), window.Summary.EventCount)
+	assert.Equal(t, int64(4), window.Summary.ShareCount)
+	assert.Equal(t, int64(1), window.Summary.ProviderEntryCount)
+	windowRaw, err := json.Marshal(window.Items)
+	require.NoError(t, err)
+	assert.Contains(t, string(windowRaw), `"operation_id":"report-op-a"`)
+	assert.NotContains(t, string(windowRaw), `"operation_id":"report-op-b"`)
+	assert.Contains(t, string(windowRaw), `"username":"report_user_a"`)
+	assert.Contains(t, string(windowRaw), fmt.Sprintf(`"operation_created_at":%d`, day))
+
+	// Excluding the exact second removes every row in the window.
+	afterWindow, err := model.QueryRevenueReport(root, model.RevenueReportFilter{StartTimestamp: day + 1, EndTimestamp: day + 1})
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), afterWindow.Total)
+	assert.Equal(t, int64(0), afterWindow.Summary.ShareCount)
+	assert.Equal(t, int64(0), afterWindow.Summary.ProviderEntryCount)
+	// End is inclusive at the exact second.
+	exactEnd, err := model.QueryRevenueReport(root, model.RevenueReportFilter{EndTimestamp: day})
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), exactEnd.Total)
+	exactStart, err := model.QueryRevenueReport(root, model.RevenueReportFilter{StartTimestamp: day})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), exactStart.Total)
+
+	shares, err := model.QueryRevenueReport(root, model.RevenueReportFilter{
+		View: model.RevenueReportViewShares, StartTimestamp: day, EndTimestamp: day,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), shares.Total)
+	sharesRaw, err := json.Marshal(shares.Items)
+	require.NoError(t, err)
+	assert.Contains(t, string(sharesRaw), `"username":"report_user_a"`)
+	assert.Contains(t, string(sharesRaw), `"user_id":101`)
+	assert.Contains(t, string(sharesRaw), fmt.Sprintf(`"operation_created_at":%d`, day))
+
+	entries, err := model.QueryRevenueReport(root, model.RevenueReportFilter{
+		View: model.RevenueReportViewProviderEntries, StartTimestamp: day, EndTimestamp: day,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), entries.Total)
+	entriesRaw, err := json.Marshal(entries.Items)
+	require.NoError(t, err)
+	assert.Contains(t, string(entriesRaw), `"username":"report_user_a"`)
+	assert.Contains(t, string(entriesRaw), `"user_id":101`)
+	assert.Contains(t, string(entriesRaw), fmt.Sprintf(`"operation_created_at":%d`, day))
+
+	// Cross-tenant scope still isolates the operation-time filter.
+	sellerA := model.RevenueReportScope{TenantID: fx.sellerA.Id, TenantType: model.TenantTypeDistributor}
+	sellerB := model.RevenueReportScope{TenantID: fx.sellerB.Id, TenantType: model.TenantTypeDistributor}
+	sellerARows, err := model.QueryRevenueReport(sellerA, model.RevenueReportFilter{StartTimestamp: day})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), sellerARows.Total)
+	assert.NotContains(t, string(mustJSON(t, sellerARows.Items)), "report-op-b")
+	sellerBRows, err := model.QueryRevenueReport(sellerB, model.RevenueReportFilter{StartTimestamp: day - 86400, EndTimestamp: day - 86400})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), sellerBRows.Total)
+	assert.Contains(t, string(mustJSON(t, sellerBRows.Items)), `"username":"report_user_b"`)
+
+	// Inverted windows are rejected.
+	_, err = model.QueryRevenueReport(root, model.RevenueReportFilter{StartTimestamp: day + 1, EndTimestamp: day})
+	require.ErrorIs(t, err, model.ErrRevenueReportInvalid)
+	_, _, _, err = model.ListRevenueReportExportRows(root, model.RevenueReportFilter{StartTimestamp: day + 1, EndTimestamp: day}, "all")
+	require.ErrorIs(t, err, model.ErrRevenueReportInvalid)
+
+	// CSV export carries the same filter, user and operation-time columns.
+	csvBytes, err := ExportRevenueReportCSV(root, model.RevenueReportFilter{StartTimestamp: day, EndTimestamp: day}, "all")
+	require.NoError(t, err)
+	rows := parseCSV(t, csvBytes)
+	require.Greater(t, len(rows), 1)
+	header := rows[0]
+	assert.Equal(t, "username", header[len(header)-2])
+	assert.Equal(t, "operation_created_at", header[len(header)-1])
+	sawEvent, sawShare, sawEntry := false, false, false
+	for _, row := range rows[1:] {
+		assert.NotEqual(t, "report-op-b", row[3])
+		assert.Equal(t, "report_user_a", row[len(row)-2])
+		assert.Equal(t, fmt.Sprintf("%d", day), row[len(row)-1])
+		switch row[0] {
+		case "event":
+			sawEvent = true
+		case "share":
+			sawShare = true
+			assert.Equal(t, "101", row[14])
+		case "provider_entry":
+			sawEntry = true
+			assert.Equal(t, "101", row[14])
+		}
+	}
+	assert.True(t, sawEvent && sawShare && sawEntry, "windowed CSV should include all three record types")
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	require.NoError(t, err)
+	return raw
+}

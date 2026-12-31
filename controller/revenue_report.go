@@ -42,6 +42,8 @@ func parseRevenueReportFilter(c *gin.Context, defaultView string) (model.Revenue
 		{"customer_tenant_id", &filter.CustomerTenantId},
 		{"provider_tenant_id", &filter.ProviderTenantId},
 		{"beneficiary_id", &filter.BeneficiaryId},
+		{"start_timestamp", &filter.StartTimestamp},
+		{"end_timestamp", &filter.EndTimestamp},
 		{"created_from", &filter.CreatedFrom},
 		{"created_to", &filter.CreatedTo},
 	} {
@@ -56,6 +58,9 @@ func parseRevenueReportFilter(c *gin.Context, defaultView string) (model.Revenue
 		*item.dst = value
 	}
 	if filter.CreatedFrom > 0 && filter.CreatedTo > 0 && filter.CreatedFrom > filter.CreatedTo {
+		return filter, model.ErrRevenueReportInvalid
+	}
+	if filter.StartTimestamp > 0 && filter.EndTimestamp > 0 && filter.StartTimestamp > filter.EndTimestamp {
 		return filter, model.ErrRevenueReportInvalid
 	}
 	pageRaw := strings.TrimSpace(c.Query("p"))

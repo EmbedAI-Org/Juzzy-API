@@ -8290,6 +8290,8 @@
     "Commissionable Fee (CNY)": "Có thể chia (CNY)",
     "Payable Fee (CNY)": "Phí phải trả (CNY)",
     "Remaining Quota (quota)": "Hạn ngạch còn lại (quota)",
-    "Used Quota (quota)": "Hạn ngạch đã dùng (quota)"
+    "Used Quota (quota)": "Hạn ngạch đã dùng (quota)",
+    "Operation Time": "Thời gian thao tác",
+    "Report View": "Chế độ xem báo cáo"
   }
 }

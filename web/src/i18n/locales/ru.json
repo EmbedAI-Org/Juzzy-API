@@ -8290,6 +8290,8 @@
     "Commissionable Fee (CNY)": "Комиссионная база (CNY)",
     "Payable Fee (CNY)": "К выплате (CNY)",
     "Remaining Quota (quota)": "Остаток квоты (quota)",
-    "Used Quota (quota)": "Использовано квоты (quota)"
+    "Used Quota (quota)": "Использовано квоты (quota)",
+    "Operation Time": "Время операции",
+    "Report View": "Вид отчёта"
   }
 }

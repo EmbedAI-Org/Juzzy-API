@@ -57,6 +57,7 @@ func ExportRevenueReportCSV(scope model.RevenueReportScope, filter model.Revenue
 		"commissionable_amount", "commissionable_micro_minor", "payable_micro_minor",
 		"entry_amount_micro_minor", "ratio_bps", "rule_item_id", "source_action_key",
 		"original_record_id", "adjustment_reason", "currency", "created_at",
+		"username", "operation_created_at",
 	}
 	if err := writer.Write(header); err != nil {
 		return nil, err
@@ -97,6 +98,8 @@ func ExportRevenueReportCSV(scope model.RevenueReportScope, filter model.Revenue
 			csvSafeText(row.AdjustmentReason),
 			csvSafeText(row.Currency),
 			strconv.FormatInt(row.CreatedAt, 10),
+			csvSafeText(row.Username),
+			strconv.FormatInt(row.OperationCreatedAt, 10),
 		}
 		if err := writer.Write(record); err != nil {
 			return nil, err
@@ -126,7 +129,7 @@ func ExportRevenueReportCSV(scope model.RevenueReportScope, filter model.Revenue
 			csvSafeText(row.BeneficiaryType),
 			csvSafeText(row.BeneficiaryCode),
 			beneficiaryTenant,
-			"", "", "",
+			strconv.Itoa(row.UserId), "", "",
 			csvSafeText(row.ModelName),
 			csvSafeText(row.UsagePeriod),
 			csvOptionalString(row.SettlementPeriod),
@@ -141,6 +144,8 @@ func ExportRevenueReportCSV(scope model.RevenueReportScope, filter model.Revenue
 			"",
 			"CNY",
 			strconv.FormatInt(row.CreatedAt, 10),
+			csvSafeText(row.Username),
+			strconv.FormatInt(row.OperationCreatedAt, 10),
 		}
 		if err := writer.Write(record); err != nil {
 			return nil, err
@@ -166,7 +171,7 @@ func ExportRevenueReportCSV(scope model.RevenueReportScope, filter model.Revenue
 			csvSafeText(row.BeneficiaryType),
 			csvSafeText(row.BeneficiaryCode),
 			"",
-			"", "", "",
+			strconv.Itoa(row.UserId), "", "",
 			csvSafeText(row.ModelName),
 			csvSafeText(row.UsagePeriod),
 			csvOptionalString(row.SettlementPeriod),
@@ -181,6 +186,8 @@ func ExportRevenueReportCSV(scope model.RevenueReportScope, filter model.Revenue
 			"",
 			"CNY",
 			strconv.FormatInt(row.CreatedAt, 10),
+			csvSafeText(row.Username),
+			strconv.FormatInt(row.OperationCreatedAt, 10),
 		}
 		if err := writer.Write(record); err != nil {
 			return nil, err

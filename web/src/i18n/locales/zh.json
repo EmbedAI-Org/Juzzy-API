@@ -8290,6 +8290,8 @@
     "Commissionable Fee (CNY)": "可分成费用（CNY）",
     "Payable Fee (CNY)": "应付费用（CNY）",
     "Remaining Quota (quota)": "剩余额度（quota）",
-    "Used Quota (quota)": "已用额度（quota）"
+    "Used Quota (quota)": "已用额度（quota）",
+    "Operation Time": "操作时间",
+    "Report View": "报表视图"
   }
 }
