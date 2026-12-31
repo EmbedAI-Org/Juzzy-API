@@ -215,11 +215,31 @@ func (r *ResolvedTenantPrice) applyValues(values model.PricingValues) {
 		r.ModelRatioFound = true
 	}
 	r.CompletionRatio, _ = pricingFloat(values["CompletionRatio"])
-	r.CacheRatio, _ = pricingFloat(values["CacheRatio"])
-	r.CreateCacheRatio, _ = pricingFloat(values["CreateCacheRatio"])
-	r.ImageRatio, _ = pricingFloat(values["ImageRatio"])
-	r.AudioRatio, _ = pricingFloat(values["AudioRatio"])
-	r.AudioCompletionRatio, _ = pricingFloat(values["AudioCompletionRatio"])
+	if v, ok := pricingFloat(values["CacheRatio"]); ok {
+		r.CacheRatio = v
+	} else {
+		r.CacheRatio = ratio_setting.DefaultCacheRatio
+	}
+	if v, ok := pricingFloat(values["CreateCacheRatio"]); ok {
+		r.CreateCacheRatio = v
+	} else {
+		r.CreateCacheRatio = ratio_setting.DefaultCreateCacheRatio
+	}
+	if v, ok := pricingFloat(values["ImageRatio"]); ok {
+		r.ImageRatio = v
+	} else {
+		r.ImageRatio = ratio_setting.DefaultImageRatio
+	}
+	if v, ok := pricingFloat(values["AudioRatio"]); ok {
+		r.AudioRatio = v
+	} else {
+		r.AudioRatio = 1
+	}
+	if v, ok := pricingFloat(values["AudioCompletionRatio"]); ok {
+		r.AudioCompletionRatio = v
+	} else {
+		r.AudioCompletionRatio = 1
+	}
 	mode, _ := values["billing_setting.billing_mode"].(string)
 	expr, _ := values["billing_setting.billing_expr"].(string)
 	if mode == billing_setting.BillingModeTieredExpr || strings.TrimSpace(expr) != "" {

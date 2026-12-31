@@ -24,32 +24,36 @@ func TestDeleteModelTokenPricePolicyRevalidatesSavedPrices(t *testing.T) {
 	require.NoError(t, db.Create(&Option{Key: "CompletionRatio", Value: fmt.Sprintf(`{%q:2.5}`, modelName)}).Error)
 	require.NoError(t, db.Create(&Option{Key: "ModelPrice", Value: `{}`}).Error)
 
-	for _, item := range []string{
-		PriceItemPrompt, PriceItemCompletion, PriceItemCacheRead, PriceItemCacheCreate,
-		PriceItemCacheCreate1h, PriceItemCacheCreate12h, PriceItemImage, PriceItemAudioInput, PriceItemAudioOutput,
-	} {
-		_, err := UpsertModelTokenPricePolicy(modelName, item, "0", "100", "active")
-		require.NoError(t, err, item)
-	}
+	_, err := ReplaceModelTokenPricePolicies(modelName, []ModelTokenPricePolicyInput{
+		{PriceItem: PriceItemPrompt, MinPrice: "0", MaxPrice: "100", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemCompletion, MinPrice: "0", MaxPrice: "100", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemCacheRead, MinPrice: "0", MaxPrice: "100", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemCacheCreate, MinPrice: "0", MaxPrice: "100", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemCacheCreate1h, MinPrice: "0", MaxPrice: "100", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemCacheCreate12h, MinPrice: "0", MaxPrice: "100", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemImage, MinPrice: "0", MaxPrice: "100", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemAudioInput, MinPrice: "0", MaxPrice: "100", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemAudioOutput, MinPrice: "0", MaxPrice: "100", Status: ModelTokenPricePolicyActive},
+	})
+	require.NoError(t, err)
 
-	// Removing a boundary row while a saved platform price still exists would
-	// leave the model priced without a complete bound.
-	err := DeleteModelTokenPricePolicy(modelName, PriceItemPrompt)
-	assert.ErrorIs(t, err, ErrModelPricePolicyOutOfBounds)
+	// Removing required p individually is always rejected.
+	err = DeleteModelTokenPricePolicy(modelName, PriceItemPrompt)
+	assert.ErrorIs(t, err, ErrModelPricePolicyInvalid)
 	var policyCount int64
 	require.NoError(t, db.Model(&ModelTokenPricePolicy{}).Where("model_name = ?", modelName).Count(&policyCount).Error)
 	assert.EqualValues(t, 9, policyCount, "failed deletion must roll back")
 
-	// A saved tenant override is validated the same way.
+	// Removing optional cr while a saved tenant override explicitly uses CacheRatio must fail and roll back.
 	require.NoError(t, db.Model(&Option{}).Where("key = ?", "ModelRatio").Update("value", `{}`).Error)
 	require.NoError(t, db.Model(&Option{}).Where("key = ?", "CompletionRatio").Update("value", `{}`).Error)
-	_, err = UpsertTenantModelPricing(11, modelName, fmt.Sprintf(`{"ModelRatio":0.5}`), "", "")
+	_, err = UpsertTenantModelPricing(11, modelName, `{"ModelRatio":0.5,"CacheRatio":0.5}`, "", "")
 	require.NoError(t, err)
-	err = DeleteModelTokenPricePolicy(modelName, PriceItemPrompt)
+	err = DeleteModelTokenPricePolicy(modelName, PriceItemCacheRead)
 	assert.ErrorIs(t, err, ErrModelPricePolicyOutOfBounds)
 
 	require.NoError(t, db.Where("tenant_id = ? AND model_name = ?", 11, modelName).Delete(&TenantModelPricing{}).Error)
-	require.NoError(t, DeleteModelTokenPricePolicy(modelName, PriceItemPrompt))
+	require.NoError(t, DeleteModelTokenPricePolicy(modelName, PriceItemCacheRead))
 	require.NoError(t, db.Model(&ModelTokenPricePolicy{}).Where("model_name = ?", modelName).Count(&policyCount).Error)
 	assert.EqualValues(t, 8, policyCount)
 }
@@ -98,14 +102,19 @@ func runPricingMutationRace(t *testing.T, db *gorm.DB) {
 	require.NoError(t, db.Create(&Option{Key: "ModelRatio", Value: fmt.Sprintf(`{%q:0.2}`, modelName)}).Error)
 	require.NoError(t, db.Create(&Option{Key: "CompletionRatio", Value: fmt.Sprintf(`{%q:2.0}`, modelName)}).Error)
 	require.NoError(t, db.Create(&Option{Key: "ModelPrice", Value: `{}`}).Error)
-	for _, item := range []string{
-		PriceItemPrompt, PriceItemCompletion, PriceItemCacheRead, PriceItemCacheCreate,
-		PriceItemCacheCreate1h, PriceItemCacheCreate12h, PriceItemImage, PriceItemAudioInput, PriceItemAudioOutput,
-	} {
-		_, err := UpsertModelTokenPricePolicy(modelName, item, "0", "10", "active")
-		require.NoError(t, err, item)
-	}
-	_, err := UpsertTenantModelPricing(1, modelName, `{"ModelRatio":0.2}`, "", "")
+	_, err := ReplaceModelTokenPricePolicies(modelName, []ModelTokenPricePolicyInput{
+		{PriceItem: PriceItemPrompt, MinPrice: "0", MaxPrice: "10", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemCompletion, MinPrice: "0", MaxPrice: "10", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemCacheRead, MinPrice: "0", MaxPrice: "10", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemCacheCreate, MinPrice: "0", MaxPrice: "10", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemCacheCreate1h, MinPrice: "0", MaxPrice: "10", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemCacheCreate12h, MinPrice: "0", MaxPrice: "10", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemImage, MinPrice: "0", MaxPrice: "10", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemAudioInput, MinPrice: "0", MaxPrice: "10", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemAudioOutput, MinPrice: "0", MaxPrice: "10", Status: ModelTokenPricePolicyActive},
+	})
+	require.NoError(t, err)
+	_, err = UpsertTenantModelPricing(1, modelName, `{"ModelRatio":0.2}`, "", "")
 	require.NoError(t, err)
 
 	for iteration := 0; iteration < 5; iteration++ {

@@ -62,9 +62,10 @@ func TestUnifiedResolverOutput(t *testing.T) {
 	center := &model.Tenant{Code: "center-resolve", Type: model.TenantTypeComputeCenter, Name: "Center", Status: model.TenantStatusEnabled}
 	require.NoError(t, db.Create(center).Error)
 
-	_, err := model.UpsertModelTokenPricePolicy("m-cny", model.PriceItemPrompt, "0", "10", "active")
-	require.NoError(t, err)
-	_, err = model.UpsertModelTokenPricePolicy("m-cny", model.PriceItemCompletion, "0", "100", "active")
+	_, err := model.ReplaceModelTokenPricePolicies("m-cny", []model.ModelTokenPricePolicyInput{
+		{PriceItem: model.PriceItemPrompt, MinPrice: "0", MaxPrice: "10", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemCompletion, MinPrice: "0", MaxPrice: "100", Status: model.ModelTokenPricePolicyActive},
+	})
 	require.NoError(t, err)
 	expectedPolicyVersion, err := model.ModelTokenPricePolicyVersion("m-cny")
 	require.NoError(t, err)
@@ -79,6 +80,11 @@ func TestUnifiedResolverOutput(t *testing.T) {
 	assert.Equal(t, "m-cny", resolved.BillingModelName)
 	assert.InDelta(t, 0.5, resolved.ModelRatio, 1e-9)
 	assert.InDelta(t, 2.5, resolved.CompletionRatio, 1e-9)
+	assert.Greater(t, resolved.CacheRatio, 0.0, "unconfigured optional ratios must not fall to 0")
+	assert.Greater(t, resolved.CreateCacheRatio, 0.0)
+	assert.Greater(t, resolved.ImageRatio, 0.0)
+	assert.Greater(t, resolved.AudioRatio, 0.0)
+	assert.Greater(t, resolved.AudioCompletionRatio, 0.0)
 	assert.Equal(t, int64(500000), resolved.QuotaPerUnit)
 	assert.Equal(t, evaluatedAt.Unix(), resolved.PricingEvaluatedAt)
 	assert.Equal(t, commonQuotaPerUnitForTest, resolved.QuotaPerUnit)
@@ -118,14 +124,11 @@ func TestResolvedTokenPriceBoundsRequireActivePolicies(t *testing.T) {
 	assert.ErrorIs(t, err, model.ErrModelPricePolicyOutOfBounds, "token pricing without active bounds must be rejected")
 	assert.ErrorIs(t, ValidateTaskPricingBounds("m-unbounded", resolved, `p * 2`, nil), model.ErrModelPricePolicyOutOfBounds)
 
-	for _, item := range []string{
-		model.PriceItemPrompt, model.PriceItemCompletion, model.PriceItemCacheRead, model.PriceItemCacheCreate,
-		model.PriceItemCacheCreate1h, model.PriceItemCacheCreate12h, model.PriceItemImage,
-		model.PriceItemAudioInput, model.PriceItemAudioOutput,
-	} {
-		_, err = model.UpsertModelTokenPricePolicy("m-unbounded", item, "0", "100", model.ModelTokenPricePolicyActive)
-		require.NoError(t, err, item)
-	}
+	_, err = model.ReplaceModelTokenPricePolicies("m-unbounded", []model.ModelTokenPricePolicyInput{
+		{PriceItem: model.PriceItemPrompt, MinPrice: "0", MaxPrice: "100", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemCompletion, MinPrice: "0", MaxPrice: "100", Status: model.ModelTokenPricePolicyActive},
+	})
+	require.NoError(t, err)
 	_, err = ValidateResolvedPriceBounds(resolved)
 	require.NoError(t, err)
 	require.NoError(t, ValidateTaskPricingBounds("m-unbounded", resolved, `p * 2`, nil))

@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 )
 
@@ -172,9 +171,6 @@ func ClassifyPricingKind(values PricingValues, billingMode, billingExpr string) 
 		expr := strings.TrimSpace(billingExpr)
 		if expr == "" {
 			expr, _ = values["billing_setting.billing_expr"].(string)
-		}
-		if billingexpr.UsesFixedPricing(expr) {
-			return PricingKindPerCall, false, nil
 		}
 		if parsed, ok := ParseStructuredTokenExpr(expr); ok {
 			return PricingKindTokenExpr, true, parsed.Items

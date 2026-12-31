@@ -419,7 +419,10 @@ func TestDisablingTokenPricePolicyRejectsReferencedSavedPrices(t *testing.T) {
 	seedRevalidationPricingOptions(t, modelName, 1, nil)
 	seedRevalidationPolicies(t, modelName, "100")
 
-	_, err := UpsertModelTokenPricePolicy(modelName, PriceItemPrompt, "0", "100", ModelTokenPricePolicyDisabled)
+	_, err := ReplaceModelTokenPricePolicies(modelName, []ModelTokenPricePolicyInput{
+		{PriceItem: PriceItemPrompt, MinPrice: "0", MaxPrice: "100", Status: ModelTokenPricePolicyDisabled},
+		{PriceItem: PriceItemCompletion, MinPrice: "0", MaxPrice: "100", Status: ModelTokenPricePolicyDisabled},
+	})
 	assert.ErrorIs(t, err, ErrModelPricePolicyOutOfBounds)
 
 	rows, err := ListModelTokenPricePolicies(modelName)

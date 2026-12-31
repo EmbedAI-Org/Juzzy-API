@@ -52,9 +52,10 @@ func TestPriceBoundValidation(t *testing.T) {
 		})
 	}
 
-	_, err := UpsertModelTokenPricePolicy("m1", PriceItemPrompt, "10", "20", "active")
-	require.NoError(t, err)
-	_, err = UpsertModelTokenPricePolicy("m1", PriceItemCompletion, "0", "100", "active")
+	_, err := ReplaceModelTokenPricePolicies("m1", []ModelTokenPricePolicyInput{
+		{PriceItem: PriceItemPrompt, MinPrice: "10", MaxPrice: "20", Status: ModelTokenPricePolicyActive},
+		{PriceItem: PriceItemCompletion, MinPrice: "0", MaxPrice: "100", Status: ModelTokenPricePolicyActive},
+	})
 	require.NoError(t, err)
 
 	// Equal to bounds and inside bounds pass.

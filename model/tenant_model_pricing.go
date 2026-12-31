@@ -53,7 +53,7 @@ func EffectiveModelPricingValues(modelName string) (PricingValues, error) {
 	if err != nil {
 		return nil, err
 	}
-	return effectiveModelPricing(values, modelName), nil
+	return explicitModelPricing(values, modelName), nil
 }
 
 func GetTenantModelPricing(tenantID int64, modelName string) (*TenantModelPricing, error) {
@@ -142,7 +142,7 @@ func UpsertTenantModelPricing(tenantID int64, modelName, priceConfig, priceSnaps
 		if err != nil {
 			return err
 		}
-		effective := applyPricingOverrideForBounds(effectiveModelPricing(pricingMaps, modelName), config)
+		effective := applyPricingOverrideForBounds(explicitModelPricing(pricingMaps, modelName), config)
 		computedConstraint, boundsErr := ValidatePricingValuesAgainstTokenPoliciesTx(tx, modelName, effective, modelUsageSchemaForPricing(modelName))
 		if boundsErr != nil && !errors.Is(boundsErr, ErrModelPricePolicyOutOfBounds) && !errors.Is(boundsErr, ErrModelPricePolicyInvalid) {
 			return boundsErr
@@ -266,5 +266,5 @@ func readPlatformModelPricingWithDB(db *gorm.DB, modelName string) (PricingValue
 	if !hasRows {
 		return nil, false, nil
 	}
-	return effectiveModelPricing(values, modelName), true, nil
+	return explicitModelPricing(values, modelName), true, nil
 }

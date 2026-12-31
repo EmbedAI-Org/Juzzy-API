@@ -187,6 +187,18 @@ func replaceModelPricing(values map[string]map[string]any, name string, draft Pr
 }
 
 func effectiveModelPricing(values map[string]map[string]any, name string) PricingValues {
+	return resolveModelPricing(values, name, true)
+}
+
+// explicitModelPricing returns a model's configured pricing values without
+// injecting fallback CacheRatio/CreateCacheRatio/ImageRatio defaults, so
+// static token price bound derivation only checks explicitly configured
+// optional ratios alongside required prompt/completion ratios.
+func explicitModelPricing(values map[string]map[string]any, name string) PricingValues {
+	return resolveModelPricing(values, name, false)
+}
+
+func resolveModelPricing(values map[string]map[string]any, name string, withOptionalDefaults bool) PricingValues {
 	result := modelPricingValues(values, name)
 	// Legacy wildcard aliases are resolved by the same normalization as relay.
 	alias := ratio_setting.FormatMatchingModelName(name)
@@ -226,6 +238,17 @@ func effectiveModelPricing(values map[string]map[string]any, name string) Pricin
 		configuredCompletion = &ratio
 	}
 	result["CompletionRatio"] = ratio_setting.ResolveCompletionRatio(name, configuredCompletion).Ratio
+	if withOptionalDefaults {
+		for key, fallback := range map[string]float64{
+			"CacheRatio":       ratio_setting.DefaultCacheRatio,
+			"CreateCacheRatio": ratio_setting.DefaultCreateCacheRatio,
+			"ImageRatio":       ratio_setting.DefaultImageRatio,
+		} {
+			if _, exists := result[key]; !exists {
+				result[key] = fallback
+			}
+		}
+	}
 	return result
 }
 
@@ -676,7 +699,7 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 			return err
 		}
 		for _, change := range changes {
-			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, change.ModelName, effectiveModelPricing(values, change.ModelName), modelUsageSchemaForPricing(change.ModelName)); err != nil {
+			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, change.ModelName, explicitModelPricing(values, change.ModelName), modelUsageSchemaForPricing(change.ModelName)); err != nil {
 				return err
 			}
 		}
@@ -731,7 +754,7 @@ func UpdateModelPricingOptions(updates map[string]string) error {
 			return err
 		}
 		for name := range names {
-			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, name, effectiveModelPricing(values, name), modelUsageSchemaForPricing(name)); err != nil {
+			if _, err := ValidatePricingValuesAgainstTokenPoliciesTx(tx, name, explicitModelPricing(values, name), modelUsageSchemaForPricing(name)); err != nil {
 				return err
 			}
 		}

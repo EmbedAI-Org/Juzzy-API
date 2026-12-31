@@ -114,10 +114,17 @@ func modelManagementRequest(t *testing.T, handler gin.HandlerFunc, method, path 
 
 func seedModelTokenPriceBounds(t *testing.T, modelName string) {
 	t.Helper()
+	inputs := make([]model.ModelTokenPricePolicyInput, 0, len(model.StandardTokenPriceItems))
 	for _, item := range model.StandardTokenPriceItems {
-		_, err := model.UpsertModelTokenPricePolicy(modelName, item, "0", "1000000", model.ModelTokenPricePolicyActive)
-		require.NoError(t, err, "seed bound %s %s", modelName, item)
+		inputs = append(inputs, model.ModelTokenPricePolicyInput{
+			PriceItem: item,
+			MinPrice:  "0",
+			MaxPrice:  "1000000",
+			Status:    model.ModelTokenPricePolicyActive,
+		})
 	}
+	_, err := model.ReplaceModelTokenPricePolicies(modelName, inputs)
+	require.NoError(t, err, "seed bounds %s", modelName)
 }
 
 func TestModelPricingConversionDatabaseMatrix(t *testing.T) {

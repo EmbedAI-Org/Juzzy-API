@@ -32,14 +32,22 @@ func setupTenantPricingControllerTest(t *testing.T) (*tenantAdminFixture, *gin.E
 
 func seedPricingBounds(t *testing.T, modelName string) {
 	t.Helper()
-	for _, item := range []string{
+	items := []string{
 		model.PriceItemPrompt, model.PriceItemCompletion, model.PriceItemCacheRead, model.PriceItemCacheCreate,
 		model.PriceItemCacheCreate1h, model.PriceItemCacheCreate12h, model.PriceItemImage,
 		model.PriceItemAudioInput, model.PriceItemAudioOutput,
-	} {
-		_, err := model.UpsertModelTokenPricePolicy(modelName, item, "0", "100", model.ModelTokenPricePolicyActive)
-		require.NoError(t, err, item)
 	}
+	inputs := make([]model.ModelTokenPricePolicyInput, 0, len(items))
+	for _, item := range items {
+		inputs = append(inputs, model.ModelTokenPricePolicyInput{
+			PriceItem: item,
+			MinPrice:  "0",
+			MaxPrice:  "100",
+			Status:    model.ModelTokenPricePolicyActive,
+		})
+	}
+	_, err := model.ReplaceModelTokenPricePolicies(modelName, inputs)
+	require.NoError(t, err)
 }
 
 func TestAdminTenantPricingReadAndUpdate(t *testing.T) {

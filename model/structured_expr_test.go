@@ -51,4 +51,10 @@ func TestStructuredTokenExprParseAndBuild(t *testing.T) {
 	kind, editable, _ = ClassifyPricingKind(PricingValues{"ModelPrice": 0.1}, "", "")
 	assert.Equal(t, PricingKindPerCall, kind)
 	assert.False(t, editable)
+
+	// Multi-branch fixed(...) expression MUST stay token_expr (editable=false), not per_call.
+	kind, editable, items = ClassifyPricingKind(PricingValues{}, "tiered_expr", `param("quality") == "hd" ? tier("hd", fixed(0.8)) : tier("std", fixed(0.4))`)
+	assert.Equal(t, PricingKindTokenExpr, kind)
+	assert.False(t, editable)
+	assert.Nil(t, items)
 }

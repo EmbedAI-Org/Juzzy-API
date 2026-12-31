@@ -878,20 +878,24 @@ func TestPriceReadViaResolver(t *testing.T) {
 	db := setupHelperPricingDB(t)
 	require.NoError(t, db.Save(&model.Option{Key: "ModelRatio", Value: `{"m-resolver":0.5}`}).Error)
 	require.NoError(t, db.Save(&model.Option{Key: "ModelPrice", Value: `{}`}).Error)
-	for _, item := range []string{
-		model.PriceItemPrompt, model.PriceItemCompletion, model.PriceItemCacheRead, model.PriceItemCacheCreate,
-		model.PriceItemCacheCreate1h, model.PriceItemCacheCreate12h, model.PriceItemImage,
-		model.PriceItemAudioInput, model.PriceItemAudioOutput,
-	} {
-		_, err := model.UpsertModelTokenPricePolicy("m-resolver", item, "0", "100", model.ModelTokenPricePolicyActive)
-		require.NoError(t, err, item)
-	}
+	_, err := model.ReplaceModelTokenPricePolicies("m-resolver", []model.ModelTokenPricePolicyInput{
+		{PriceItem: model.PriceItemPrompt, MinPrice: "0", MaxPrice: "100", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemCompletion, MinPrice: "0", MaxPrice: "100", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemCacheRead, MinPrice: "0", MaxPrice: "100", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemCacheCreate, MinPrice: "0", MaxPrice: "100", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemCacheCreate1h, MinPrice: "0", MaxPrice: "100", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemCacheCreate12h, MinPrice: "0", MaxPrice: "100", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemImage, MinPrice: "0", MaxPrice: "100", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemAudioInput, MinPrice: "0", MaxPrice: "100", Status: model.ModelTokenPricePolicyActive},
+		{PriceItem: model.PriceItemAudioOutput, MinPrice: "0", MaxPrice: "100", Status: model.ModelTokenPricePolicyActive},
+	})
+	require.NoError(t, err)
 
 	platform := &model.Tenant{Code: "platform-h", Type: model.TenantTypePlatform, Name: "Platform", Status: model.TenantStatusEnabled}
 	require.NoError(t, db.Create(platform).Error)
 	center := &model.Tenant{Code: "center-h", Type: model.TenantTypeComputeCenter, Name: "Center", Status: model.TenantStatusEnabled}
 	require.NoError(t, db.Create(center).Error)
-	_, err := model.UpsertTenantModelPricing(center.Id, "m-resolver", `{"ModelPrice":3,"CompletionRatio":2}`, "", "")
+	_, err = model.UpsertTenantModelPricing(center.Id, "m-resolver", `{"ModelPrice":3,"CompletionRatio":2}`, "", "")
 	require.NoError(t, err)
 
 	recorder := httptest.NewRecorder()
