@@ -8235,6 +8235,7 @@
     "Use tier(name, fixed(amount)) for a CNY price per request. Group and request multipliers still apply.": "1リクエストあたりの人民元価格には tier(name, fixed(amount)) を使用します。グループとリクエストの倍率は引き続き適用されます。",
     "{{item}} is invalid": "{{item}} は無効です",
     "{{item}} must be a non-negative decimal with at most 6 decimal places": "{{item}} は小数点以下最大 6 桁の非負小数である必要があります",
-    "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens": "{{item}} は {{min}} から {{max}} 元 / 100万トークンの間である必要があります"
+    "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens": "{{item}} は {{min}} から {{max}} 元 / 100万トークンの間である必要があります",
+    "All sources": "すべてのソース"
   }
 }

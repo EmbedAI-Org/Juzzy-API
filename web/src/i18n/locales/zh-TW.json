@@ -8235,6 +8235,7 @@
     "Use tier(name, fixed(amount)) for a CNY price per request. Group and request multipliers still apply.": "使用 tier(name, fixed(amount)) 設定每請求人民幣價格。分組與請求倍率仍然生效。",
     "{{item}} is invalid": "{{item}} 無效",
     "{{item}} must be a non-negative decimal with at most 6 decimal places": "{{item}} 必須是最多 6 位小數的非負數字",
-    "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens": "{{item}} 必須在 {{min}} 到 {{max}} 元 / 百萬 Token 之間"
+    "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens": "{{item}} 必須在 {{min}} 到 {{max}} 元 / 百萬 Token 之間",
+    "All sources": "全部來源"
   }
 }

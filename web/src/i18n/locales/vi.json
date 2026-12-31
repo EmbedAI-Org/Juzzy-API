@@ -8235,6 +8235,7 @@
     "Use tier(name, fixed(amount)) for a CNY price per request. Group and request multipliers still apply.": "Dùng tier(name, fixed(amount)) cho giá CNY mỗi yêu cầu. Hệ số nhóm và yêu cầu vẫn áp dụng.",
     "{{item}} is invalid": "{{item}} không hợp lệ",
     "{{item}} must be a non-negative decimal with at most 6 decimal places": "{{item}} phải là số thập phân không âm có tối đa 6 chữ số thập phân",
-    "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens": "{{item}} phải nằm trong khoảng {{min}} đến {{max}} CNY / 1 triệu token"
+    "{{item}} must be between {{min}} and {{max}} CNY / 1M tokens": "{{item}} phải nằm trong khoảng {{min}} đến {{max}} CNY / 1 triệu token",
+    "All sources": "Tất cả nguồn"
   }
 }
