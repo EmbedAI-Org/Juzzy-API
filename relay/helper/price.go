@@ -149,7 +149,11 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		// 固定1h和5min缓存写入价格的比例
 		cacheCreationRatio1h = cacheCreationRatio * hosttypes.ClaudeCacheCreation1hMultiplier
 		cacheCreationRatio12h = cacheCreationRatio * hosttypes.OpenAICacheCreation12hMultiplier
-		if cc5m, cc1h, cc12h := service.DetectRequestCacheWriteTTLs(info.Request); cc5m || cc1h || cc12h {
+		cc5m, cc1h, cc12h, ttlErr := service.DetectRequestCacheWriteTTLs(info.Request)
+		if ttlErr != nil {
+			return hosttypes.PriceData{}, ttlErr
+		}
+		if cc5m || cc1h || cc12h {
 			if err := service.ValidateLegacyCacheWriteBounds(
 				billingModelName,
 				modelRatio,

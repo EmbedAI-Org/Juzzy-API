@@ -39,9 +39,9 @@ func TestLegacyCacheWriteBounds_MissingBoundRejected_ValidAllowed(t *testing.T) 
 		Model:        modelName,
 		CacheControl: json.RawMessage(`{"type":"ephemeral"}`),
 	}
-	cc5m, cc1h, cc12h := DetectRequestCacheWriteTTLs(claude5mReq)
-	if !cc5m || cc1h || cc12h {
-		t.Fatalf("expected (true,false,false) for claude 5m cache_control, got (%v,%v,%v)", cc5m, cc1h, cc12h)
+	cc5m, cc1h, cc12h, detectErr := DetectRequestCacheWriteTTLs(claude5mReq)
+	if detectErr != nil || !cc5m || cc1h || cc12h {
+		t.Fatalf("expected (true,false,false,nil) for claude 5m cache_control, got (%v,%v,%v,%v)", cc5m, cc1h, cc12h, detectErr)
 	}
 	err := ValidateLegacyCacheWriteBounds(modelName, 4.5, 1.0, cc5m, cc1h, cc12h, 1.25, 2.0, 2.5)
 	if !errors.Is(err, model.ErrModelPricePolicyOutOfBounds) {
@@ -52,9 +52,9 @@ func TestLegacyCacheWriteBounds_MissingBoundRejected_ValidAllowed(t *testing.T) 
 		Model:        modelName,
 		CacheControl: json.RawMessage(`{"type":"ephemeral","ttl":"1h"}`),
 	}
-	cc5m, cc1h, cc12h = DetectRequestCacheWriteTTLs(claude1hReq)
-	if cc5m || !cc1h || cc12h {
-		t.Fatalf("expected (false,true,false) for claude 1h cache_control, got (%v,%v,%v)", cc5m, cc1h, cc12h)
+	cc5m, cc1h, cc12h, detectErr = DetectRequestCacheWriteTTLs(claude1hReq)
+	if detectErr != nil || cc5m || !cc1h || cc12h {
+		t.Fatalf("expected (false,true,false,nil) for claude 1h cache_control, got (%v,%v,%v,%v)", cc5m, cc1h, cc12h, detectErr)
 	}
 	err = ValidateLegacyCacheWriteBounds(modelName, 4.5, 1.0, cc5m, cc1h, cc12h, 1.25, 2.0, 2.5)
 	if !errors.Is(err, model.ErrModelPricePolicyOutOfBounds) {
@@ -63,15 +63,24 @@ func TestLegacyCacheWriteBounds_MissingBoundRejected_ValidAllowed(t *testing.T) 
 
 	openai12hReq := &dto.GeneralOpenAIRequest{
 		Model:                modelName,
-		PromptCacheRetention: json.RawMessage(`"24h"`),
+		PromptCacheRetention: json.RawMessage(`"12h"`),
 	}
-	cc5m, cc1h, cc12h = DetectRequestCacheWriteTTLs(openai12hReq)
-	if cc5m || cc1h || !cc12h {
-		t.Fatalf("expected (false,false,true) for openai 24h prompt_cache_retention, got (%v,%v,%v)", cc5m, cc1h, cc12h)
+	cc5m, cc1h, cc12h, detectErr = DetectRequestCacheWriteTTLs(openai12hReq)
+	if detectErr != nil || cc5m || cc1h || !cc12h {
+		t.Fatalf("expected (false,false,true,nil) for openai 12h prompt_cache_retention, got (%v,%v,%v,%v)", cc5m, cc1h, cc12h, detectErr)
 	}
 	err = ValidateLegacyCacheWriteBounds(modelName, 4.5, 1.0, cc5m, cc1h, cc12h, 1.25, 2.0, 2.5)
 	if !errors.Is(err, model.ErrModelPricePolicyOutOfBounds) {
 		t.Fatalf("expected ErrModelPricePolicyOutOfBounds for missing cc12h bound, got %v", err)
+	}
+
+	// Unsupported TTL (e.g. 24h) must be rejected explicitly rather than mapped to cc12h.
+	openai24hReq := &dto.GeneralOpenAIRequest{
+		Model:                modelName,
+		PromptCacheRetention: json.RawMessage(`"24h"`),
+	}
+	if _, _, _, detectErr = DetectRequestCacheWriteTTLs(openai24hReq); detectErr == nil {
+		t.Fatalf("expected unsupported prompt_cache_retention 24h to be rejected")
 	}
 
 	// 2. Final settlement: plain prompt+completion allowed, actual cc/cc1h/cc12h rejected.

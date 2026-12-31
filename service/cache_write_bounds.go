@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -54,7 +55,7 @@ func parseCacheControlTTL(raw json.RawMessage) (cc5m, cc1h bool) {
 		Type string `json:"type"`
 		TTL  string `json:"ttl"`
 	}
-	if err := json.Unmarshal(raw, &obj); err != nil {
+	if err := common.Unmarshal(raw, &obj); err != nil {
 		return false, false
 	}
 	if strings.TrimSpace(obj.Type) == "" && strings.TrimSpace(obj.TTL) == "" {
@@ -68,22 +69,25 @@ func parseCacheControlTTL(raw json.RawMessage) (cc5m, cc1h bool) {
 	}
 }
 
-func parsePromptCacheRetention(raw json.RawMessage) (cc5m, cc12h bool) {
+func parsePromptCacheRetention(raw json.RawMessage) (cc5m, cc12h bool, err error) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
-		return false, false
+		return false, false, nil
 	}
 	var val string
-	if err := json.Unmarshal(raw, &val); err != nil {
-		return false, false
+	if err := common.Unmarshal(raw, &val); err != nil {
+		return false, false, nil
 	}
-	switch strings.ToLower(strings.TrimSpace(val)) {
-	case "12h", "24h":
-		return false, true
+	normalized := strings.ToLower(strings.TrimSpace(val))
+	switch normalized {
+	case "":
+		return false, false, nil
+	case "12h":
+		return false, true, nil
 	case "5m", "in_memory":
-		return true, false
+		return true, false, nil
 	default:
-		return false, false
+		return false, false, fmt.Errorf("unsupported prompt_cache_retention TTL %q for legacy cache-write price bounds", val)
 	}
 }
 
@@ -91,21 +95,21 @@ func parsePromptCacheRetention(raw json.RawMessage) (cc5m, cc12h bool) {
 // pre-call cache-write hints (e.g. Claude cache_control or OpenAI
 // prompt_cache_retention) so missing/out-of-bounds cache-write policies can be
 // rejected before invoking upstream.
-func DetectRequestCacheWriteTTLs(req any) (cc5m, cc1h, cc12h bool) {
+func DetectRequestCacheWriteTTLs(req any) (cc5m, cc1h, cc12h bool, err error) {
 	switch r := req.(type) {
 	case *dto.ClaudeRequest:
 		if r == nil {
-			return false, false, false
+			return false, false, false, nil
 		}
 		m5, m1h := parseCacheControlTTL(r.CacheControl)
 		cc5m = cc5m || m5
 		cc1h = cc1h || m1h
 		for _, msg := range r.Messages {
-			if raw, err := json.Marshal(msg.Content); err == nil && strings.Contains(string(raw), "cache_control") {
+			if raw, marshalErr := common.Marshal(msg.Content); marshalErr == nil && strings.Contains(string(raw), "cache_control") {
 				var blocks []struct {
 					CacheControl json.RawMessage `json:"cache_control"`
 				}
-				if json.Unmarshal(raw, &blocks) == nil {
+				if common.Unmarshal(raw, &blocks) == nil {
 					for _, b := range blocks {
 						b5, b1h := parseCacheControlTTL(b.CacheControl)
 						cc5m = cc5m || b5
@@ -114,11 +118,11 @@ func DetectRequestCacheWriteTTLs(req any) (cc5m, cc1h, cc12h bool) {
 				}
 			}
 		}
-		if raw, err := json.Marshal(r.System); err == nil && strings.Contains(string(raw), "cache_control") {
+		if raw, marshalErr := common.Marshal(r.System); marshalErr == nil && strings.Contains(string(raw), "cache_control") {
 			var blocks []struct {
 				CacheControl json.RawMessage `json:"cache_control"`
 			}
-			if json.Unmarshal(raw, &blocks) == nil {
+			if common.Unmarshal(raw, &blocks) == nil {
 				for _, b := range blocks {
 					b5, b1h := parseCacheControlTTL(b.CacheControl)
 					cc5m = cc5m || b5
@@ -128,27 +132,36 @@ func DetectRequestCacheWriteTTLs(req any) (cc5m, cc1h, cc12h bool) {
 		}
 	case *dto.GeneralOpenAIRequest:
 		if r == nil {
-			return false, false, false
+			return false, false, false, nil
 		}
-		m5, m12h := parsePromptCacheRetention(r.PromptCacheRetention)
+		m5, m12h, parseErr := parsePromptCacheRetention(r.PromptCacheRetention)
+		if parseErr != nil {
+			return false, false, false, parseErr
+		}
 		cc5m = cc5m || m5
 		cc12h = cc12h || m12h
 	case *dto.OpenAIResponsesRequest:
 		if r == nil {
-			return false, false, false
+			return false, false, false, nil
 		}
-		m5, m12h := parsePromptCacheRetention(r.PromptCacheRetention)
+		m5, m12h, parseErr := parsePromptCacheRetention(r.PromptCacheRetention)
+		if parseErr != nil {
+			return false, false, false, parseErr
+		}
 		cc5m = cc5m || m5
 		cc12h = cc12h || m12h
 	case *dto.OpenAIResponsesCompactionRequest:
 		if r == nil {
-			return false, false, false
+			return false, false, false, nil
 		}
-		m5, m12h := parsePromptCacheRetention(r.PromptCacheRetention)
+		m5, m12h, parseErr := parsePromptCacheRetention(r.PromptCacheRetention)
+		if parseErr != nil {
+			return false, false, false, parseErr
+		}
 		cc5m = cc5m || m5
 		cc12h = cc12h || m12h
 	}
-	return cc5m, cc1h, cc12h
+	return cc5m, cc1h, cc12h, nil
 }
 
 // ValidateLegacyCacheWriteSummary validates actual cache-write token usage at
